@@ -1,0 +1,161 @@
+/* v4: roles are small points of light (type: symbol, size, hue; state: rim, core, ring,
+   halo), lines are white hairlines added like light, type is Segoe UI, light and quiet. */
+:root{--name:#e3eaf3;--ice:#e3eaf3;--text:#c9d5e3;--status:#b4c2d4;--muted:#8fa6c8;--faint:#7f8fa6;--line:#e9eef5;--rule:rgba(255,255,255,.06);--hair:rgba(255,255,255,.08);color-scheme:dark;
+  font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:var(--name);background:#000}
+*{box-sizing:border-box}
+body{margin:0;background:#000;font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
+::selection{background:#24407a;color:#fff}
+:focus-visible{outline:1px solid #fff;outline-offset:3px}
+h1,h2,h3,p{margin:0}
+.top{height:52px;display:flex;align-items:center;gap:18px;padding:0 40px;border-bottom:1px solid var(--rule);font-size:12px;color:var(--muted)}
+.word{color:var(--name);font-weight:600;letter-spacing:.14em;text-transform:uppercase;font-size:11px}
+.conn{margin-left:auto}
+.conn:before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--faint);margin-right:8px;vertical-align:1px}
+.conn[data-online=true]:before{background:#4ade80;box-shadow:0 0 6px #4ade80}
+.state{color:#fff}
+.box{color:var(--muted)}
+.reset{font:inherit;font-size:11.5px;color:var(--text);background:transparent;border:1px solid var(--hair);border-radius:6px;padding:3px 10px;cursor:pointer}.reset:hover{border-color:rgba(255,255,255,.25)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;min-height:calc(100svh - 52px)}
+.stage{padding:20px 40px 24px;display:flex;flex-direction:column;min-width:0}
+h1{font-size:16px;line-height:1.4;font-weight:400;max-width:640px;text-wrap:balance;overflow-wrap:anywhere;color:var(--text)}
+.board{position:relative;flex:none;margin-top:18px}
+#graph{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+#labels{position:absolute;inset:0;pointer-events:none}
+.tip{position:absolute;left:0;top:0;width:220px;background:rgba(6,10,16,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid var(--hair);border-radius:8px;padding:10px 12px;font-size:11.5px;z-index:3;pointer-events:none;will-change:transform;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.tip b{display:block;font-size:12.5px;font-weight:600;letter-spacing:.02em}
+.tip span{display:block;color:var(--name)}
+.tip .meta{color:var(--faint);font-size:10.5px}
+.tip .brief{color:var(--muted);margin-top:4px}
+.rail{border-left:1px solid var(--rule);padding:22px 26px 40px;overflow:auto;max-height:calc(100svh - 52px);font-size:12.5px;color:var(--text)}
+.rail section:not([hidden])~section:not([hidden]){margin-top:22px;padding-top:18px;border-top:1px solid var(--rule)}
+.rail h2{font-size:17px;line-height:1.3;font-weight:300;color:#f1f5fa;margin-bottom:4px}
+.rail h3{font-size:12px;font-weight:500;color:var(--status);margin:16px 0 8px}
+.rail ul{list-style:none;margin:0;padding:0}
+.rail li{padding:7px 0;border-top:1px solid var(--rule);line-height:1.45;overflow-wrap:anywhere}
+.rail li:first-child{border-top:0}
+.rail time{color:var(--faint);font-variant-numeric:tabular-nums;margin-right:10px}
+.muted,.origin+.changes li{color:var(--muted)}
+.act{margin-bottom:10px}
+.origin{margin:4px 0;color:var(--muted)}.origin b{font-weight:400}
+.changes{margin-bottom:8px}
+.duties b{font-weight:600}
+.card{border-top:1px solid var(--rule);padding-top:8px}
+.card p+p{margin-top:4px}
+#outcome h2:before{content:"";display:inline-block;width:7px;height:7px;margin-right:10px;vertical-align:2px;border:1px solid var(--line)}
+#outcome[data-status=PASS] h2{color:#4ade80}#outcome[data-status=PASS] h2:before{background:var(--line);border-color:var(--line)}
+#outcome[data-status=STOP] h2:before{border-color:#fff;background:#fff}
+#outcome p{white-space:pre-wrap;overflow-wrap:anywhere}
+.detail-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.close{font:inherit;color:var(--name);background:#000;border:1px solid var(--hair);border-radius:6px;padding:3px 10px;cursor:pointer}
+.status{color:var(--name)}
+#detail{outline:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.criteria li{color:var(--text)}
+#notes li b{font-weight:600}
+#log summary{cursor:pointer;color:var(--status);font-size:12px;font-weight:500}#log summary:focus-visible{outline:1px solid #fff}
+.log li b{font-weight:500;margin-right:6px}
+body.stack .top{padding:0 16px;gap:12px;flex-wrap:wrap;height:auto;min-height:52px}
+body.stack .stage{padding:16px}
+body.stack h1{font-size:16px}
+body.stack .board{flex:none;min-height:0}
+body.stack .lab b{font-size:13px}
+body.stack main{display:flex;flex-direction:column}
+body.stack .rail{display:contents}
+body.stack .rail>section{padding:18px 16px;margin:0!important}
+body.stack .rail>section:not([hidden])~section:not([hidden]),body.stack #moved,body.stack #detail{border-top:1px solid var(--rule)}
+/* narrow, running or finished: the outcome and what just moved, then the board and timeline, then the plan */
+body.stack #blocked,body.stack #outcome,body.stack #needs{order:1}
+body.stack #moved{order:2}
+body.stack .stage{order:3;border-top:1px solid var(--rule)}
+body.stack #detail{order:4}
+body.stack #notes,body.stack #decisions{order:5}
+body.stack #log{order:6}
+body.stack #approval{order:7}
+/* narrow, waiting for approval: the plan to approve comes first */
+body.stack.awaiting #approval{order:1}
+body.stack.awaiting #outcome{order:2}
+body.stack.awaiting .stage{order:3}
+body.stack.awaiting #moved{order:4}
+body.stack .state{display:inline}
+
+/* lines: white hairlines in a screen-blended layer, so they add like light; casing shows only at a crossing */
+.edges,.halos{mix-blend-mode:screen}
+.casing{fill:none;stroke:#000;stroke-width:3;stroke-linecap:butt}
+.edge .line{fill:none;stroke:var(--line);stroke-linecap:round;stroke-width:1;shape-rendering:geometricPrecision}
+.edge.plan .line,.edge.extra .line{stroke-opacity:.34}
+.edge.optional .line{stroke-opacity:.34;stroke-dasharray:2 4}
+.edge.revise .line{stroke-opacity:.34;stroke-dasharray:3 4}
+.edge.moved .line,.edge.live .line{stroke:transparent}
+.edge.moved .body{fill:var(--line);fill-opacity:.72}
+.edge.live .body{fill:#fff;fill-opacity:.6}
+.head{fill:var(--line)}.head.open{fill:none;stroke:var(--line);stroke-width:.9;stroke-opacity:.5;stroke-linecap:round;stroke-linejoin:round}
+/* words sit in their own layer above lines and roles, so the black keyline really knocks the line out */
+.edge-word{font-size:10.5px;letter-spacing:.02em;fill:var(--faint);paint-order:stroke;stroke:#000;stroke-width:5px;stroke-linejoin:round}
+.edge-word.live,.edge-word.moved{fill:var(--name)}
+.chev{fill:none;stroke:var(--line);stroke-width:.9;stroke-opacity:.6;stroke-linecap:round;stroke-linejoin:round}.chev.moved,.chev.live{stroke-opacity:.9}
+
+/* roles: the type's symbol as a 1 px rim; state inside it */
+.hub{cursor:grab;outline:none;touch-action:none}
+.hub .hit{fill:transparent}
+.hub .disc{fill:#000;stroke:var(--c);stroke-width:1;stroke-linejoin:round}
+.hub.planned .disc{stroke-dasharray:2 1.6;stroke-opacity:.55}
+.hub.idle .disc{stroke-opacity:.8}
+.hub.notrun .disc,.hub.skipped .disc{stroke-dasharray:0 2.6;stroke-linecap:round;stroke-width:1.4;stroke-opacity:.8}
+.hub.waiting .disc{stroke-width:1.2}
+.hub .pip{fill:var(--c)}
+.hub .core{fill:var(--c)}
+.hub.working .core{fill:#fff}
+.hub .arc{fill:none;stroke:#fff;stroke-opacity:.6;stroke-width:.8;stroke-linecap:round}
+.hub.stopped .disc,.hub.failed .disc{stroke-width:1.2}
+.hub .stopmark{fill:#fff}
+/* a lead's scouts: small points in its hue, hollow while looking, filled when done */
+.hub .scout circle{fill:#000;stroke:var(--c);stroke-width:.9}.hub .scout.working circle{fill:#fff;stroke:#fff}.hub .scout.done circle{fill:var(--c);stroke:none}
+/* the review of a lead's work: a short gate across its outgoing line */
+.peer-gate{fill:none;stroke:var(--line);stroke-width:2;stroke-linecap:round;stroke-opacity:.55}.peer-gate.working,.peer-gate.findings{stroke:#fff;stroke-opacity:1}.peer-gate.pass{stroke:#4ade80;stroke-opacity:.9}.peer-gate.skipped{stroke-dasharray:1 2.5;stroke-opacity:.6}
+.hub.t-gate .disc{fill:var(--c);fill-opacity:.2}   /* the checks gate has presence; after the state rules on purpose */
+.hub .cross{stroke:#fff;stroke-width:1.1;stroke-linecap:round}
+/* focus and selection: the loupe */
+.hub .ring{opacity:0;transition:opacity .22s cubic-bezier(.32,.72,0,1)}
+.hub .ring circle{fill:none;stroke:#fff;stroke-opacity:.55;stroke-width:1}.hub .ring .ticks{stroke:#fff;stroke-width:1.25}
+.hub.sel .ring,.hub:focus-visible .ring{opacity:1}
+.term.start circle{fill:var(--line);opacity:.35}
+.term.start.begun circle{opacity:.85}
+.term.end rect{fill:#000;stroke:var(--line);stroke-opacity:.45;stroke-width:1;stroke-dasharray:2 2}
+.term.end.pass rect{fill:var(--line);stroke:none}
+.term.end.stop rect{fill:#000;stroke:#fff;stroke-opacity:1;stroke-dasharray:none}.term.end.stop path{stroke:#fff;stroke-width:1.1;stroke-linecap:round}
+.lab{position:absolute;text-align:center;font-size:12.5px;font-weight:400;line-height:1.35;color:var(--status)}
+.lab b{display:block;font-size:14px;font-weight:500;color:var(--name)}
+.lab b,.lab span{width:max-content;max-width:100%;margin:0 auto;text-shadow:0 0 2px #000,0 0 2px #000,0 0 4px #000,0 0 6px #000}   /* knock-out: text may sit over a line */
+.lab span{display:block}
+.lab.side{text-align:left}.lab.side b,.lab.side span{margin:0}
+.lab.side-left{text-align:right}.lab.side-left b,.lab.side-left span{margin:0 0 0 auto}
+.lab.working b{color:#fff}
+.lab .lessons{color:var(--faint);font-size:11px}   /* the lessons the planner used; the list is in the reveal and the detail */
+.lab.working span,.lab.waiting span{color:var(--text)}
+.lab.failed span,.lab.stopped span{color:#fff}
+.term-lab b{font-size:11px;font-weight:500}
+.term-lab.pass b{color:var(--name)}
+[data-roles]{transition:opacity .16s ease-out}
+.dim{opacity:.2}
+
+/* timeline */
+#lane{width:100%;margin-top:6px;padding-top:12px;border-top:1px solid var(--rule);overflow:visible}
+#lane .row{font-size:11px;fill:#a9b8cc}
+#lane .row.tick{fill:var(--faint);font-size:10.5px}#lane .latest{fill:var(--name)}
+#lane .rowglyph path{fill:none;stroke:var(--c);stroke-width:1.4}
+#lane .rule{stroke:var(--rule)}#lane .rule.queued{stroke:rgba(255,255,255,.12);stroke-dasharray:1 4}
+#lane .minute{stroke:rgba(255,255,255,.045)}
+#lane .cursor{stroke:rgba(255,255,255,.35)}
+#lane .bar{stroke-width:2;stroke-linecap:round;stroke-opacity:.9}
+#lane .bar.open{stroke:#fff;stroke-opacity:1}
+#lane .end.stop{stroke:#fff;stroke-width:1}
+#lane .pass{fill:#4ade80}#lane .fail{stroke:#fff;stroke-width:1.1;stroke-linecap:round}
+#lane .wait{fill:#000;stroke:var(--faint);stroke-width:.8}
+#lane .hand{outline:none}
+#lane .hand line{stroke:var(--line);stroke-opacity:.22;stroke-width:.8}#lane .hand .from{fill:var(--line);fill-opacity:.45}#lane .hand .to{fill:#fff}
+@media(prefers-reduced-motion:reduce){[data-roles],.hub .ring{transition:none}}
+/* contract A16: a replay says so above everything, in plain words; no marks of its own */
+#demo{margin:0;padding:8px 40px;border-bottom:1px solid var(--rule);color:var(--name);font-size:13px}
+body.replay main{min-height:calc(100svh - 52px - 36px)}
+body.stack #demo{padding:8px 16px}
+.lab.above{transform:translateY(-100%)}   /* a label above its role sits on its bottom edge */

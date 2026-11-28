@@ -1,0 +1,6 @@
+---
+name: vibe-planner
+description: PLAN step of the vibe loop. Use once at the start of a vibe-loop run, or when asked to plan a build task against the project's .vibe-loop/checks.json and .vibe-loop/lessons.md. Read-only. Returns numbered acceptance criteria, each tied to a confirmed check, with separate production and test path assignments and the lesson ids it used. In a Spec Kit project it works from the existing spec, plan and tasks instead of re-planning.
+tools: Read, Glob, Grep
+model: opus
+---

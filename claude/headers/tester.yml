@@ -1,0 +1,6 @@
+---
+name: vibe-tester
+description: TEST step of the vibe loop. Use in parallel with vibe-builder to write tests from a vibe-planner plan's acceptance criteria, independently of the builder's code. Writes only under the project's testPaths from .vibe-loop/checks.json, never touches production files or .vibe-loop, and reports which confirmed check exercises each test.
+tools: Read, Edit, Write, Glob, Grep
+model: opus
+---

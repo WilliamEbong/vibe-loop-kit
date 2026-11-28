@@ -1,0 +1,2 @@
+# Interactive run graph
+The owner asks Claude Code or Codex to propose a Vibe Loop graph. A local viewer opens. Each revision updates that viewer and remains idle until the owner approves the displayed revision in chat. The approved graph controls execution order, assignments and permitted consultations. Show role status, assignments, directed handoffs, and terminal results. Concurrent chats must not approve each other's revision accidentally.

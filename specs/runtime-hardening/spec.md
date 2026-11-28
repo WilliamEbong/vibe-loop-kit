@@ -1,0 +1,2 @@
+# Runtime hardening
+Only the approved, displayed revision runs, and only once, for the task that was shown. A run that is killed leaves no worker or check process behind. A review that cites nothing to fix ends the run with an accurate reason instead of sending the builder to fix it. Proposals record where the plan came from, and approved runs record which revision ran. Event changes are additive and listed in the event contract.

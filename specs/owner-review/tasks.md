@@ -1,0 +1,8 @@
+- [x] T1 sanitize.ps1 shared by run.ps1 and loop.ps1 (screening, owner-word redaction, session log lines).
+- [x] T2 loop.ps1 phases, Accept, SendBack, ownerFix, lessonsUsed; tests in tests/owner-review.tests.ps1 and tests/graph-approval.tests.ps1.
+- [x] T3 run.ps1 OWNERFIX binding, learning filed before workers, gaps to reviewer and Codex, owner waiting with proof.
+- [x] T4 Codex review of A12 (24 findings: 22 fixed, 1 rejected, 1 recorded as a limit) and of the ambition work (4 fixed).
+- [x] T5 A13 run mode and A14 session log, plan.md, handoff and Status paths.
+- [x] T6 A15 lead agents: TEAM plan line, call counts and cap, scouts, per-agent Codex review with fix rounds, bans, learned tests and bans with proof, Undo, quarantine, proof bundle, optional owner review; tests in tests/team.tests.ps1; measurements.
+- [x] T7 Contract, skill and README text to the host owner; viewer and screenshots to the viewer owner.
+- [x] T8 Codex read-only review of the A13-A15 changes; fix confirmed findings; all suites from PowerShell.

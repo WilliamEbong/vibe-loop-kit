@@ -1,0 +1,8 @@
+- [x] T1 Write docs/EVENT-CONTRACT.md from the code and answer worker requests.
+- [x] T2 Record plan origin (default, customised, scratch) with changes and duties; tests/origin.test.cjs.
+- [x] T3 Name defaultId in the host skill, keep the Codex stanza byte for byte, refresh both installed copies.
+- [x] T4 Fix setup upgrades: hashed managed marker; regressions in tests/bootstrap.tests.ps1.
+- [x] T5 Fix viewer restart address, damaged log line, linked log, ready-file race; regressions in tests/viewer.tests.ps1.
+- [x] T6 Exercise setup, two chats, revisions, approval, refresh, interrupted worker and server, cleanup; probe security; measure polling.
+- [x] T7 Prove the acceptance case on the real catalog with fixture workers.
+- [ ] T8 Runner-side requests R3 to R5.

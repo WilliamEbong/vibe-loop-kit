@@ -1,0 +1,5 @@
+loop.ps1 derives a session phase from its events: planning, approved, review, closed. It adds `Accept` and `SendBack -FeedbackFile`, both bound to session and the approved revision. After a send-back, Propose requires `ownerFix` {lesson, category, check or noCheckReason}. It copies the owner's words and the passed gates into it and binds it as an `OWNERFIX:` plan line, the way AMBITION is bound. Optional `lessonsUsed` IDs are resolved to their text on the proposal event.
+
+run.ps1 refuses a mismatched OWNERFIX line. Before any worker starts it files the lesson (AppendLesson approved, or notes.cjs propose plus approve), adds the proposed check to `proposedChecks`, and appends the gap to `.vibe-loop/review-gaps.md`. It gives the owner's words to the workers, and the latest gaps to the reviewer and the Codex review. An approved PASS ends with an `owner` waiting event.
+
+Sanitising rules live in one file, `sanitize.ps1`, used by both scripts. Events are additive and listed in EVENT-CONTRACT A11. The skill and README text goes to the host owner; the viewer goes to the viewer owner.

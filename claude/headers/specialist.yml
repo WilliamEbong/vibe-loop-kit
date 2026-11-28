@@ -1,0 +1,6 @@
+---
+name: vibe-specialist
+description: Answer one scoped technical question using read-only project evidence.
+tools: Read, Glob, Grep
+model: sonnet
+---

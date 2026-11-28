@@ -1,0 +1,395 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo')][string]$Action,
+    [Parameter(Mandatory)][string]$Project,
+    [ValidateSet('codex','claude')][string]$Engine='codex',
+    [string]$Session,
+    [int]$Revision=0,
+    [string]$Task,
+    [string]$ProposalFile,
+    [string]$FeedbackFile,
+    [ValidateSet('owner','orchestrator')][string]$By,
+    [string]$Kind,
+    [string]$Text,
+    [string]$TextFile,
+    [string]$Item,
+    [switch]$NoBrowser
+)
+$ErrorActionPreference = 'Stop'
+$projectPath = (Get-Item -LiteralPath $Project).FullName
+$utf8 = New-Object Text.UTF8Encoding($false)
+$temp = [IO.Path]::GetTempPath()
+if (!$Session) {
+    if ($Action -notin 'Begin','Propose' -or $Revision -ne 0) { throw 'Supply the session ID and displayed revision.' }
+    $Session = [guid]::NewGuid().ToString('N')
+    $newSession = $true
+}
+if ($Session -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid session ID.' }
+$dir = Join-Path $temp "vibe-graph-$Session"
+if ($newSession) { [void][IO.Directory]::CreateDirectory($dir) }
+if (!(Test-Path -LiteralPath $dir -PathType Container)) { throw 'Unknown graph session.' }
+if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid session directory.' }
+$events = Join-Path $dir 'events.jsonl'
+$manifest = Join-Path $dir 'session.json'
+$sessionFolder = Join-Path $projectPath ".vibe-loop\sessions\$Session"
+function Emit($event) {
+    # OS-level atomic append, shared with a running run.ps1 (contract A14: the orchestrator logs during a run).
+    $bytes = $utf8.GetBytes(($event | ConvertTo-Json -Compress -Depth 8) + [Environment]::NewLine)
+    $stream = New-Object IO.FileStream($events,[IO.FileMode]::Append,[Security.AccessControl.FileSystemRights]::AppendData,[IO.FileShare]'ReadWrite',4096,[IO.FileOptions]::None)
+    try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
+}
+function FileText($file) { [IO.File]::ReadAllText($file,$utf8) }
+. (Join-Path $PSScriptRoot 'sanitize.ps1')
+# Run a node script and read its UTF-8 output (Windows PowerShell otherwise decodes with the console code page).
+function NodeText($script,[string[]]$argv) {
+    $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $saved = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = $utf8 } catch { }
+    try { $out = & $node $script @argv } finally { try { [Console]::OutputEncoding = $saved } catch { } }
+    if ($LASTEXITCODE -ne 0) { throw "$([IO.Path]::GetFileName($script)) exited $LASTEXITCODE." }
+    return (@($out) -join [Environment]::NewLine)
+}
+# Only one writer may publish a proposal or claim a revision for execution.
+$lock = [IO.File]::Open((Join-Path $dir 'control.lock'),'OpenOrCreate','ReadWrite','None')
+try {
+    if ($newSession) {
+        [IO.File]::WriteAllText($manifest,(@{project=$projectPath;engine=$Engine} | ConvertTo-Json),$utf8)
+    }
+    $meta = (FileText $manifest) | ConvertFrom-Json
+    if ($meta.project -ne $projectPath -or $meta.engine -ne $Engine) { throw 'This session belongs to another project or engine.' }
+    # A running run.ps1 holds events.jsonl open for writing; share it. Skip a partial line it is still writing.
+    $history = if ([IO.File]::Exists($events)) {
+        $reader = New-Object IO.StreamReader((New-Object IO.FileStream($events,'Open','Read','ReadWrite')),$utf8)
+        try {
+            foreach ($line in ($reader.ReadToEnd() -split '\r?\n')) {
+                if ($line.Trim()) { try { $line | ConvertFrom-Json } catch { } }
+            }
+        } finally { $reader.Dispose() }
+    }
+    $latest = $history | Where-Object kind -eq 'proposal' | Select-Object -Last 1
+    $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
+    # Contract A11 phases: planning -> approved (a run) -> review (owner) -> planning after a send-back, or closed.
+    $phase = 'planning'; $sendBacks = 0; $sentBack = $null; $fixProposed = $false
+    foreach ($e in $history) {
+        if ($e.kind -eq 'proposal' -and $sentBack) { $fixProposed = $true }
+        elseif ($e.kind -eq 'approved') { $phase = 'approved'; $approvedRevision = [int]$e.revision }
+        elseif ($e.kind -eq 'end' -and $phase -eq 'approved') { $phase = if ($e.status -eq 'PASS' -and $e.ownerReview -eq 'off') { 'finished' } else { 'closed' } }
+        elseif ($e.kind -eq 'owner') {
+            # Only the run of the approved revision can open review.
+            if ($e.state -eq 'waiting') { if ($phase -eq 'approved' -and [int]$e.revision -eq $approvedRevision) { $phase = 'review' } }
+            elseif ($e.state -eq 'accepted') { $phase = 'closed' }
+            elseif ($e.state -eq 'sent-back') { $phase = 'planning'; $sendBacks++; $sentBack = $e; $fixProposed = $false }
+        }
+    }
+    if ($Action -eq 'Status') {
+        [ordered]@{session=$Session;phase=$phase;proposal=$latest;approved=[bool]($approved -and $latest -and [int]$approved.revision -eq [int]$latest.revision);last=($history | Select-Object -Last 1)} | ConvertTo-Json -Depth 8
+        # Preview mode never launches workers; it restarts a stopped viewer on its saved address.
+        $viewTask = if ($latest) { $latest.task } else { ($history | Where-Object kind -eq 'working' | Select-Object -First 1).text }
+        if ($viewTask) { "Viewer: $(& "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $viewTask -LiveDirectory $dir -PreviewOnly -NoBrowser)" }
+        # Contract A14: where the plan, the log and the handoff live, and the latest log lines.
+        "Plan: $(Join-Path $sessionFolder 'plan.md')"
+        "Log: $(Join-Path $sessionFolder 'log.md')"
+        "Handoff: $(Join-Path $sessionFolder 'HANDOFF.md')"
+        $logFile = Join-Path $sessionFolder 'log.md'
+        if ([IO.File]::Exists($logFile)) { [IO.File]::ReadAllLines($logFile,$utf8) | Select-Object -Last 5 }
+        return
+    }
+    # Contract A15: undo an auto-adopted learned test or ban (owner action, any phase). The removal is recorded.
+    if ($Action -eq 'Undo') {
+        if ($Item -cnotmatch '^[TB]-\d{3,}$') { throw 'Undo needs -Item with a learned test or ban ID such as T-001 or B-002.' }
+        # Never change enforcement under a running run: take the project's run lock for the whole undo.
+        $runLockPath = Join-Path $projectPath '.vibe-loop\run.lock'
+        try { $runLock = [IO.File]::Open($runLockPath,'OpenOrCreate','ReadWrite','None') }
+        catch [IO.IOException] { throw 'A run is active in this project. Undo after it finishes.' }
+        try {
+        $learnedFile = Join-Path $projectPath '.vibe-loop\learned.json'
+        $items = if ([IO.File]::Exists($learnedFile)) { @(((FileText $learnedFile) | ConvertFrom-Json).items | Where-Object { $_ }) } else { @() }
+        $entry = $items | Where-Object { $_.id -ceq $Item } | Select-Object -First 1
+        if (!$entry -or $entry.state -notin 'adopted','quarantined','proposed') { throw "$Item is not a learned item that can be undone." }
+        if ($entry.type -eq 'test') {
+            # Only a file inside the project's confirmed test paths may be removed.
+            $cfgUndo = (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json
+            $target = [IO.Path]::GetFullPath((Join-Path $projectPath $entry.path))
+            $inTests = @($cfgUndo.testPaths | Where-Object { $base = [IO.Path]::GetFullPath((Join-Path $projectPath $_)).TrimEnd('\'); $target -eq $base -or $target.StartsWith("$base\",[StringComparison]::OrdinalIgnoreCase) }).Count
+            if (!$inTests) { throw "$Item names a file outside the test paths; remove it by hand." }
+            # Refuse a path through a link or junction, which could lead outside the test paths.
+            for ($at = $target; $at -and $at.Length -gt $projectPath.Length; $at = [IO.Path]::GetDirectoryName($at)) {
+                $node = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+                if ($node -and ($node.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "$Item passes through a linked folder; remove it by hand." }
+            }
+            if ([IO.File]::Exists($target)) { [IO.File]::Delete($target) }
+        } else {
+            $bansFile = Join-Path $projectPath '.vibe-loop\bans.json'
+            $raw = (FileText $bansFile) | ConvertFrom-Json
+            foreach ($ban in @($raw.bans)) { if ($ban.id -ceq $Item) { $ban.state = 'off' } }
+            [IO.File]::WriteAllText($bansFile,($raw | ConvertTo-Json -Depth 6),$utf8)
+        }
+        $entry.state = 'removed'
+        [IO.File]::WriteAllText($learnedFile,([ordered]@{items=@($items)} | ConvertTo-Json -Depth 8),$utf8)
+        Emit ([ordered]@{kind='learned';id=$Item;type=$entry.type;state='removed';text="Removed by the owner: $($entry.text)"})
+        $logged = AddLogLine $sessionFolder 'decision' "Owner removed learned $($entry.type) $Item."
+        if ($logged) { Emit ([ordered]@{kind='log';entry='decision';text=$logged}) }
+        Write-Output "Removed learned $($entry.type) $Item."
+        } finally { $runLock.Dispose() }
+        return
+    }
+    # Contract A14: the orchestrator's log and handoff work in any phase.
+    if ($Action -eq 'Log') {
+        $clean = AddLogLine $sessionFolder $Kind $Text
+        if (!$clean) { throw 'Log text is empty or holds a secret, link or path. Reword it.' }
+        Emit ([ordered]@{kind='log';entry=$Kind;text=$clean})
+        Write-Output "Logged [$Kind] $clean"
+        return
+    }
+    if ($Action -eq 'Handoff') {
+        if (!$TextFile) { throw 'Handoff requires -TextFile.' }
+        $lines = @((FileText (Resolve-Path -LiteralPath $TextFile).Path) -split '\r?\n' | ForEach-Object { if ($_.Trim()) { HideSensitive $_ 8192 } else { '' } })
+        $body = ($lines -join [Environment]::NewLine).Trim() + [Environment]::NewLine
+        if ($utf8.GetByteCount($body) -gt 8192) { throw 'HANDOFF.md is limited to 8 KB. Shorten it.' }
+        [void][IO.Directory]::CreateDirectory($sessionFolder)
+        [IO.File]::WriteAllText((Join-Path $sessionFolder 'HANDOFF.md'),$body,$utf8)
+        Write-Output "Handoff written: $(Join-Path $sessionFolder 'HANDOFF.md')"
+        return
+    }
+    if ($Action -in 'Accept','SendBack') {
+        # Contract A13: the final review is always the owner's.
+        if ($By -eq 'orchestrator') { throw 'Only the owner can accept a run or send it back.' }
+        # With owner review off a passing run is finished, and the owner can still send it back.
+        if ($phase -ne 'review' -and !($Action -eq 'SendBack' -and $phase -eq 'finished')) { throw 'No run is waiting for your review in this session.' }
+    } elseif ($phase -eq 'review') { throw 'The run is waiting for your review. Accept it or send it back first.' }
+    elseif ($phase -ne 'planning') { throw 'This graph was already approved. Start a new proposal for another run.' }
+    if ($Revision -ne [int]$latest.revision) { throw "Stale graph revision. The current revision is $($latest.revision)." }
+    $checks = Join-Path $projectPath '.vibe-loop/checks.json'
+    $checksHash = (Get-FileHash -LiteralPath $checks -Algorithm SHA256).Hash
+    if ($Action -eq 'Accept') {
+        Emit ([ordered]@{kind='owner';state='accepted';revision=$Revision;text="Accepted revision $Revision."})
+        Write-Output "Session $Session | revision $Revision accepted | closed"
+        return
+    }
+    if ($Action -eq 'SendBack') {
+        $limit = ((FileText $checks) | ConvertFrom-Json).maxRounds
+        if ($sendBacks -ge $limit) { throw "Send-back limit reached ($limit, the project's maxRounds). Start a new session for further changes." }
+        if (!$FeedbackFile) { throw 'SendBack requires -FeedbackFile with the owner''s words.' }
+        $words = HideSensitive (FileText (Resolve-Path -LiteralPath $FeedbackFile).Path) 2000
+        if (!$words -or $words -eq '[removed]') { throw 'The feedback file has no usable words.' }
+        # Gates that passed the revision the owner rejected (the run reached owner review, so checks and reviewer passed).
+        $sinceApproval = @($history | Select-Object -Skip ([array]::LastIndexOf(@($history), $approved) + 1))
+        $passed = @('checks','reviewer') + @($sinceApproval | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'codex-review' -and $_.status -eq 'pass' } | Select-Object -First 1 | ForEach-Object { 'codex-review' })
+        Emit ([ordered]@{kind='owner';state='sent-back';revision=$Revision;text=$words;passed=$passed})
+        Write-Output "Session $Session | revision $Revision sent back | propose the fix as revision $($Revision + 1) with ownerFix"
+        return
+    }
+    if ($Action -eq 'Begin') {
+        if (!$newSession -or !$Task.Trim()) { throw 'Begin requires a new session and a task.' }
+        Emit ([ordered]@{kind='working';role='planner';text=$Task})
+        Write-Output "Session $Session | planning | revision 0"
+        & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $Task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser
+        return
+    }
+    if ($Action -eq 'Propose') {
+        # A proposal file inside the project would reach the workers as a project file; keep it in the system temp folder.
+        $proposalPath = (Resolve-Path -LiteralPath $ProposalFile).Path
+        if ($proposalPath.StartsWith($projectPath.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Save the proposal file outside the project, for example in the system temp folder.' }
+        $p = (FileText $proposalPath) | ConvertFrom-Json
+        foreach ($field in 'task','criteria','reason','builder','tester','reviewer') {
+            if ($p.$field -isnot [string] -or !$p.$field.Trim()) { throw "Proposal requires text for $field." }
+        }
+        if ($p.criteria -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION|OWNERFIX|MODE|TEAM)\s*:') { throw 'Reserved control line in acceptance criteria.' }
+        # Contract A13: autonomous (default) or review-first, bound by a MODE plan line.
+        # A later revision keeps its session's mode unless it says otherwise (a review-first session stays review-first).
+        $mode = if ($p.PSObject.Properties['mode']) { $p.mode } elseif ($latest.mode) { $latest.mode } else { 'autonomous' }
+        if ($mode -isnot [string] -or $mode -cnotin 'autonomous','review-first') { throw 'mode must be autonomous or review-first.' }
+        # Contract A15: per-agent scouts and reviews, fix rounds, a call cap and owner review, bound by a TEAM plan line.
+        $cfgTeam = (FileText $checks) | ConvertFrom-Json
+        $ownerDefault = if ($cfgTeam.PSObject.Properties['ownerReview']) { [bool]$cfgTeam.ownerReview } else { $true }
+        $team = [ordered]@{builder=[ordered]@{scouts=0;review=$false};tester=[ordered]@{scouts=0;review=$false};reviewer=[ordered]@{scouts=0};fixRounds=0;maxCalls=0;ownerReview=$ownerDefault}
+        $whole = { param($v,$lo,$hi) ($v -is [int] -or $v -is [long]) -and $v -ge $lo -and $v -le $hi }
+        if ($p.PSObject.Properties['ownerReview']) {
+            if ($p.ownerReview -isnot [bool]) { throw 'ownerReview must be true or false.' }
+            $team.ownerReview = $p.ownerReview
+        }
+        if ($p.PSObject.Properties['team']) {
+            $t = $p.team
+            if ($t -isnot [Management.Automation.PSCustomObject]) { throw 'team must be an object.' }
+            foreach ($prop in $t.PSObject.Properties) { if ($prop.Name -cnotin 'builder','tester','reviewer','fixRounds','maxCalls') { throw "Unsupported team key: $($prop.Name)." } }
+            foreach ($lead in 'builder','tester','reviewer') {
+                if (!$t.PSObject.Properties[$lead]) { continue }
+                $l = $t.$lead
+                if ($l -isnot [Management.Automation.PSCustomObject]) { throw "team.$lead must be an object." }
+                foreach ($prop in $l.PSObject.Properties) {
+                    if ($prop.Name -cnotin 'scouts','review' -or ($lead -eq 'reviewer' -and $prop.Name -eq 'review')) { throw "Unsupported team.$lead key: $($prop.Name). The reviewer's review is the final Codex review." }
+                }
+                if ($l.PSObject.Properties['scouts']) {
+                    if (!(& $whole $l.scouts 0 5)) { throw "team.$lead.scouts must be a whole number from 0 to 5." }
+                    $team[$lead].scouts = [int]$l.scouts
+                }
+                if ($l.PSObject.Properties['review']) {
+                    if ($l.review -isnot [bool]) { throw "team.$lead.review must be true or false." }
+                    $team[$lead].review = $l.review
+                }
+            }
+            if ($t.PSObject.Properties['fixRounds']) {
+                if (!(& $whole $t.fixRounds 0 2)) { throw 'team.fixRounds must be 0, 1 or 2.' }
+                $team.fixRounds = [int]$t.fixRounds
+            }
+            if ($t.PSObject.Properties['maxCalls']) {
+                if (!(& $whole $t.maxCalls 1 500)) { throw 'team.maxCalls must be a whole number from 1 to 500.' }
+                $team.maxCalls = [int]$t.maxCalls
+            }
+        }
+        # The fewest model calls this plan can make: each lead's call, its plan call and scouts, its review, and the final review.
+        $minimum = 1
+        foreach ($lead in 'builder','tester','reviewer') {
+            $minimum += 1 + $(if ($team[$lead].scouts) { 1 + $team[$lead].scouts } else { 0 }) + $(if ($lead -ne 'reviewer' -and $team[$lead].review) { 1 } else { 0 })
+        }
+        if ($p.graph -eq 'investigate-first') { $minimum += 1 }
+        if ($team.maxCalls -and $team.maxCalls -lt $minimum) { throw "team.maxCalls is below this plan's minimum of $minimum model calls." }
+        # Contract A10: optional ambition object, normalised, bound into the plan file and its hash.
+        $ambition = [ordered]@{}
+        if ($p.PSObject.Properties['ambition']) {
+            $a = $p.ambition
+            if ($a -isnot [Management.Automation.PSCustomObject]) { throw 'ambition must be an object.' }
+            $keys = 'lenses','why','expert','source','target','check','ladder'
+            foreach ($prop in $a.PSObject.Properties) { if ($prop.Name -cnotin $keys) { throw "Unsupported ambition key: $($prop.Name)." } }
+            foreach ($key in $keys) {
+                if (!$a.PSObject.Properties[$key]) { continue }
+                $value = $a.$key
+                $list = $key -in 'lenses','ladder'
+                if ($list -and $value -isnot [array]) { throw "ambition.$key must be a list of text." }
+                if (!$list -and $value -isnot [string]) { throw "ambition.$key must be text." }
+                $items = @(foreach ($item in @($value)) {
+                    if ($item -isnot [string]) { throw "ambition.$key must contain only text." }
+                    $text = $item.Trim()
+                    if ($text.Length -gt 300) { throw "ambition.$key is longer than 300 characters." }
+                    if ($text -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION)\s*:') { throw "Reserved control line in ambition.$key." }
+                    $text
+                })
+                if ($key -eq 'lenses' -and ($items.Count -gt 3 -or @($items | Where-Object { $_ -cnotin 'altitude','depth','range' }).Count -or @($items | Sort-Object -Unique).Count -ne $items.Count)) {
+                    throw 'ambition.lenses takes up to three of altitude, depth and range, without repeats.'
+                }
+                if ($key -eq 'ladder' -and ($items.Count -lt 1 -or $items.Count -gt 3 -or @($items | Where-Object { !$_ }).Count)) { throw 'ambition.ladder takes one to three non-empty steps.' }
+                if ($list) { $ambition[$key] = $items } else { $ambition[$key] = $items[0] }
+            }
+        }
+        # Contract A11: after a send-back the fix proposal carries what the run should learn; bound by an OWNERFIX plan line.
+        $ownerFix = $null
+        if ($p.PSObject.Properties['ownerFix'] -and !$sentBack) { throw 'ownerFix belongs only to a fix proposed after a send-back.' }
+        if ($sentBack) {
+            $f = $p.ownerFix
+            if ($f -isnot [Management.Automation.PSCustomObject]) { throw 'After a send-back the proposal needs ownerFix with lesson, category, and check or noCheckReason.' }
+            foreach ($prop in $f.PSObject.Properties) { if ($prop.Name -cnotin 'lesson','category','check','noCheckReason') { throw "Unsupported ownerFix key: $($prop.Name)." } }
+            foreach ($field in @{lesson=200;category=60}.GetEnumerator()) {
+                $value = $f.($field.Key)
+                if ($value -isnot [string] -or !$value.Trim() -or $value.Trim().Length -gt $field.Value) { throw "ownerFix.$($field.Key) needs text of at most $($field.Value) characters." }
+                if (!(LessonText $value '' $field.Value)) { throw "ownerFix.$($field.Key) contains a secret, link, path or control character. Reword it." }
+            }
+            $hasCheck = [bool]$f.PSObject.Properties['check']; $hasReason = [bool]$f.PSObject.Properties['noCheckReason']
+            if ($hasCheck -eq $hasReason) { throw 'ownerFix needs either check or noCheckReason.' }
+            $check = $null; $reason = ''
+            if ($hasCheck) {
+                $c = $f.check
+                if ($c -isnot [Management.Automation.PSCustomObject] -or $c.id -isnot [string] -or $c.id -cnotmatch '^[a-zA-Z0-9_.-]+$' -or $c.exe -isnot [string] -or !$c.exe.Trim() -or
+                    $c.args -isnot [array] -or @($c.args | Where-Object { $_ -isnot [string] }).Count) { throw 'ownerFix.check needs id (letters, digits, . _ -), exe and an args list of text.' }
+                if (!(SafeCommandText ((@($c.exe) + @($c.args)) -join " "))) { throw "ownerFix.check contains a credential or link. Name the command without it." }
+                $cfg0 = (FileText $checks) | ConvertFrom-Json
+                if (@(@($cfg0.checks) + @($cfg0.proposedChecks) | Where-Object { $_ -and $_.id -ceq $c.id }).Count) { throw "ownerFix.check id $($c.id) is already used in checks.json. Choose another id." }
+                $check = [ordered]@{id=$c.id;exe=$c.exe.Trim();args=@($c.args)}
+            } else {
+                $reason = "$($f.noCheckReason)".Trim()
+                if (!$reason -or $reason.Length -gt 200 -or !(LessonText $reason '')) { throw 'ownerFix.noCheckReason needs safe text of at most 200 characters.' }
+            }
+            $ownerFix = [ordered]@{feedback=$sentBack.text;passed=@($sentBack.passed);lesson=$f.lesson.Trim();category=$f.category.Trim();check=$check;noCheckReason=$reason}
+        }
+        # Optional: lessons and notes the planner applied, resolved to their text for the viewer.
+        $lessonsUsed = @()
+        if ($p.PSObject.Properties['lessonsUsed']) {
+            if ($p.lessonsUsed -isnot [array]) { throw 'lessonsUsed must be a list of lesson and note IDs.' }
+            $lessonRows = @(); $lessonsFile = Join-Path $projectPath '.vibe-loop/lessons.md'
+            if ([IO.File]::Exists($lessonsFile)) { $lessonRows = @([IO.File]::ReadAllLines($lessonsFile,$utf8)) }
+            $globalRows = @()
+            if (@($p.lessonsUsed | Where-Object { "$_" -like 'G-*' }).Count) { $globalRows = @((NodeText (Join-Path $PSScriptRoot 'notes.cjs') @('read')) -split '\r?\n') }
+            foreach ($id in @($p.lessonsUsed | Select-Object -Unique)) {
+                if ($id -isnot [string] -or $id -cnotmatch '^[LG]-\d{3,}$') { throw "lessonsUsed has an invalid ID: $id" }
+                $rows = if ($id -like 'L-*') { $lessonRows } else { $globalRows }
+                $row = $rows | Where-Object { $_ -match "^\|\s*$id\s*\|\s*(observed|approved)\s*\|" } | Select-Object -First 1
+                if (!$row) { throw "lessonsUsed names $id, which is not an observed or approved lesson or note." }
+                $lessonsUsed += [ordered]@{id=$id;store=$(if ($id -like 'L-*') { 'project' } else { 'global' });text=(LessonText (($row -split '\|')[4].Trim()) '(not shown: the stored text looks sensitive)')}
+            }
+        }
+        if ($p.graph -cnotin 'standard','investigate-first' -or $p.workOrder -cnotin 'parallel','test-first','build-first' -or $p.allowSpecialist -isnot [bool]) { throw 'Unsupported graph, order or specialist setting.' }
+        # Plan origin describes the proposal for the viewer only; it never enters plan-<n>.txt or planHash.
+        $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+        # Windows PowerShell decodes native output with the console code page; node writes UTF-8.
+        $consoleEncoding = [Console]::OutputEncoding
+        try { [Console]::OutputEncoding = $utf8 } catch { }
+        try { $originJson = & $node (Join-Path $PSScriptRoot 'plan-origin.cjs') (Resolve-Path -LiteralPath $ProposalFile).Path }
+        finally { try { [Console]::OutputEncoding = $consoleEncoding } catch { } }
+        if ($LASTEXITCODE -ne 0) { throw 'Invalid plan origin. Use a catalog ID from node defaults/catalog.cjs find, or scratch.' }
+        $origin = $originJson | ConvertFrom-Json
+        $cfg = (FileText $checks) | ConvertFrom-Json
+        if ($cfg.PSObject.Properties['maxSpecialistCalls'] -and $cfg.maxSpecialistCalls -eq 0) { $p.allowSpecialist = $false }
+        if ($p.graph -eq 'standard') { $p.allowSpecialist = $false }
+        $next = $Revision + 1
+        $route = [ordered]@{graph=$p.graph;workOrder=$p.workOrder;allowSpecialist=$p.allowSpecialist;reason=$p.reason;builder=$p.builder;tester=$p.tester;reviewer=$p.reviewer}
+        $planPath = Join-Path $dir "plan-$next.txt"
+        [IO.File]::WriteAllText($planPath, $p.criteria.Trim() + [Environment]::NewLine + 'ROUTE: ' + ($route | ConvertTo-Json -Compress) +
+            [Environment]::NewLine + 'AMBITION: ' + ($ambition | ConvertTo-Json -Compress -Depth 4) +
+            $(if ($ownerFix) { [Environment]::NewLine + 'OWNERFIX: ' + ($ownerFix | ConvertTo-Json -Compress -Depth 5) } else { '' }) +
+            [Environment]::NewLine + "MODE: $mode" + [Environment]::NewLine + 'TEAM: ' + ($team | ConvertTo-Json -Compress -Depth 4),$utf8)
+        $event = [ordered]@{kind='proposal';revision=$next;task=$p.task;text=$p.criteria;checksHash=$checksHash;planHash=(Get-FileHash -LiteralPath $planPath).Hash}
+        foreach ($key in $route.Keys) { $event[$key] = $route[$key] }
+        $event.origin = $origin.origin
+        $event.defaultId = $origin.defaultId
+        $event.changes = @($origin.changes)
+        $event.responsibilities = @($origin.responsibilities)
+        $event.proposedTools = @($origin.proposedTools)
+        $event.followUps = @($origin.followUps)
+        if ($ambition.Count) { $event.ambition = $ambition }
+        if ($ownerFix) { $event.ownerFix = $ownerFix }
+        if ($lessonsUsed.Count) { $event.lessonsUsed = $lessonsUsed }
+        $event.mode = $mode
+        $event.team = $team
+        if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) {
+            Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'})
+        }
+        Emit $event
+        Write-Output "Session $Session | revision $next | awaiting approval"
+        & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1)
+        return
+    }
+    if (!$latest -or $Revision -lt 1) { throw 'A displayed proposal is required.' }
+    if ($sentBack -and !$fixProposed) { throw 'The owner sent this revision back. Propose the fix as a new revision first.' }
+    $planPath = Join-Path $dir "plan-$Revision.txt"
+    if ((Get-FileHash -LiteralPath $planPath).Hash -ne $latest.planHash -or $latest.checksHash -ne $checksHash) { throw 'Plan or checks changed. Publish a fresh proposal.' }
+    # Contract A13: who starts the run. Autonomous runs are started by the orchestrator; review-first ones only by the owner.
+    $mode = if ($latest.mode) { $latest.mode } else { 'autonomous' }
+    if (!$By) { $By = if ($mode -eq 'autonomous') { 'orchestrator' } else { 'owner' } }
+    if ($By -eq 'orchestrator' -and $mode -ne 'autonomous') { throw 'This revision is review-first: only the owner can approve it.' }
+    $startedText = if ($By -eq 'orchestrator') { "Started by the orchestrator under the owner's standing instruction" } else { 'Approved by the owner' }
+    # Contract A14: a readable plan.md beside the session log; the bound plan stays plan-<n>.txt.
+    $cfgNow = (FileText $checks) | ConvertFrom-Json
+    $models = foreach ($role in 'builder','tester','reviewer','investigator','specialist') {
+        $model = if ($Engine -eq 'claude' -and ((FileText (Join-Path $PSScriptRoot "claude\headers\$role.yml")) -match '(?m)^model:\s*(\S+)')) { $Matches[1] } else { 'the Codex CLI default' }
+        "- $role ($model): $(if ($latest.$role) { $latest.$role } else { 'consulted only when the graph calls for it' })"
+    }
+    $planText = @(
+        "# Plan, session $Session, revision $Revision", '',
+        "Goal: $($latest.task)", '', '## Acceptance criteria', $latest.text, '',
+        "Mode: $mode. $startedText.", "Route: $($latest.graph), work order $($latest.workOrder), specialist $(if ($latest.allowSpecialist) { 'allowed' } else { 'not allowed' }).", '',
+        '## Roles', ($models -join [Environment]::NewLine), '',
+        "Limits: maxRounds $($cfgNow.maxRounds), $($cfgNow.minutesPerCall) minutes per call, $($cfgNow.minutesTotal) minutes in total.", '',
+        '## Stop conditions (the only reasons an autonomous run returns early)',
+        '- A secret, credential, account, payment or paid service that was not provided.',
+        '- An irreversible or outward-facing action.',
+        '- Ambiguity where a wrong guess wastes most of the work and no reversible default exists.',
+        '- Stuck after three materially different approaches following root-cause debugging.',
+        "- The kit's time, attempt or budget limits."
+    ) -join [Environment]::NewLine
+    [void][IO.Directory]::CreateDirectory($sessionFolder)
+    [IO.File]::WriteAllText((Join-Path $sessionFolder 'plan.md'),$planText + [Environment]::NewLine,$utf8)
+    Emit ([ordered]@{kind='approved';revision=$Revision;by=$By;text=$startedText})
+    $logged = AddLogLine $sessionFolder 'plan' "Revision $Revision approved: $startedText."
+    if ($logged) { Emit ([ordered]@{kind='log';entry='plan';text=$logged}) }
+} finally { $lock.Dispose() }
+& "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -ApprovedPlan $planPath -NoBrowser:$NoBrowser
+exit $LASTEXITCODE

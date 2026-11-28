@@ -1,0 +1,6 @@
+- [x] T1 Capture the old viewer and four fixtures (approval, handoff, dense, STOP).
+- [x] T2 Study the visual cue and pick a direction (direction B chosen).
+- [x] T3 Model: runner topology, waiting, edge state, origin, revision diff, outcome; fix Codex 10 and 14.
+- [x] T4 Page: graph with four edge kinds and mid-edge direction, labels, outputs, hover facts, click detail, lane, rail.
+- [x] T5 Drag physics with reduced-motion fallback; only a live handoff moves at rest.
+- [x] T6 `node tests/viewer-ui.test.cjs` and `tests/viewer.tests.ps1` green; desktop and narrow screenshots and motion strip.

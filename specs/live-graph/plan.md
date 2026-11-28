@@ -1,0 +1,1 @@
+Use a shared host skill and PowerShell proposal controller. Keep revision and event data under a per-session temporary directory. A loopback Node server serves a local graph and event history. The existing runner executes an approved immutable plan with the selected host CLI. Preserve test ownership, evidence, timeouts and lesson review.

@@ -1,0 +1,4 @@
+- [x] T1 Implement revision-bound proposal and approval in loop.ps1 and install host commands.
+- [x] T2 Instrument the shared runner, execute approved ordering, and support Claude workers.
+- [x] T3 Serve and render the graph and live directed handoffs in viewer/.
+- [x] T4 Verify approval boundaries, runner dispatch and browser rendering.

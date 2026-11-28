@@ -1,0 +1,17 @@
+# Private working material (not published)
+/build-docs/
+/research/
+/defaults/
+# Spec Kit and assistant tooling (specs/ is kept)
+/.specify/
+/.claude/
+/.agents/
+# Logs and local output
+*.log
+/tests/out/
+*.tmp
+node_modules/
+.vibe-loop/
+.playwright-mcp/
+Thumbs.db
+desktop.ini

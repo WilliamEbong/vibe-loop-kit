@@ -1,0 +1,8 @@
+- [x] T1 Watch the videos and record the approaches with timestamps.
+- [x] T2 Contract A7 to A9; requests to the runner (R7 to R10) and the viewer.
+- [x] T3 notes.cjs global store with tests/notes.test.cjs; wire into the viewer suite.
+- [x] T4 Host skill: global notes, brief shape, Sonnet planning subagents, correction-to-check, topology; refresh installed copies; Codex stanza unchanged.
+- [x] T5 README, instruction block and templates where behaviour changed.
+- [x] T6 Runner and role changes; viewer changes.
+- [x] T7 Fixture end-to-end evidence; all eight suites green.
+- [x] T8 Codex review of the diff, fixes, recheck; HANDOFF and SESSION-LOG.

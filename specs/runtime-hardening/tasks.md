@@ -1,0 +1,6 @@
+- [x] T1 Bind run.ps1 execution to one unused approval of the displayed proposal and its task; test in tests/graph-approval.tests.ps1.
+- [x] T2 Kill worker and check descendants when the runner process dies; test in tests/runner.tests.ps1.
+- [x] T3 Stop on a malformed review in run.ps1 and vibe-loop.js; tests in tests/runner.tests.ps1 and claude/tests/workflow-harness.js.
+- [x] T4 Record plan origin (A1) and executed revision (A2); tests in tests/graph-approval.tests.ps1 and tests/runner.tests.ps1.
+- [x] T5 Fix Codex baseline items 1, 3, 6, 7 and 9 in the runners with regression tests.
+- [x] T6 Run all three suites first and last; save the suite output with the run evidence.

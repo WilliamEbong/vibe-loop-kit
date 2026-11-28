@@ -1,0 +1,6 @@
+---
+name: vibe-builder
+description: BUILD and REVISE step of the vibe loop. Use to implement a vibe-planner plan in production files, or to fix only the failures a vibe-loop check or review cited. Edits source files only; never writes under the project's testPaths or .vibe-loop, never runs the checks, never commits.
+tools: Read, Edit, Write, Glob, Grep
+model: opus
+---

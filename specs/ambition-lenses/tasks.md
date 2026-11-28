@@ -1,0 +1,6 @@
+- [x] T1 Contract A10; requests to the runner and viewer owners.
+- [ ] T2 Host skill lines and README credit; installed copies refreshed; Codex stanza unchanged.
+- [ ] T3 loop.ps1 validation and plan binding, run.ps1 binding and reviewer line, role text.
+- [ ] T4 Viewer rail.
+- [ ] T5 Regression tests; sizes after; nine suites green.
+- [ ] T6 Codex review of the diff, fixes; HANDOFF and SESSION-LOG.
