@@ -1,0 +1,242 @@
+[
+  {
+    "id": "codebook-drift",
+    "title": "Qualitative codebook drift audit",
+    "when": "A revised codebook or new interview batch may change how the same passage is coded.",
+    "skip": "Only labels were renamed with a verified one-to-one map.",
+    "input": "Use masked excerpts or synthetic fixtures authorized for this processor. Frozen old and new codebooks plus authorized, pseudonymized passages and reviewer decisions.",
+    "steps": [
+      "Sampler — freeze passage IDs and strata before coding.",
+      "Coder — apply old and new definitions to the same passage excerpts.",
+      "Adjudicator — inspect disagreements, preserve ambiguous cases and quote only authorized excerpts."
+    ],
+    "output": "Change matrix with passage IDs, definition versions and unresolved decisions.",
+    "check": "Same sampled IDs under both versions; one row per passage/code pair; report per-code counts and counterexamples. Treat agreement as agreement, not truth. Blind the second pass to first-pass decisions or describe anchoring as a limitation.",
+    "route": "investigate-first",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/qualia"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "answer-citation-audit",
+    "title": "Answer Engine citation audit",
+    "when": "An answer combines retrieved passages and numbered citations.",
+    "skip": "An exact lookup already returns the original passage verbatim.",
+    "input": "Answer, numbered citations, saved retrieval text and question.",
+    "steps": [
+      "Parser — enumerate atomic claims and resolve every citation ID.",
+      "Evidence reader — classify support as direct, partial, absent or contradictory.",
+      "Editor — revise unsupported claims, keeping a row for every original claim."
+    ],
+    "output": "Claim-to-passage table and a corrected local answer draft.",
+    "check": "Verify every cited ID resolves and manually inspect the strongest contradictory passage; report coverage and unsupported claims separately.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://github.com/WilliamEbong/answer-engine"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "builder"
+    ]
+  },
+  {
+    "id": "course-objective-transfer",
+    "title": "Course transfer assessment",
+    "when": "A learner can pass a lesson by memorizing the wording.",
+    "skip": "The objective only asks for recall and the existing item already measures it.",
+    "input": "Objective, lesson text, item bank and answer rationales.",
+    "steps": [
+      "Designer — describe one novel situation the learner must handle.",
+      "Item author — create a transfer item and plausible distractors grounded in misconceptions.",
+      "Reviewer — solve blind from the stated objective and flag alternate correct answers."
+    ],
+    "output": "Assessment, answer rationale and objective-to-item map.",
+    "check": "Every distractor has an explanatory rationale; a changed scenario cannot be solved solely by matching the lesson wording.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/CourseForge"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "job-evidence-match",
+    "title": "Job application evidence check",
+    "when": "A tailored application introduces claims about experience, metrics or tools.",
+    "skip": "Simple formatting change with a verified identical claim set.",
+    "input": "Use masked excerpts or synthetic fixtures authorized for this processor. A saved posting, candidate-provided evidence ledger and application draft.",
+    "steps": [
+      "Matcher — identify essential requirements and map each to evidence IDs.",
+      "Writer — draft supported claims and list material gaps.",
+      "Verifier — check every metric, date and skill against its cited evidence."
+    ],
+    "output": "Local application draft and claim ledger ready for owner review.",
+    "check": "Every factual claim resolves to supplied evidence; unsupported requirements remain gaps; produce no submission.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://github.com/WilliamEbong/job-search-agent-harness"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "fare-anomaly-audit",
+    "title": "Fare radar anomaly audit",
+    "when": "An unusually cheap trip survives the deterministic schedule and fare filters.",
+    "skip": "Ordinary fares or incomplete return legs can be removed by a filter.",
+    "input": "Timestamped quotes, trip rules, route history and per-traveler fees.",
+    "steps": [
+      "Filter — recompute dates, duration, passenger count and comparable total.",
+      "Investigator — inspect outlier candidates for stale inventory, fees and transfer assumptions.",
+      "Reviewer — compare like-for-like weekend totals and record quote expiry."
+    ],
+    "output": "Local shortlist with evidence time, uncertainty and rejected candidates.",
+    "check": "Test timezone cutoffs at both boundaries; an expired quote, one-way price or one-person fare cannot pass as a verified two-person trip.",
+    "route": "investigate-first",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/spontaneous-travel-radar"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "project-log-disclosure",
+    "title": "Private-to-shareable project log",
+    "when": "A local project log needs a separate reviewable version for another audience.",
+    "skip": "The target is private and shares the source permissions.",
+    "input": "Owner-approved source records, audience definition and excluded fields.",
+    "steps": [
+      "Mapper — trace each displayed field to its source record.",
+      "Editor — assemble the local audience-specific draft with approved facts.",
+      "Disclosure reviewer — inspect rendered output including metadata and drill-down details."
+    ],
+    "output": "Local preview and field inclusion ledger.",
+    "check": "Run forbidden-field sentinel tests on the exported artifact and inspect one nested path; preserve private original; no publication.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/pepc-project-log"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "vault-orphan-reconcile",
+    "title": "Knowledge-vault orphan reconciliation",
+    "when": "Capture imports fragment one concept into near-duplicate notes.",
+    "skip": "Exact duplicate hashes or broken links can be handled by a script.",
+    "input": "Local note export, aliases, backlinks, source IDs and timestamps.",
+    "steps": [
+      "Indexer — find broken links and candidate duplicates deterministically.",
+      "Librarian — compare contexts and suggest merges or distinct names.",
+      "Reviewer — simulate link resolution against the proposed mapping."
+    ],
+    "output": "Reversible merge map and local patch proposal.",
+    "check": "Every original ID resolves; conflicting definitions remain explicit; simulate redirects before writing any note.",
+    "route": "investigate-first",
+    "workOrder": "parallel",
+    "sources": [
+      "https://github.com/WilliamEbong/second-brain-system"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "skill-transfer-probe",
+    "title": "Skill transfer after a portfolio milestone",
+    "when": "A learning plan advances because a polished project shipped, but independent transfer has not been tested.",
+    "skip": "Reuse a recent blind probe when it used the same objective, an unseen task and a recorded rubric.",
+    "input": "One completed artifact, target competency, frozen rubric and an unseen local exercise.",
+    "steps": [
+      "Rubric author — define the observable performance and permissible help before seeing the answer.",
+      "Exercise author — build a small transfer case with different inputs and one meaningful boundary.",
+      "Assessor — evaluate the learner-produced response and distinguish independent work from assisted work."
+    ],
+    "output": "Unseen exercise and rubric, followed by an evidence row only after the learner attempts it.",
+    "check": "Withhold the solution from the learner packet. If no learner attempt exists, report assessment pending and do not advance the competency.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/skills-upgrade-system"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "goal-hierarchy-audit",
+    "title": "Goal map dependency review",
+    "when": "A goal board has many active subgoals but little progress on its parent outcome.",
+    "skip": "Reordering cards or checking off known actions is enough. Run cycle and orphan checks directly first; involve a planner only for a remaining prioritization decision.",
+    "input": "Roam goal tree, user-selected outcome, capacity and recent completion history.",
+    "steps": [
+      "Mapper — detect duplicates, missing parents and blocked dependencies.",
+      "Planner — identify the smallest action supporting each active goal.",
+      "Reviewer — flag overload and verify each suggested action maps to an outcome."
+    ],
+    "output": "Revised local goal-map proposal and a short blocked list.",
+    "check": "No cycles or orphan actions; respect stated capacity; leave prioritization assumptions visible for owner review.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://github.com/WilliamEbong/roam"
+    ],
+    "owners": [
+      "builder",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "video-note-fidelity",
+    "title": "Video-to-note fidelity audit",
+    "when": "An existing clip note from intake has a disputed number, quotation, visual claim or timestamp that requires targeted verification.",
+    "skip": "A high-confidence transcript alone already answers the capture question.",
+    "input": "Authorized local clip, time-coded transcript, sampled frames and draft note.",
+    "steps": [
+      "Extractor — align frames and transcript to timestamps.",
+      "Editor — distinguish spoken, visible and inferred claims.",
+      "Verifier — replay disputed excerpts and retain uncertain wording."
+    ],
+    "output": "Timestamp-linked Markdown note and unresolved excerpt list.",
+    "check": "Check every number, quotation and attribution against its modality and time range; preserve the source identifier for deduplication.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://github.com/WilliamEbong/video-to-notes"
+    ],
+    "owners": [
+      "builder",
+      "builder",
+      "reviewer"
+    ]
+  }
+]

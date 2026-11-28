@@ -1,7 +1,6 @@
 # Private working material (not published)
 /build-docs/
 /research/
-/defaults/
 # Spec Kit and assistant tooling (specs/ is kept)
 /.specify/
 /.claude/

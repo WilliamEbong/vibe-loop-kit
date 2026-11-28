@@ -209,7 +209,7 @@ Checks and bans cost no model calls.
 **Limits:**
 
 - **Windows only.** Everything runs through Windows PowerShell 5.1.
-- **The kit plans from scratch.** It doesn't ship a library of ready-made plans.
+- **Starting plans.** The kit ships a catalog of about 50 ready-made starting plans in `defaults/`. The planner can use one as it is, adapt it, or plan from scratch, and the window says which. See `defaults/README.md`.
 - **Plan approval is per chat, not per person.** Starting a plan checks the session, project, host and displayed revision, but it can't tell which chat sent the request. Keep the session in the chat where you planned it.
 - **The older entry points don't do all of this.** `codex\run.ps1` on its own (the direct runner) and the native Claude workflow start work immediately and don't write the event stream, so the window can't follow them. The native workflow also skips the Codex review and doesn't read or file global notes. Both are kept only for existing scripts. Use the skill.
 

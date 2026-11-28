@@ -1,0 +1,321 @@
+[
+  {
+    "id": "filing-change-brief",
+    "title": "What changed in the filing?",
+    "when": "A new US issuer filing appears to change a metric or the explanation for it.",
+    "skip": "Use a direct table lookup for a single unchanged definition.",
+    "input": "Two filing accessions, reporting periods, issuer identifier, metric and question.",
+    "steps": [
+      "Extractor — align units, fiscal periods, accession dates and segment definitions from the public filings.",
+      "Analyst — distinguish economic change from reclassification or amended reporting, citing both passages.",
+      "Test author — independently reconcile a known segment total, include one restatement, and assert the as-of cutoff.",
+      "Reviewer — recompute the change and flag differences the filings cannot explain."
+    ],
+    "output": "A dated change bridge with comparable values, source locations and open questions.",
+    "check": "Reconcile comparable totals to both filings within their stated rounding precision. A missing segment breakdown remains unresolved. Match each figure to its accession and acceptance timestamp; flag later amendments and restated comparatives explicitly.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+    ],
+    "owners": [
+      "builder",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "macro-vintage-replay",
+    "title": "Replay the information available that day",
+    "when": "A macro signal seems predictive using historical data downloaded today.",
+    "skip": "Use the existing as-of extractor directly if the same series and release schedule already have verified coverage.",
+    "input": "Series identifiers, archived vintages, release calendars with time zones, forecast origins and decision cutoff.",
+    "steps": [
+      "Historian — reconstruct observations observable at each origin using vintage and release metadata.",
+      "Calculator — rerun the same signal with vintage values and with latest revised values.",
+      "Reviewer — attribute changed predictions to exact releases and flag unknown intraday availability."
+    ],
+    "output": "A point-in-time panel and a revision-impact table for research.",
+    "check": "Every used observation has a release at or before its cutoff. Exclude ambiguous same-day releases unless publication time is known.",
+    "route": "investigate-first",
+    "sources": [
+      "https://fred.stlouisfed.org/docs/api/fred/alfred.html"
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "forecast-baseline-challenge",
+    "title": "Can the forecast beat persistence?",
+    "when": "A candidate financial forecast needs an honest out-of-sample comparison.",
+    "skip": "Use the existing report if only a new prediction date changed and data definitions are identical.",
+    "input": "Forecast target, horizon, archived observations, availability times, fixed loss metric and candidate method.",
+    "steps": [
+      "Designer — freeze the horizon, chronological folds, benchmark and loss before inspecting the final period.",
+      "Evaluator — refit inside each training window and score candidate and persistence on identical forecast origins.",
+      "Reviewer — audit target availability, fold cutoffs and performance by period."
+    ],
+    "output": "A paired loss table by origin and horizon with the untouched final-period result.",
+    "check": "No training label became observable after its fold cutoff. Report the benchmark winner even when the candidate loses. Exclude training labels whose target windows overlap held-out outcomes. Tune only within the training window, lock an untouched final period and disclose all candidates tried. Use an appropriate naive forecast for the target and evaluate paired errors by horizon.",
+    "route": "standard",
+    "sources": [
+      "https://otexts.com/fpp3/toolbox.html",
+      "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/backtesting-and-simulation",
+      "https://otexts.com/fpp3/tscv.html"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "probability-forecast-audit",
+    "title": "Are the probabilities calibrated?",
+    "when": "A paper forecaster produces probabilities for a precisely resolvable event.",
+    "skip": "Compute the score directly when only one forecast is due for settlement.",
+    "input": "Timestamped probability forecasts, immutable event definitions, final resolutions and a train-period base rate.",
+    "steps": [
+      "Settler — join forecasts to resolutions by event ID and horizon, retaining unresolved cases separately.",
+      "Scorer — compute Brier losses and reliability bins against a historical-base-rate forecast.",
+      "Reviewer — inspect bin counts and the effects of repeated predictions for the same event."
+    ],
+    "output": "A reliability diagram, score differences, sample sizes and a settlement-exceptions list.",
+    "check": "Each scored forecast predates resolution. Report event-level counts and show empty or sparse bins explicitly. Reject predictions after the outcome became knowable even if formal resolution was later. Weight repeated predictions per event under a declared horizon rule.",
+    "route": "standard",
+    "sources": [
+      "https://scikit-learn.org/stable/modules/calibration.html"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "paper-strategy-friction",
+    "title": "Would the paper result survive trading frictions?",
+    "when": "A proposed backtest looks compelling before realistic trading costs or trade timing.",
+    "skip": "Use the cost calculator alone for a one-off sensitivity at a known turnover.",
+    "input": "Frozen strategy rule, point-in-time universe, corporate-action history, benchmark and documented cost assumptions. Specify fill timing and prices, borrow availability, dividends, turnover and a capacity assumption where relevant.",
+    "steps": [
+      "Auditor — identify decision dates, data availability and earliest executable paper fills.",
+      "Simulator — recompute baseline and strategy with turnover, costs and a stressed cost assumption on the same dates.",
+      "Reviewer — explain sensitivity to costs, exits and missing delisted names."
+    ],
+    "output": "A gross-to-net return bridge, paper drawdowns and unresolved coverage gaps.",
+    "check": "Reconcile one period by hand, include a no-trade control and label any missing delisting history. The output is a paper evaluation.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.cfainstitute.org/insights/professional-learning/refresher-readings/2026/backtesting-and-simulation"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "investment-thesis-falsifier",
+    "title": "What would overturn this investment thesis?",
+    "when": "A research memo rests on assumptions that can be challenged against public disclosures.",
+    "skip": "For a single disclosed fact, quote its dated filing and stop.",
+    "input": "A dated research hypothesis, its proposed mechanism, one issuer and source filings available at the cutoff.",
+    "steps": [
+      "Analyst — extract testable premises, each with a dated disclosure or an explicit unknown.",
+      "Challenger — seek a contradictory disclosure or plausible alternative explanation for each material premise.",
+      "Editor — record what future observation would overturn the thesis and when it could be known."
+    ],
+    "output": "A paper research memo separating reported facts, interpretation and falsification conditions.",
+    "check": "Each material factual premise traces to the correct page, date, entity and accounting period. No invented forecasts or trades. Match each figure to its accession and acceptance timestamp; flag later amendments and restated comparatives explicitly.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.sec.gov/search-filings/edgar-application-programming-interfaces"
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "builder"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "travel-radar-dry-run",
+    "title": "Audit a Travel Radar deal-score change",
+    "when": "A scoring change may reorder YYC weekend trips in the dry-run radar.",
+    "skip": "Skip the review if a frozen quote replay yields identical rankings and eligibility decisions.",
+    "input": "Frozen quote logs, party size, route vintage, local itinerary cutoffs, costs, old and proposed score rules.",
+    "steps": [
+      "Replay worker — evaluate both rules over identical as-of quotes using fixed local-time and trip eligibility rules.",
+      "Triage analyst — inspect only rank reversals, missing lodging, and near-cutoff itineraries.",
+      "Reviewer — check whether each changed recommendation follows from the rule or from incomplete price coverage."
+    ],
+    "output": "A local replay report listing changed ranks, reasons and unresolved quotes.",
+    "check": "Use only prior route history at each score date. Check a cross-midnight itinerary and a missing hotel quote. Preserve the dry-run boundary.",
+    "route": "standard",
+    "sources": [
+      "https://github.com/WilliamEbong/spontaneous-travel-radar",
+      "https://otexts.com/fpp3/toolbox.html"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "citation-retrieval-regression",
+    "title": "Did Answer Engine retrieval actually improve?",
+    "when": "A retriever or ranking change might improve citations on some question types while degrading others.",
+    "skip": "If only citation rendering changed, use a UI fixture with fixed evidence.",
+    "input": "Frozen question set, document snapshot, judged relevant passages and two retrieval configurations.",
+    "steps": [
+      "Curator — define question strata and acceptable evidence passages before running either version.",
+      "Evaluator — compute retrieval ranks on the snapshot and extract changed or missing citations.",
+      "Reviewer — blindly inspect a stratified sample of changed claims for direct support and abstention."
+    ],
+    "output": "A per-query retrieval delta and a separate claim-support error table.",
+    "check": "Use identical corpus IDs and query versions. Report retrieval relevance and answer support separately, with unjudged passages labeled. Report judged coverage for both systems and inspect paired per-query changes; unjudged material remains unknown.",
+    "route": "standard",
+    "sources": [
+      "https://trec.nist.gov/data/qrels_eng/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "feed-change-triage",
+    "title": "Trace a broken data feed",
+    "when": "A dashboard count changed after an upstream file format or data release changed.",
+    "skip": "For a known header rename, update the mapping and run the existing contract fixture.",
+    "input": "Two sample exports, expected table schema, downstream aggregation and a reproducible count discrepancy.",
+    "steps": [
+      "Profiler — diff field types, units, keys, missing-value markers and duplicate counts using scripts.",
+      "Investigator — trace the first changed aggregation back to concrete rows.",
+      "Verifier — replay both releases against the candidate mapping and quarantine ambiguous records."
+    ],
+    "output": "A schema change note, reconciled counts and a fixture for the failing case.",
+    "check": "Account for every input row as accepted or quarantined. Preserve genuine zeros and distinguish them from missing values.",
+    "route": "investigate-first",
+    "sources": [
+      "https://specs.frictionlessdata.io/table-schema/"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "portable-sheet-round-trip",
+    "title": "Will this sheet survive export and reimport?",
+    "when": "An ArtCraft/GridCraft or other tabular export must feed a second application.",
+    "skip": "If the same format and schema already have a green fixture, rerun it without model calls.",
+    "input": "Two supported public export/import paths, intended CSV dialect and synthetic fixture cells including leading zeros, quotes, Unicode and empty values.",
+    "steps": [
+      "Fixture author — declare which cell values and types the receiving app must preserve.",
+      "Round-trip worker — export and reimport fixture copies using supported commands or UI, then parse both results.",
+      "Reviewer — classify mismatches as dialect, type inference, or unsupported spreadsheet semantics."
+    ],
+    "output": "A compatibility matrix, minimal failing fixture and explicit export settings.",
+    "check": "Compare parsed cell values, identifiers and row counts. Use the agreed mapping for blanks; report unsupported formulas or formatting separately.",
+    "route": "standard",
+    "sources": [
+      "https://specs.frictionlessdata.io/table-schema/",
+      "https://www.rfc-editor.org/info/rfc4180/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "rea-package-asset-diff",
+    "title": "Locate a changed asset in two owned releases",
+    "when": "A known theme, locale string or icon changed in two releases of an application you maintain.",
+    "skip": "Compare source manifests directly if the built asset provenance is already documented.",
+    "input": "Two owned release packages, hashes, a specific asset or locale key, and the expected visible difference.",
+    "steps": [
+      "Archivist — inventory package metadata and asset manifests using ordinary archive tools.",
+      "Investigator — use available REA read-only package inspection only if packaging obscures the asset-to-feature mapping.",
+      "Reviewer — compare the extracted asset or value with the two visible outputs and cite its path and digest."
+    ],
+    "output": "A versioned asset lineage note with confirmed and unresolved mappings.",
+    "check": "Both package hashes match the supplied originals. A same-release negative control yields no semantic asset change; timestamp-only differences are ignored.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/morluto/rea"
+    ],
+    "owners": [
+      "builder",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "clean-room-interaction-parity",
+    "title": "Behavioral parity from an isolated specification",
+    "when": "A small interaction in your own or licensed tool needs an independently implemented counterpart.",
+    "skip": "Implement from the public specification if a representative acceptance fixture already exists.",
+    "input": "A fresh implementation project containing only an approved behavior specification and synthetic fixtures. A separate observer previously documented the owned tool or explicitly permitted interaction. Exclude originals, recordings and implementation details from all model-visible paths and instructions.",
+    "steps": [
+      "Boundary reviewer — confirm separate observation and implementation contexts and a spec-only handoff. If these cannot be established, hold.",
+      "Builder — implement from the approved specification and newly created assets in the isolated workspace.",
+      "Verifier — replay the approved fixtures against the new implementation; list differences by state transition."
+    ],
+    "output": "A behavior specification, isolated prototype and parity report.",
+    "check": "Replay normal, empty and keyboard-only examples. Every parity claim names the input, observed transition and remaining discrepancy.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/storytold/craft-anything",
+      "https://reactos.org/intellectual-property-guideline/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "image-export-fidelity",
+    "title": "Diagnose an image export discrepancy",
+    "when": "A PhotoCraft or VectorCraft PNG looks different after export or in another renderer.",
+    "skip": "Run a pixel checksum if identical decoded pixels are the entire requirement.",
+    "input": "Original synthetic test image, export settings, target renderer and expected dimensions, color space and alpha behavior.",
+    "steps": [
+      "Inspector — read public PNG metadata and decode pixels for each export using the same color interpretation.",
+      "Analyst — compare alpha, edges and color-profile handling with a controlled test ramp and two backgrounds.",
+      "Reviewer — identify the first transformation that changes appearance and preserve the smallest example."
+    ],
+    "output": "A before/after visual diff, measured pixel deltas, metadata summary and repeatable export recipe.",
+    "check": "Compare equivalent color spaces and alpha handling. Preserve source bytes and report any expected quantization separately.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.w3.org/TR/png-3/"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  }
+]

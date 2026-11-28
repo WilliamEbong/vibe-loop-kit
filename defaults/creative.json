@@ -1,0 +1,386 @@
+[
+  {
+    "id": "interview-paper-cut",
+    "title": "Interview paper cut",
+    "when": "Several takes cover the same answer and the strongest concise cut needs editorial judgment.",
+    "skip": "The user already supplied an approved edit decision list. Render it directly.",
+    "input": "Original footage, timestamped transcript, audience, runtime and intended takeaway. Supply the timestamped transcript and text probe report to workers. An independently confirmed render command and playback inspection must identify the cut reviewed.",
+    "steps": [
+      "Transcript editor — mark complete answers and retakes in the supplied timestamped transcript.",
+      "Story editor — author an edit decision list and a reversible render script that writes a new preview.",
+      "Timing tester — write checks for source bounds, output duration and a source-timecode map at every join.",
+      "Continuity reviewer — compare verified playback notes at each join with the original question and answer."
+    ],
+    "output": "Edit decision list and review MP4.",
+    "check": "Every range exists in the source, the output meets the agreed runtime, and the reviewer identifies the source interval for each retained statement.",
+    "route": "standard",
+    "sources": [
+      "https://ffmpeg.org/ffprobe.html",
+      "https://ffmpeg.org/ffmpeg-filters.html"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "caption-repair",
+    "title": "Caption repair for a finished cut",
+    "when": "A transcript exists, but retiming, speaker changes or meaningful sounds affect understanding.",
+    "skip": "A verified caption file already matches this exact cut and only needs format conversion.",
+    "input": "Locked video, caption track, speaker and terminology list, and required delivery format. Supply the caption track, duration, transcript and timestamped audio observations as text. Require actual muted playback inspection of the final cut.",
+    "steps": [
+      "Timing tester — write checks for gaps, overlaps, out-of-range cues and long lines.",
+      "Caption editor — correct cue text and timing from the source transcript, terminology list and timestamped listening notes.",
+      "Playback reviewer — verify timestamped observations from actual muted playback through interruptions, speaker changes and dense graphics."
+    ],
+    "output": "Corrected caption track and timestamped list of any uncertain words.",
+    "check": "All cue times fit the locked cut. Verify flagged cues, proper nouns, and any captions covering essential on-screen content.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://www.w3.org/WAI/media/av/captions/",
+      "https://ffmpeg.org/ffprobe.html"
+    ],
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "spoken-audio-conform",
+    "title": "Spoken-audio delivery check",
+    "when": "A multiclip edit has uneven dialogue, music masking, or multiple delivery targets.",
+    "skip": "A clean single-source master already has a verified measurement report for the same delivery brief.",
+    "input": "Locked media, stems when available, and owner-supplied loudness, peak and channel targets. Supply text reports and timecoded listening notes. Run only independently confirmed metering and rendering commands. Audition the final encode.",
+    "steps": [
+      "Mix planner — inspect supplied channel and loudness reports and mark problematic time ranges from listening notes.",
+      "Mix editor — author a reversible mix script and output specification for confirmed local media tools.",
+      "Metering tester — write target checks for the encoded output, including channel layout, peak, programme loudness and duration.",
+      "Audio reviewer — verify measurements and transition listening notes from the actual final encode."
+    ],
+    "output": "Delivery master and before-and-after measurement sheet.",
+    "check": "Measured output meets the supplied targets, channel layout and duration; spot-listen for distortion and pumping at the loudest transitions.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://ffmpeg.org/ffmpeg-filters.html",
+      "https://ffmpeg.org/ffprobe.html"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "social-clip-adaptations",
+    "title": "Social clip adaptations",
+    "when": "One long interview or essay needs several clips with different self-contained audience promises.",
+    "skip": "One exact excerpt and caption have already been approved. Use the normal export path.",
+    "input": "Source recording, cleared assets, transcript, audience and destination-specific dimensions supplied for this job. Supply transcript, timecodes and probe metadata as text. Require confirmed local rendering and visual playback of each delivered crop.",
+    "steps": [
+      "Story editor — shortlist self-contained moments against the timestamped source transcript.",
+      "Clip editor — draft captions, crop decisions and a local render script for the selected excerpts.",
+      "Delivery tester — write checks for time ranges, expected dimensions, caption timing and output files.",
+      "Context reviewer — compare hooks with the original answers and inspect timecoded evidence from actual playback of each crop."
+    ],
+    "output": "Draft clip pack with source timecodes, proposed captions and platform-specific previews.",
+    "check": "Each clip is intelligible alone; source quotes retain their qualifiers and important faces, labels and captions remain inside the chosen crop. Deliver drafts locally and leave posting to the owner.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://www.w3.org/WAI/media/av/captions/",
+      "https://ffmpeg.org/ffprobe.html"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "retention-edit-hypothesis",
+    "title": "Retention-led edit experiment",
+    "when": "Audience retention has unexpected dips or spikes and the next edit needs a testable change.",
+    "skip": "Only total views are available, or the edit decision is already specified.",
+    "input": "A retention export for a named video, its exact published cut, traffic context and one comparable baseline if available. Supply aggregate retention data and timecoded observations from the exact published cut.",
+    "steps": [
+      "Analytics planner — use the supplied retention table to identify material changes and align them with the published cut.",
+      "Experiment designer — use timecoded observations from actual playback to propose one edit, alternative explanations and a metric.",
+      "Experiment reviewer — verify timestamps, comparability and the condition that would disconfirm the hypothesis."
+    ],
+    "output": "Annotated timeline and one local experiment brief.",
+    "check": "Each proposed edit cites a timestamp, visible or audible event, and comparison. Label interpretations as hypotheses until comparable follow-up data exists.",
+    "route": "investigate-first",
+    "sources": [
+      "https://support.google.com/youtube/answer/9314415?hl=en"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "visual-reference-direction",
+    "title": "Visual Atlas reference direction",
+    "when": "A layout or motion treatment needs an original visual direction supported by actual reference images.",
+    "skip": "The project already has an approved direction and the task is a mechanical resize or token change.",
+    "input": "Design brief, required content, output dimensions and permitted Visual Atlas collections. Supply text reference records and permissions. Require visual inspection of the original images and both rendered studies at full and thumbnail size.",
+    "steps": [
+      "Reference librarian — select rights-checked Visual Atlas records from a local text export with source IDs and observed visual features.",
+      "Art director — author two studies from the same content and viewport, identifying the visible technique borrowed from each reference.",
+      "Design reviewer — compare inspection notes from actual rendered studies at both sizes and explain which direction survives reduction."
+    ],
+    "output": "Contact sheet with source IDs, observation notes and two comparable local studies.",
+    "check": "Every reference has an allowed review state for its intended use; every observation points to a visible feature; the selected study works with the actual content.",
+    "route": "standard",
+    "sources": [
+      "https://github.com/WilliamEbong/visual-atlas/blob/main/README.md",
+      "https://wiki.creativecommons.org/Recommended_practices_for_attribution"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "asset-attribution-ledger",
+    "title": "Asset attribution and reuse ledger",
+    "when": "A video, course or visual essay combines images, music or footage from multiple collections.",
+    "skip": "Every asset is owner-created and that provenance is already recorded against this edit.",
+    "input": "Delivered asset list, source records, intended uses and original item-level permission or licence statements. Supply a text manifest of hashes, filenames and source URLs from the project’s trusted inventory tool.",
+    "steps": [
+      "Inventory planner — reconcile the supplied hash manifest with assets actually used in the edit.",
+      "Credit editor — build an itemized ledger and generate a credit block from the original item-level licence records.",
+      "Rights reviewer — cross-check modifications, attribution and unresolved use conditions; flag unclear items for owner resolution."
+    ],
+    "output": "Asset ledger, draft credits and a short list of items requiring owner resolution.",
+    "check": "Each used asset maps to a source record and the ledger distinguishes verified terms from unknowns. Check generated credits against the exact item and licence.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/WilliamEbong/visual-atlas/blob/main/README.md",
+      "https://wiki.creativecommons.org/Recommended_practices_for_attribution"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "course-objective-alignment",
+    "title": "CourseForge objective and assessment alignment",
+    "when": "A draft course explains a topic but it is unclear whether its assessments test the decisions learners need to make.",
+    "skip": "Only a cosmetic revision is requested and objectives or assessments are untouched.",
+    "input": "Approved learner profile, source dossier, course objectives, storyboard and existing assessments.",
+    "steps": [
+      "Instructional designer — map each observable objective to an authentic decision and feedback.",
+      "Assessment editor — repair items where guessing or verbal recall can satisfy a performance objective.",
+      "Independent reviewer — try a plausible wrong answer and check whether feedback addresses its misconception."
+    ],
+    "output": "Objective-to-assessment map and proposed revisions for the current CourseForge stage.",
+    "check": "Every required objective has a scored or observable action, a success criterion and a source-backed feedback explanation. Preserve stage locks and existing approvals.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/CourseForge/blob/main/README.md",
+      "https://github.com/WilliamEbong/courseforge-studio"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "course-learner-path",
+    "title": "CourseForge learner-path rehearsal",
+    "when": "Branching interactions, quiz retries or completion changes could strand a learner in a published course.",
+    "skip": "The existing rehearsal already covers this unchanged package and delivery target.",
+    "input": "Local Web or SCORM export, intended delivery environment, learner paths and expected score/completion states. Supply text export metadata and path scripts. Require actual local playback or browser inspection evidence for keyboard, focus and completion claims.",
+    "steps": [
+      "Scenario designer — choose pass, fail, retry, revisit and keyboard-only paths applicable to this course.",
+      "Test author — write replayable path checks for confirmed local browser or test LMS tooling with expected focus, score and completion states.",
+      "Accessibility reviewer — compare the captured path traces and actual keyboard/visual inspection notes with the expected outcomes."
+    ],
+    "output": "Replayable path matrix, evidence and a short repair list.",
+    "check": "A fresh session reaches the intended ending by keyboard. Expected score and completion agree with the test environment on each path; offline Web results alone cannot establish LMS behavior.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://github.com/WilliamEbong/courseforge-studio",
+      "https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/",
+      "https://www.w3.org/WAI/tutorials/page-structure/headings/"
+    ],
+    "owners": [
+      "planner",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "essay-source-counterreading",
+    "title": "Essay source and counterreading pass",
+    "when": "A researched essay blends quotation, historical claims and interpretation that might drift apart during editing.",
+    "skip": "The requested edit concerns typography or spacing only.",
+    "input": "Draft, edition-specific excerpts or page references, thesis and any source notes.",
+    "steps": [
+      "Claim editor — separate checkable historical claims, quotations and interpretive judgments.",
+      "Source checker — verify quotations against the cited edition and use bibliographic identifiers to reconcile mismatched works.",
+      "Counterreader — articulate the strongest competing reading and flag where the prose implies certainty beyond the source."
+    ],
+    "output": "Annotated draft with pinpoint citations and proposed edits preserving the author’s voice.",
+    "check": "Each quotation and material factual claim has a retrievable locator or an explicit unresolved flag. Metadata verifies the work’s identity; verify quoted wording from the text.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.crossref.org/documentation/retrieve-metadata/rest-api/"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "lorekeeper-continuity",
+    "title": "Lorekeeper continuity investigation",
+    "when": "A scene revision changes who knew what, where a character was, or the order of events.",
+    "skip": "Only spelling changes and the existing continuity check is green.",
+    "input": "Changed scenes, their canonical Markdown records, timeline and explicitly approved retcons.",
+    "steps": [
+      "Continuity planner — trace flagged characters, places and events in the supplied Lorekeeper report.",
+      "Canon editor — compare conflicts with the source scenes and propose the smallest canon-preserving draft repair.",
+      "Regression tester — specify checks for affected records and nearby timeline edges on a draft copy.",
+      "Story reviewer — distinguish accidental contradiction from unreliable narration using passages and the confirmed rerun."
+    ],
+    "output": "Contradiction ledger linked to scenes and a minimal proposed continuity patch.",
+    "check": "Each issue cites two conflicting passages or timeline records. Unapproved retcons remain proposals, and the rerun introduces no new affected-record failures.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/WilliamEbong/lorekeeper/blob/main/README.md"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "video-to-vault-intake",
+    "title": "Video-to-notes intake and reconciliation",
+    "when": "A batch of saved videos contains spoken and visual information to route into the knowledge system.",
+    "skip": "A content hash and matching note already exist for every file.",
+    "input": "Check recording permissions and approved processors before transcription or frame extraction. Local recordings, intake directory, output inbox and per-session cost cap. Provide text manifests and timestamped speech and frame descriptions from approved local tools. Require actual frame/audio inspection for uncertain claims.",
+    "steps": [
+      "Intake planner — inspect the supplied hash manifest and timestamped speech and visual notes from the approved feeder.",
+      "Vault maintainer — prepare a proposed wiki patch from verified evidence, respecting approved paths and the one-maintainer rule.",
+      "Intake tester — write duplicate-input and vault-boundary checks against a disposable fixture.",
+      "Evidence reviewer — compare ambiguous claims with timecoded audio or frame inspection notes and inspect the proposed patch."
+    ],
+    "output": "Source-linked raw notes, duplicate manifest and proposed wiki changes.",
+    "check": "Re-running unchanged input creates zero duplicate notes. Each accepted note has traceable speech or frame evidence, and only the designated maintainer writes curated pages.",
+    "route": "standard",
+    "sources": [
+      "https://github.com/WilliamEbong/video-to-notes/blob/main/README.md",
+      "https://github.com/WilliamEbong/second-brain-system"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "knowledge-conflict-reconcile",
+    "title": "Second-brain claim reconciliation",
+    "when": "A new source conflicts with an existing wiki entry or a private note overlaps a shareable topic.",
+    "skip": "The item is an exact duplicate with no changed evidence or privacy state.",
+    "input": "New source note, relevant wiki entries, source provenance and vault privacy policy.",
+    "steps": [
+      "Link planner — identify affected permitted pages and backlinks from the supplied index.",
+      "Vault maintainer — compare dates, definitions and sources and prepare a minimal patch preserving credible disagreement.",
+      "Evidence reviewer — check changed claims and privacy boundaries against the supplied link-validation report."
+    ],
+    "output": "Proposed wiki patch with a conflict note and source links.",
+    "check": "Every changed claim points to a permitted source. Check links from shareable pages against the protected paths and preserve meaningful uncertainty.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/WilliamEbong/second-brain-system"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  },
+  {
+    "id": "visual-essay-shot-plan",
+    "title": "Visual essay shot plan",
+    "when": "An essay or lesson needs footage that illustrates its argument without turning analogy into apparent evidence.",
+    "skip": "The approved shot list already has material, rights and timing for every beat.",
+    "input": "Voiceover script, source claims, asset ledger, target duration and Visual Atlas references. Supply the script, asset descriptions, rights records and probe metadata as text. Require confirmed rendering and playback of the actual animatic.",
+    "steps": [
+      "Script editor — mark voiceover beats as explanation, direct evidence or transition.",
+      "Shot editor — draft an asset- and timecode-linked shot list and a local animatic render script using cleared material.",
+      "Timing tester — write checks for source IDs, shot coverage, time ranges and required duration.",
+      "Review editor — compare the voiceover with timecoded visual observations from playback of the actual animatic at each claim boundary."
+    ],
+    "output": "Timed animatic and a shot list with claim mappings, provenance and gaps.",
+    "check": "A documentary claim is supported by its cited evidence; illustrations are identifiable as such. Every placed shot has a source ID and every beat fits the intended duration.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://github.com/WilliamEbong/visual-atlas/blob/main/README.md",
+      "https://ffmpeg.org/ffmpeg-filters.html",
+      "https://wiki.creativecommons.org/Recommended_practices_for_attribution"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "course-research-refresh",
+    "title": "CourseForge source-change impact review",
+    "when": "An authoritative source changed after a course was approved and its effect on lessons and assessments is unclear.",
+    "skip": "The change is metadata-only and no course claim or assessment references that field.",
+    "input": "Prior and current primary-source versions, CourseForge claim map and current approved artifact.",
+    "steps": [
+      "Impact planner — map changed source passages to claims, screens and questions in the approved artifact.",
+      "Subject editor — classify affected claims and draft coordinated changes to the explanation, assessment and feedback.",
+      "Instructional reviewer — check revised answer keys against the new source and verify that locked content remains subject to approval."
+    ],
+    "output": "Versioned impact ledger and proposed edits at the appropriate course stage.",
+    "check": "Every changed passage has a disposition. Recheck any answer key or feedback tied to a superseded claim and preserve approval gates for locked content.",
+    "route": "investigate-first",
+    "sources": [
+      "https://github.com/WilliamEbong/CourseForge/blob/main/README.md"
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ],
+    "workOrder": "parallel"
+  }
+]

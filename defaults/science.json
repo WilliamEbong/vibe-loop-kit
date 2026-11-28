@@ -1,0 +1,307 @@
+[
+  {
+    "id": "literature-search-replay",
+    "title": "Replay a biomedical literature search",
+    "when": "A review is being updated or a collaborator needs to reproduce its search.",
+    "skip": "With unchanged export hashes and no new search date, reuse the search log.",
+    "input": "Review question, eligibility rules, database names, exact dated queries and citation exports.",
+    "steps": [
+      "Search auditor — compare each query with the eligibility concepts and document uncovered synonyms.",
+      "Retrieval operator — import supplied citations and preserve database, search date, filters and record identifiers. If a new search is needed, hold for its dated export.",
+      "Reconciliation tester — write an isolated fixture to verify deduplication and repeatability on the same input."
+    ],
+    "output": "Dated search manifest, source-preserving deduplicated ledger and queue of new citations.",
+    "check": "Raw totals reconcile to unique records plus duplicate occurrences; rerunning on the same export yields the same identifiers.",
+    "route": "standard",
+    "sources": [
+      "https://www.prisma-statement.org/prisma-search",
+      "https://www.prisma-statement.org/prisma-2020"
+    ],
+    "workOrder": "build-first",
+    "owners": [
+      "planner",
+      "builder",
+      "tester"
+    ]
+  },
+  {
+    "id": "study-family-linkage",
+    "title": "Link publications from the same study",
+    "when": "Several reports may describe different follow-ups or subgroups of one cohort.",
+    "skip": "Skip extra review for exact duplicate identifiers; retain distinct follow-ups.",
+    "input": "Published reports with registry IDs, populations, settings, sample sizes and recruitment dates.",
+    "steps": [
+      "Linkage script — cluster exact identifiers and emit candidate families using overlapping descriptors.",
+      "Evidence checker — independently compare recruitment periods, study IDs and endpoints; flag overlapping samples with distinct follow-ups.",
+      "Adjudicator — inspect disputed links against source passages; retain uncertain families separately and hold any pooled count that depends on them."
+    ],
+    "output": "Publication-to-study crosswalk with evidence and unresolved overlap flags.",
+    "check": "Every report is accounted for; a companion follow-up stays linked while its distinct endpoint and time point remain recoverable.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-05"
+    ],
+    "workOrder": "parallel",
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "estimate-extraction-audit",
+    "title": "Audit estimates in a biomedical evidence table",
+    "when": "A synthesis draws numerical findings from multiple observational studies.",
+    "skip": "For one clearly labelled value, use one extraction and manually inspect the source cell.",
+    "input": "Eligible papers, declared outcome, time point, effect measure and preselected population.",
+    "steps": [
+      "Extractor — capture each estimate, uncertainty interval, unit, reference group and exact source locator.",
+      "Validation script — check interval order, units, time-point labels and required fields.",
+      "Independent reader — reconcile high-impact or ambiguous cells against the source and log unresolved discrepancies."
+    ],
+    "output": "Evidence matrix with source locations and a discrepancy ledger.",
+    "check": "Every reported estimate has a locator; crude and adjusted estimates, odds ratios and risk ratios stay individually labelled. Record the adjustment set and appraisal status. Mark risk of bias unassessed unless separately appraised.",
+    "route": "standard",
+    "sources": [
+      "https://www.cochrane.org/authors/handbooks-and-manuals/handbook/current/chapter-05",
+      "https://www.strobe-statement.org/checklists/"
+    ],
+    "workOrder": "parallel",
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "cohort-flow-reconciliation",
+    "title": "Reconcile a cohort flow diagram",
+    "when": "Draft inclusion criteria or analysis-denominator changes could affect an observational result.",
+    "skip": "When exclusions and outputs are unchanged, rerun the reconciliation script only.",
+    "input": "Approved aggregate stage counts, cohort definitions and an explanation of overlapping exclusions.",
+    "steps": [
+      "Cohort mapper — define ordered stages, eligible units and which exclusions overlap.",
+      "Count tester — encode an aggregate fixture with overlapping exclusion reasons and a zero-event stage.",
+      "Flow analyst — reconcile mutually exclusive exits and retained counts into a stage-by-stage table.",
+      "Methods reviewer — verify denominators and hold affected results when unique exits cannot be recovered from the supplied aggregate data."
+    ],
+    "output": "Flow table, denominator dictionary and questions for the project owner.",
+    "check": "Initial total minus unique exits equals the final total; overlapping reasons are explicitly separated from counts of unique exits. Check complementary disclosure through totals and differences before including derived cells.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.strobe-statement.org/checklists/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "health-indicator-crosswalk",
+    "title": "Check whether two public health indicators can be compared",
+    "when": "The sibling team wants a comparison across geography, years or public data releases.",
+    "skip": "If both extracts use the same unchanged indicator definition, reference period and geography, compare through the existing script.",
+    "input": "Public aggregate tables, codebooks, geography vintages, units and release dates.",
+    "steps": [
+      "Metadata reader — compare numerator, denominator, units, coverage, reference period and geographic boundaries.",
+      "Crosswalk script — join exact codes and enumerate unmatched records and many-to-many matches.",
+      "Epidemiology reviewer — classify comparisons as aligned, conditionally aligned or unsuitable; document each condition."
+    ],
+    "output": "Versioned comparison crosswalk with row-level comparability decisions.",
+    "check": "A changed denominator or boundary is flagged on a fixture; incompatible observations never enter a combined trend.",
+    "route": "investigate-first",
+    "sources": [
+      "https://datatopics.worldbank.org/world-development-indicators/",
+      "https://www.strobe-statement.org/checklists/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "suppression-aware-table-refresh",
+    "title": "Refresh public tables without turning suppressed cells into zeros",
+    "when": "A new Canadian public-statistics release feeds a chart, dashboard or briefing.",
+    "skip": "Unchanged checksums and metadata require no new model call.",
+    "input": "Current and previous published aggregate extracts, release metadata and the publisher’s symbol key.",
+    "steps": [
+      "Ingestion script — preserve values, flags, periods and release identifiers as separate columns.",
+      "Diff script — count new, revised, suppressed and missing cells and test the published symbol mappings.",
+      "Analyst — investigate only unfamiliar codes or revisions that change the interpretation."
+    ],
+    "output": "Refreshed table with release notes and a machine-readable revision ledger.",
+    "check": "Suppressed, unreliable, unavailable and genuine zero values stay distinct through CSV export and charts; missing confidential values remain missing. Check complementary disclosure through totals and differences before including derived cells.",
+    "route": "standard",
+    "sources": [
+      "https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol"
+    ],
+    "workOrder": "build-first",
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "age-standardization-audit",
+    "title": "Audit a population rate comparison",
+    "when": "Different population age structures may explain a geographic or time-period comparison.",
+    "skip": "Use the published rates directly when both share the same definition, standard and age bands and no recalculation is needed.",
+    "input": "Released age-specific event counts and populations, selected standard weights, year, units and published comparator.",
+    "steps": [
+      "Methods analyst — establish rate definition, age-band alignment and named standard population.",
+      "Benchmark tester — freeze an aligned reference calculation, rounding tolerance and a fixture with an unobserved age stratum.",
+      "Rate script — compute stratum rates and weighted totals; flag missing or suppressed strata and zero denominators.",
+      "Independent checker — reproduce one eligible comparison and explain divergence from the published benchmark."
+    ],
+    "output": "Crude and standardized comparison table with weight version and excluded comparisons.",
+    "check": "All target weights are represented and sum to one within declared precision; independent calculation agrees to published rounding for an aligned benchmark. Hold the affected comparison if its required strata cannot be reconstructed from released data. Check complementary disclosure through totals and differences before including derived cells.",
+    "route": "standard",
+    "sources": [
+      "https://www.cdc.gov/united-states-cancer-statistics/technical-notes/incidence-death-rates.html",
+      "https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "human-gene-identifier-audit",
+    "title": "Resolve human gene symbols before joining datasets",
+    "when": "A human-gene results table uses legacy, mixed or ambiguous identifiers.",
+    "skip": "Stable identifiers matched uniquely against the same pinned release can use the deterministic join alone.",
+    "input": "Non-identifying human gene table, identifier namespace, species, and dated HGNC mapping file.",
+    "steps": [
+      "Mapping script — join approved IDs first, then enumerate exact previous or alias matches with release provenance.",
+      "Curator — inspect ambiguous and withdrawn symbols using recorded source evidence.",
+      "Join auditor — quantify unmatched and one-to-many mappings and detect accidental row multiplication."
+    ],
+    "output": "Versioned ID crosswalk with ambiguity states and join diagnostics.",
+    "check": "Each input row is accounted for; ambiguous aliases produce no silent assignment and duplicates cannot inflate downstream counts.",
+    "route": "standard",
+    "sources": [
+      "https://www.genenames.org/download/statistics-and-files/"
+    ],
+    "workOrder": "build-first",
+    "owners": [
+      "builder",
+      "builder",
+      "tester"
+    ]
+  },
+  {
+    "id": "human-expression-design-audit",
+    "title": "Check whether a human expression contrast is estimable",
+    "when": "A collaborator brings human expression counts and wonders whether groups can be compared.",
+    "skip": "Skip model review when only a verified file-format conversion is requested.",
+    "input": "Synthetic fixtures or authorized, non-identifying design summaries and local diagnostics, including contrast, batch and pairing. Keep original participant metadata and counts outside model-visible files. Confirm permission for the specific processor and derived outputs before use.",
+    "steps": [
+      "Design reviewer — distinguish independent biological samples from technical replicates and define the target contrast.",
+      "Design tester — define a confounded fixture and one crossed design as independent controls.",
+      "Design analyst — align samples, tabulate batch by group and check the rank of the specified design.",
+      "Independent reviewer — mark the affected contrast as held if its effect cannot be separated; record the missing design information."
+    ],
+    "output": "Study-design audit, sample alignment report and go/hold decision for the proposed contrast.",
+    "check": "A fixture with group perfectly confounded with batch yields hold; duplicate samples and missing design variables are explicitly reported. Verify assay input type, pairing and repeat observations locally; avoid fitting when a contrast is confounded.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.bioconductor.org/packages/release/bioc/vignettes/DESeq2/inst/doc/DESeq2.html",
+      "https://www.grants.nih.gov/grants/guide/notice-files/NOT-OD-25-081.html"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "planner",
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "human-expression-results-qc",
+    "title": "Review a human gene-expression result before interpretation",
+    "when": "An approved observational human expression analysis has produced a candidate results table.",
+    "skip": "For a pure table reformat, run schema, order and checksum checks only.",
+    "input": "Approved aggregate gene-level results, contrast definition, analysis manifest and existing model diagnostics. Supply only permitted aggregate diagnostics; label shrunken versus unshrunken effect estimates.",
+    "steps": [
+      "Results auditor — verify direction, reference group, effect scale, filtering rule and adjustment family.",
+      "QC script — summarize missing adjusted values and compare reported counts with the exported result.",
+      "Interpretation reviewer — check that observational effects are described as associations with uncertainty, cohort and batch limits."
+    ],
+    "output": "Annotated result table and a concise limitations note for collaborators.",
+    "check": "A direction-reversed fixture fails; missing adjusted values remain distinguishable from evidence of no effect; counts reconcile after filters.",
+    "route": "standard",
+    "sources": [
+      "https://www.bioconductor.org/packages/release/bioc/vignettes/DESeq2/inst/doc/DESeq2.html",
+      "https://www.genenames.org/download/statistics-and-files/"
+    ],
+    "workOrder": "test-first",
+    "owners": [
+      "tester",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "observational-brief-review",
+    "title": "Prepare a two-person public health research brief",
+    "when": "the two collaborators need an inspectable account of an aggregate observational result.",
+    "skip": "A copy-edit with unchanged numbers can use one editor and a table-to-text check.",
+    "input": "Approved aggregate findings, data vintage, subgroup definitions, analysis plan and open questions.",
+    "steps": [
+      "Analyst — link numerators, denominators, uncertainty and stated limits to a versioned table.",
+      "Writer — draft a one-page brief with direct observations and alternative explanations.",
+      "Fresh reviewer — trace every headline number and flag causal language or unstated population changes."
+    ],
+    "output": "Local collaboration brief, annotated evidence table and a list of decisions for the next meeting.",
+    "check": "Each headline result reproduces from its linked row; the population, period and uncertainty appear alongside its interpretation. Check complementary disclosure through totals and differences before including derived cells.",
+    "route": "standard",
+    "sources": [
+      "https://www.strobe-statement.org/checklists/",
+      "https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol"
+    ],
+    "workOrder": "build-first",
+    "owners": [
+      "builder",
+      "builder",
+      "reviewer"
+    ]
+  },
+  {
+    "id": "research-gap-triage",
+    "title": "Turn a broad research idea into a feasible secondary-data question",
+    "when": "Several biomedical or population-health questions compete for limited analysis time.",
+    "skip": "A single prespecified question with a verified dataset and outcome can go straight to the analysis plan.",
+    "input": "Candidate questions, discovery search results, inclusion criteria and public or approved dataset dictionaries.",
+    "steps": [
+      "Question planner — declare feasibility ranking criteria and the required population, observation window and outcome.",
+      "Evidence mapper — attach one primary source and one possible counterexample or uncertainty to each candidate.",
+      "Feasibility reviewer — assess population coverage, outcome availability, timing and denominator against the dictionary.",
+      "Decision reviewer — reconcile the evidence and feasibility assessments, rank viable questions using the declared criteria and cite each unresolved gap."
+    ],
+    "output": "Shortlist of research questions with evidence, dataset fit, unresolved gaps and first falsification checks.",
+    "check": "Each shortlisted question names an observable outcome and comparator; a missing endpoint forces a hold and a narrow search is never used as proof of novelty.",
+    "route": "investigate-first",
+    "sources": [
+      "https://www.prisma-statement.org/prisma-search",
+      "https://www.strobe-statement.org/checklists/",
+      "https://datatopics.worldbank.org/world-development-indicators/"
+    ],
+    "workOrder": "parallel",
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ]
+  }
+]

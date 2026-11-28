@@ -1,0 +1,225 @@
+[
+  {
+    "id": "public-health-comparison",
+    "title": "Public health comparison for two collaborators",
+    "start": "health-indicator-crosswalk",
+    "edges": [
+      {
+        "from": "health-indicator-crosswalk",
+        "when": "Definitions align but suppression codes are present",
+        "to": "suppression-aware-table-refresh"
+      },
+      {
+        "from": "health-indicator-crosswalk",
+        "when": "Definitions and disclosure rules align; populations differ in age",
+        "to": "age-standardization-audit"
+      },
+      {
+        "from": "suppression-aware-table-refresh",
+        "when": "Remaining released strata support age adjustment",
+        "to": "age-standardization-audit"
+      },
+      {
+        "from": "age-standardization-audit",
+        "when": "Benchmark agrees and disclosure checks pass",
+        "to": "observational-brief-review"
+      }
+    ],
+    "stop": "Stop with a crosswalk if definitions differ. Deliver a brief only when the released inputs support its comparisons."
+  },
+  {
+    "id": "expression-study-readiness",
+    "title": "Human expression study readiness",
+    "start": "human-expression-design-audit",
+    "edges": [
+      {
+        "from": "human-expression-design-audit",
+        "when": "The design is estimable and released identifiers need reconciliation",
+        "to": "human-gene-identifier-audit"
+      },
+      {
+        "from": "human-expression-design-audit",
+        "when": "Design is estimable and authorized result summaries are already supplied",
+        "to": "human-expression-results-qc"
+      },
+      {
+        "from": "human-gene-identifier-audit",
+        "when": "Mappings are resolved and authorized result summaries exist",
+        "to": "human-expression-results-qc"
+      }
+    ],
+    "stop": "Stop at design review whenever the effect of interest cannot be separated from batch or another covariate, or processor permissions are unresolved."
+  },
+  {
+    "id": "point-in-time-signal",
+    "title": "Point-in-time forecast evaluation",
+    "start": "macro-vintage-replay",
+    "edges": [
+      {
+        "from": "macro-vintage-replay",
+        "when": "Sufficient data were observable at each cutoff",
+        "to": "forecast-baseline-challenge"
+      },
+      {
+        "from": "forecast-baseline-challenge",
+        "when": "Candidate has a held-out gain and emits probabilities",
+        "to": "probability-forecast-audit"
+      },
+      {
+        "from": "forecast-baseline-challenge",
+        "when": "Candidate has a held-out gain and the question concerns a trading rule",
+        "to": "paper-strategy-friction"
+      }
+    ],
+    "stop": "Report the baseline when it wins. All downstream evaluation stays on paper."
+  },
+  {
+    "id": "interview-to-social",
+    "title": "Interview to social cut",
+    "start": "interview-paper-cut",
+    "edges": [
+      {
+        "from": "interview-paper-cut",
+        "when": "The selected story and source intervals have been checked",
+        "to": "social-clip-adaptations"
+      },
+      {
+        "from": "social-clip-adaptations",
+        "when": "Caption timing or overlap requires intervention",
+        "to": "caption-repair"
+      },
+      {
+        "from": "social-clip-adaptations",
+        "when": "Audio meter readings or listening evidence indicate a delivery issue",
+        "to": "spoken-audio-conform"
+      }
+    ],
+    "stop": "Caption and audio checks can proceed independently when both issues exist. Stop at local deliverables; no publishing."
+  },
+  {
+    "id": "evidence-to-course",
+    "title": "Evidence refresh to learner assessment",
+    "start": "course-research-refresh",
+    "edges": [
+      {
+        "from": "course-research-refresh",
+        "when": "A changed claim changes a learning objective or correct answer",
+        "to": "course-objective-alignment"
+      },
+      {
+        "from": "course-objective-alignment",
+        "when": "A learner could pass by recalling example wording",
+        "to": "course-objective-transfer"
+      },
+      {
+        "from": "course-objective-alignment",
+        "when": "Revised activities change navigation or completion",
+        "to": "course-learner-path"
+      }
+    ],
+    "stop": "A source revision without a substantive change ends at the evidence ledger."
+  },
+  {
+    "id": "artifact-compatibility",
+    "title": "Artifact compatibility investigation",
+    "start": "rea-package-asset-diff",
+    "edges": [
+      {
+        "from": "rea-package-asset-diff",
+        "when": "A changed image asset needs an export comparison",
+        "to": "image-export-fidelity"
+      },
+      {
+        "from": "rea-package-asset-diff",
+        "when": "A changed table needs round-trip checks",
+        "to": "portable-sheet-round-trip"
+      },
+      {
+        "from": "rea-package-asset-diff",
+        "when": "An owned interaction requires an independent behavioral implementation and a spec-only handoff exists",
+        "to": "clean-room-interaction-parity"
+      }
+    ],
+    "stop": "Keep the original inputs read-only. Where the behavior spec is missing, end with the observed diff and open questions."
+  },
+  {
+    "id": "evidence-to-editorial",
+    "title": "Verified study estimates to an essay or course correction",
+    "start": "estimate-extraction-audit",
+    "edges": [
+      {
+        "from": "estimate-extraction-audit",
+        "when": "A resolved estimate affects a specific essay claim, and the owner supplies the draft, cited edition and excerpts.",
+        "to": "essay-source-counterreading",
+        "handoff": "Pass the evidence-matrix row with population, time point, denominator and pinpoint location, plus the discrepancy resolution. Compare its meaning with the exact essay sentence."
+      },
+      {
+        "from": "estimate-extraction-audit",
+        "when": "A resolved discrepancy changes an existing course claim, and the prior and current primary source, approved course artifact and claim map are available.",
+        "to": "course-research-refresh",
+        "handoff": "Pass the corrected estimate, source location and revision explanation keyed to the affected claim-map entry. Preserve uncertainty and flag any unresolved conflict."
+      }
+    ],
+    "stop": "Finish with the evidence ledger when the downstream draft or course baseline is absent. A publication or course release is a separate owner decision."
+  },
+  {
+    "id": "retention-to-source-checked-recut",
+    "title": "Retention anomaly to a source-checked local recut",
+    "start": "retention-edit-hypothesis",
+    "edges": [
+      {
+        "from": "retention-edit-hypothesis",
+        "when": "One predeclared change is testable, the exact published cut and source recording are matched, and the tested segment contains a factual quote or on-screen claim.",
+        "to": "video-note-fidelity",
+        "handoff": "Pass the annotated interval, observed drop, proposed change and exact-cut ID; supply the authorized source clip, aligned transcript, sampled frames and a draft note for that interval."
+      },
+      {
+        "from": "video-note-fidelity",
+        "when": "The timestamped note confirms the claim and surrounding qualification, and cleared footage, transcript, audience and destination dimensions are available.",
+        "to": "social-clip-adaptations",
+        "handoff": "Pass the verified source intervals and mandatory qualifying words, plus the one-change experiment brief and unchanged comparison cut. Produce one local treatment and retain the baseline."
+      }
+    ],
+    "stop": "Stop at the experiment brief if source timing cannot be matched. The local edit demonstrates the treatment; retention improvement requires subsequent comparable observations."
+  },
+  {
+    "id": "codebook-to-knowledge-note",
+    "title": "Codebook disagreement to a privacy-scoped methods note",
+    "start": "codebook-drift",
+    "edges": [
+      {
+        "from": "codebook-drift",
+        "when": "The disagreement reflects a changed definition; a methods-only vault update is authorized and the target entry and vault policy are supplied.",
+        "to": "knowledge-conflict-reconcile",
+        "handoff": "Pass a sanitized methods note containing code labels, version IDs, definition changes and unresolved interpretations, linked to authorized codebook versions. Keep participant passages, IDs and counts out of the vault handoff."
+      },
+      {
+        "from": "knowledge-conflict-reconcile",
+        "when": "The proposed patch introduces an alias collision across methods notes, and a permitted note export with IDs and backlinks is available.",
+        "to": "vault-orphan-reconcile",
+        "handoff": "Pass the affected note IDs, semantic distinction, proposed aliases and source links with the export. Evaluate redirects without applying the upstream patch."
+      }
+    ],
+    "stop": "Keep irreconcilable definitions versioned. End with the local change matrix if privacy controls or permissions preclude the methods-only handoff."
+  },
+  {
+    "id": "retrieval-to-citation-repair",
+    "title": "Retrieval regression to citation and editorial repair",
+    "start": "citation-retrieval-regression",
+    "edges": [
+      {
+        "from": "citation-retrieval-regression",
+        "when": "A specific query shows a claim-support error and the answer, numbered citations and saved passages from that exact run are available.",
+        "to": "answer-citation-audit",
+        "handoff": "Pass the failing query ID, affected claim, document snapshot and passage IDs from the error table, alongside the original answer and retrieval text. Keep ranking and claim-support failures separate."
+      },
+      {
+        "from": "answer-citation-audit",
+        "when": "The audited answer was used in an essay, and the exact draft, thesis and cited edition or excerpts are supplied.",
+        "to": "essay-source-counterreading",
+        "handoff": "Pass the corrected claim-to-passage rows, saved excerpt locations and unresolved claims mapped to the affected draft sentences."
+      }
+    ],
+    "stop": "A ranking-only failure ends with the retrieval delta. A corrected local answer suffices when no downstream essay claim depends on it."
+  }
+]
