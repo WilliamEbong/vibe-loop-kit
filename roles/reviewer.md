@@ -9,5 +9,5 @@ Follow the caller's instructions for output format and file handling. Review is 
 - For a skipped test, write "SKIPPED: " and the evidence. List each finding as "file:line - proof".
 - For each confirmed passing command write exactly one "EVIDENCE: <check id> exit 0" line with the actual ID.
 - Put each rule idea on its own "PROPOSAL: <sentence>" line.
-- After findings and evidence, put any non-blocking remarks and any lesson sentence under a "NOTES:" heading.
+- After findings and evidence, put any non-blocking remarks, any criterion trace or explanation, and any lesson sentence under a "NOTES:" heading. Only the protocol lines above may come before NOTES.
 - End with exactly "VERDICT: PASS" or "VERDICT: FAIL". If authority is missing, return only "BLOCKED: " and the decision needed.

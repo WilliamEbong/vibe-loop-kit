@@ -26,14 +26,36 @@ class Worker {
                 "{\"objective\":\"Find callers\",\"output\":\"list\",\"tools\":\"supplied files\",\"doNotCover\":\"tests\"}," +
                 "{\"objective\":\"Find docs\",\"output\":\"list\",\"tools\":\"supplied files\",\"doNotCover\":\"tests\"}," +
                 "{\"objective\":\"Find configs\",\"output\":\"list\",\"tools\":\"supplied files\",\"doNotCover\":\"tests\"}]}";
+            // Live Claude run: a lead may send fewer briefs than approved, saying why.
+            if (mode == "few-scouts") reply = "{\"plan\":\"Change the marker.\",\"scouts\":[],\"reason\":\"All files are supplied.\"}";
         } else if (name.Contains("-scout-")) {
             reply = "src/settings.py:1 holds the marker.";
         } else if (prompt.StartsWith("Per-agent review")) {
             bool revised = prompt.Contains("# revised fixture");
             if (mode == "agent-stuck" || (mode == "agent-revise" && !revised)) reply = "FINDING: src/settings.py:1 - The marker is not revised.\nVERDICT: REVISE";
+            // Live Claude run D: a review before the checks can only claim about check results; that is reported, not routed.
+            // Live Claude run F: a round-2 fix review must see the round's request and the current files, else it judges the fix as the whole job.
+            else if (mode == "round2-review" && name.StartsWith("2-") && !(prompt.Contains("Earlier rounds' work is already in these files") && prompt.Contains("What this round asked:") && prompt.Contains("still the fixture value") && prompt.Contains("\"src/settings.py\":\"# fixture")))
+                reply = "FINDING: src/settings.py:1 - The proposal contains no edit implementing the required marker.\nVERDICT: REVISE";
+            // Live Claude run G: one fix in each round; round 2 may use its own fix after round 1 used one.
+            // Live Claude run H: in round 1 the tester's review must see the tests already in its paths and the rule not to remove them.
+            else if (mode == "existing-test" && name.Contains("-tester-review-") && !(prompt.Contains("Current files in its paths, before this output:") && prompt.Contains("\"test/cart.test.js\":") &&
+                prompt.Contains("sums the prices and quantities of two items") && prompt.Contains("Never ask it to remove or weaken an existing test")))
+                reply = "FINDING: test/cart.test.js:1 - This existing test is outside the stated contract; remove it.\nVERDICT: REVISE";
+            // Live Claude run K: an edge case no criterion asks about is a NOTE, not a FINDING.
+            else if (mode == "agent-note") reply = prompt.Contains("Raise FINDING only for something that breaks a numbered criterion") ? "NOTE: applyDiscount(-0.001) now returns +0 instead of -0.\nVERDICT: PASS" : "FINDING: src/settings.py:1 - Prompt lacks the FINDING-only rule.\nVERDICT: REVISE";
+            else if (mode == "round2-fix" && name.Contains("-builder-review-")) {
+                string seen = Path.Combine(Environment.GetEnvironmentVariable("VIBE_TEAM_LOG"), "seen-" + name.Substring(0, name.IndexOf('-')) + ".txt");
+                if (File.Exists(seen)) reply = "VERDICT: PASS";
+                else { File.WriteAllText(seen, ""); reply = "FINDING: src/settings.py:1 - First look in this round finds a problem.\nVERDICT: REVISE"; }
+            }
+            else if (mode.StartsWith("agent-claim") && !prompt.Contains("The checks run after this review; do not raise claims about test or check results.")) reply = "FINDING: src/settings.py:1 - Prompt lacks the checks-come-later rule.\nVERDICT: REVISE";
+            else if (mode == "agent-claim") reply ="CLAIM: The suite passes; no suite results were supplied.\nVERDICT: PASS";
+            else if (mode == "agent-claim-revise") reply = "CLAIM: The suite passes; no suite results were supplied.\nVERDICT: REVISE";
             else reply = "VERDICT: PASS";
         } else if (prompt.StartsWith("Independent review")) {
             reply = "VERDICT: PASS";
+            if (mode == "agent-note" && prompt.Contains("now returns +0 instead of -0") && prompt.Contains("\"proposedChecks\"")) File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("VIBE_TEAM_LOG"), "note-reached-final.txt"), "");
         } else if (prompt.StartsWith("Implement the plan")) {
             string text = (fixing || mode == "revised") ? "# revised fixture" : (mode == "ban-hit" ? "# hack for now" : "# fixture");
             reply = "{\"edits\":[{\"path\":\"src/settings.py\",\"text\":\"" + text + "\"}]}";
@@ -44,10 +66,12 @@ class Worker {
             File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("VIBE_TEAM_LOG"), Guid.NewGuid().ToString("N") + ".txt"),
                 "reviewer proof=" + prompt.Contains("Proof bundle (judge this proof against the numbered criteria") + "\n");
             bool first = name == "1-reviewer";
-            if ((mode == "learn-test" || mode == "learn-ban") && first)
+            if ((mode == "learn-test" || mode == "learn-ban" || mode.StartsWith("round2-")) && first)
                 reply = "src/settings.py:1 - The marker is still the fixture value." + (mode == "learn-ban" ? "\nBAN: ^# fixture$ :: Do not ship the fixture marker" : "") + "\nEVIDENCE: suite exit 0\nVERDICT: FAIL";
             else reply = "EVIDENCE: suite exit 0\nVERDICT: PASS";
         }
+        // Live Claude run: real Opus wraps JSON answers in a code fence with prose around it.
+        if (mode == "fenced" && reply.StartsWith("{")) reply = "Here is the answer.\n```json\n" + reply + "\n```";
         File.WriteAllText(path, reply);
     }
 }
@@ -109,6 +133,19 @@ class Worker {
     }
     [IO.File]::WriteAllText("$evidenceDir\measurements.md","# Calls and prompt characters by task size (fixture workers, no model)`n`n" + ($rows -join "`n") + "`n")
 
+    # Live Claude run A and C: fenced JSON from leads and the builder is parsed; the plan step's process log is not overwritten.
+    $p = NewProject 'fenced' 1
+    $r = TeamRun $p 'fenced' (Team 2 $true 0 $false 0 1) 0
+    if (@($r.events | Where-Object { $_.kind -eq 'working' -and $_.process -eq 'subagent' -and $_.lead -eq 'builder' }).Count -ne 2 -or (Get-Content "$p\src\settings.py" -Raw) -notmatch '# fixture') { throw 'Fenced JSON answers not parsed' }
+    foreach ($log in '1-builder-plan.process.json','1-builder.process.json','1-builder-scout-1.process.json') { if (!(Test-Path "$($r.record.evidence)\$log")) { throw "Process log missing: $log" } }
+    # Before the fix the plan step wrote 1-builder.process.json, which the builder's own call then overwrote.
+    # Live Claude run B: fewer briefs than approved are logged with the lead's reason and recorded as asked/ran.
+    $p = NewProject 'few-scouts' 1
+    $r = TeamRun $p 'few-scouts' (Team 1 $false 0 $false 0 0) 0
+    $sc = @($r.record.scouts | Where-Object lead -eq 'builder')[0]
+    $sessionLog = [IO.File]::ReadAllText("$p\.vibe-loop\sessions\$($r.id)\log.md")
+    if ($sc.approved -ne 1 -or $sc.asked -ne 0 -or $sc.ran -ne 0 -or $sc.reason -ne 'All files are supplied.' -or $sessionLog -notmatch 'The builder sent 0 of 1 approved scouts: All files are supplied\.') { throw "Scout shortfall not recorded: $($sc | ConvertTo-Json -Compress)" }
+
     # 2. Per-agent review finds a problem, the lead fixes it, the review passes.
     $p = NewProject 'agent-revise' 1
     $r = TeamRun $p 'agent-revise' (Team 0 $true 0 $false 0 1) 0
@@ -116,6 +153,32 @@ class Worker {
     if (($reviews -join ',') -ne 'findings,pass' -or !@($r.events | Where-Object { $_.kind -eq 'handoff' -and $_.from -eq 'builder-review' -and $_.to -eq 'builder' }).Count) { throw "Per-agent fix loop not shown: $($reviews -join ',')" }
     if ((Get-Content "$p\src\settings.py" -Raw) -notmatch 'revised') { throw 'Per-agent fix not applied' }
     if (!@($r.events | Where-Object { $_.kind -eq 'gap' -and $_.caughtBy -eq 'builder-review' }).Count) { throw 'Per-agent catch not recorded as a gap' }
+
+    # Live Claude run D: CLAIM lines from a per-agent review are reported on the record and the event, never sent back to the lead.
+    foreach ($case in @(@{mode='agent-claim';status='pass'},@{mode='agent-claim-revise';status='claims'})) {
+        $r = TeamRun (NewProject $case.mode 1) $case.mode (Team 0 $true 0 $false 0 0) 0
+        $done = @($r.events | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'builder-review' })
+        $rec = @($r.record.agentReviews | Where-Object lead -eq 'builder')
+        if ($done.Count -ne 1 -or $done[0].status -ne $case.status -or @($done[0].claims).Count -ne 1 -or $rec.Count -ne 1 -or @($rec[0].claims)[0] -notmatch 'The suite passes' -or
+            @($r.events | Where-Object { $_.kind -eq 'handoff' -and $_.from -eq 'builder-review' }).Count -or @($r.events | Where-Object { $_.kind -eq 'gap' -and $_.caughtBy -eq 'builder-review' }).Count) { throw "Per-agent claim routed or not reported ($($case.mode)): $($done | ConvertTo-Json -Compress)" }
+    }
+
+    # Live Claude run F: in round 2 the builder's own review sees what the round asked and the current files (fixRounds 0: a miss would STOP).
+    $r = TeamRun (NewProject 'round2-review' 1) 'round2-review' (Team 0 $true 0 $false 0 0) 0
+    if (@($r.events | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'builder-review' -and $_.status -eq 'pass' }).Count -ne 2) { throw 'Round-2 builder review did not pass on the current files' }
+    # Live Claude run K: a NOTE with VERDICT PASS passes, is recorded, is not routed, and reaches the final review with the proposed checks.
+    $r = TeamRun (NewProject 'agent-note' 1) 'agent-note' (Team 0 $true 0 $false 0 0) 0
+    $done = @($r.events | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'builder-review' })
+    $rec = @($r.record.agentReviews | Where-Object lead -eq 'builder')
+    if ($done.Count -ne 1 -or $done[0].status -ne 'pass' -or @($done[0].notes)[0] -notmatch 'now returns \+0' -or @($rec[0].notes)[0] -notmatch 'now returns \+0' -or
+        !(Test-Path "$env:VIBE_TEAM_LOG\note-reached-final.txt")) { throw "Per-agent NOTE not recorded or not passed to the final review: $($done | ConvertTo-Json -Compress)" }
+    # Live Claude run H: round 1 with a test already in the project; the tester's review sees it (fixRounds 0: a miss would STOP).
+    $r = TeamRun (NewProject 'existing-test' 1) 'existing-test' (Team 0 $false 0 $true 0 0) 0
+    if (@($r.events | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'tester-review' -and $_.status -eq 'pass' }).Count -ne 1) { throw 'Round-1 tester review did not see the existing tests' }
+    # Live Claude run G: fix rounds count per lead per round, so round 2 can answer its own review after round 1 used its fix.
+    Get-ChildItem -LiteralPath $env:VIBE_TEAM_LOG -Filter 'seen-*' | Remove-Item
+    $r = TeamRun (NewProject 'round2-fix' 1) 'round2-fix' (Team 0 $true 0 $false 0 1) 0
+    if (($r.record.agentReviews | Where-Object lead -eq 'builder' | ForEach-Object { "$($_.round):$($_.status)" }) -join ',' -ne '1:findings,1:pass,2:findings,2:pass') { throw "Per-round fix budget wrong: $(($r.record.agentReviews | ForEach-Object { "$($_.round):$($_.status)" }) -join ',')" }
 
     # 3. Still failing after the approved fix rounds is a STOP.
     $r = TeamRun (NewProject 'agent-stuck' 1) 'agent-stuck' (Team 0 $true 0 $false 0 1) 1

@@ -118,6 +118,7 @@ try {
     }
     Assert (Test-Path "$userHome\Desktop\Vibe Loop demo.lnk") 'Demo shortcut not made'
     Assert (![IO.File]::ReadAllText("$fresh\CLAUDE.md").Contains('{{KIT}}')) 'Instruction block kept its placeholder'
+    Assert ([IO.File]::ReadAllText("$fresh\CLAUDE.md").Contains('<!-- vibe-loop:start v2 -->') -and [IO.File]::ReadAllText("$fresh\AGENTS.md").Contains('This codebase is yours.')) 'Instruction block v2 with the ownership line missing'
     Install $HOME 'Refusing drive root or home' @('-ValidateOnly')
     Install ([IO.Path]::GetPathRoot($HOME)) 'Refusing drive root or home' @('-ValidateOnly')
 } finally {

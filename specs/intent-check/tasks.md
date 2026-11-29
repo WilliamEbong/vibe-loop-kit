@@ -1,0 +1,6 @@
+- [ ] T1 L, M, N from the live run, with tests.
+- [ ] T2 Intent check: runner waiting event, loop.ps1 Intent action and phase, INTENTFIX binding, gap, cap; tests.
+- [ ] T3 Obstacle reports: collect, screen, classify, file as proposed, cap and dedupe; the non-goal test that a builder's lesson-like line is not filed.
+- [ ] T4 Measurements: record per run, send-back record, rotation, Measurements summary action, planner prompt; tests.
+- [ ] T5 Contract text to opus2, the viewer mark to opus4, README facts to opus6.
+- [ ] T6 All suites green; own `codex exec -s read-only` review; fix or reject each finding; ask opus2 to rerun the affected live step.

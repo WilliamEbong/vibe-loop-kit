@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { model, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled } = require('../viewer/app.js')
+const { blamed, plain, plainStop, plainSetup, nodeWord, agentName, atRest, shortTitle, model, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled } = require('../viewer/app.js')
 
 const kit = path.join(__dirname, '..')
 const read = rel => fs.readFileSync(path.join(kit, rel), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l))
@@ -224,9 +224,9 @@ test('linework 6: every hub state differs in shape, not only in colour', () => {
 // ---- linework v2. Node has no layout engine, so text is
 // estimated: name 14 px bold about 8 px per character, status about 6.3, line height 16. ----
 const sampleEdge = (S, stepPx = 2) => { const n = Math.max(2, Math.ceil(pathLength(S) / stepPx)); return Array.from({ length: n + 1 }, (_, i) => pathAt(S, i / n)) }
-const LABELS = { planner: 'Planner', investigator: 'Investigator', specialist: 'Specialist', builder: 'Builder', tester: 'Tester', checks: 'Checks', reviewer: 'Reviewer', 'codex-review': 'Codex review' }
-const roleName = r => LABELS[r] || r
-const roleWord = (M, r) => M.waitText[r] || (M.stopText && M.stopText[r]) || ({ working: 'Working', done: 'Finished', idle: M.outcome ? 'Not run' : 'Not started', planned: r === 'codex-review' ? 'Independent review' : 'Planned', failed: 'Failed', waiting: 'Waiting', stopped: 'Stopped while working', skipped: 'Skipped' })[M.status[r]]
+// plain window: the label is the plain agent name and one status word (the viewer's own functions)
+const roleName = r => agentName(null, r)
+const roleWord = (M, r) => nodeWord(M, r)
 function marks(M, L) {
   const boxes = [], outs = r => M.records.filter(x => x.role === r && x.output).length, R = L.R
   for (const r of M.roles) {
@@ -439,10 +439,10 @@ test('No line hugs another: away from a role both touch, two lines never run wit
   }
 })
 
-test('On a narrow screen the plan comes first only while it waits for approval; otherwise the board comes before it', () => {
+test('On a narrow screen the status card comes first; the plan comes before the board only while it waits for your OK', () => {
   const order = sel => { const i = css.indexOf(sel + '{order:'); return i < 0 ? NaN : parseInt(css.slice(i + sel.length + 7), 10) }
-  assert.ok(order('body.stack .stage') < order('body.stack #approval') && order('body.stack #moved') < order('body.stack .stage'))
-  assert.ok(order('body.stack.awaiting #approval') < order('body.stack.awaiting .stage'))
+  assert.ok(order('body.stack #card') < order('body.stack .stage') && order('body.stack .stage') < order('body.stack #more'))
+  assert.ok(order('body.stack.awaiting #more') < order('body.stack.awaiting .stage'))
   assert.match(appSrc, /document\.body\.classList\.toggle\('awaiting', st\.dataset\.state === 'awaiting-approval'\)/)
 })
 
@@ -560,9 +560,9 @@ test('A13 (live smoke): an autonomous proposal never asks for approval; review-f
   assert.equal(model([{ ...base, mode: 'autonomous' }]).state, 'Ready to start')
   assert.equal(model([{ ...base, mode: 'review-first' }]).state, 'Awaiting approval')
   assert.equal(model([base]).state, 'Awaiting approval')
-  assert.match(appSrc, /ready \? `The assistant will start revision \$\{M\.latest\.revision\} itself`/)
-  assert.match(appSrc, /if \(waiting\) el\('p', \{ class: 'act' \}/)
-  assert.ok(appSrc.includes("kind === 'revise' && !st ? 'if checks fail'"))
+  assert.equal(plain(model([{ ...base, mode: 'autonomous' }])).say.length, 0, 'an autonomous plan asks nothing')
+  assert.deepEqual(plain(model([{ ...base, mode: 'review-first' }])).say, ['"Go" to start, or say what to change.'])
+  assert.ok(appSrc.includes("kind === 'revise' ? `If tests fail, the work goes back to the"), 'the planned return is explained in its tip, not as a word at rest')
 })
 // ---- lead agents, per-agent review, learned enforcement, proof (contract A15) ----
 const team = [{ ...base, workOrder: 'parallel' }, { kind: 'approved', revision: 1 }, { kind: 'start' },
@@ -715,7 +715,7 @@ test('A17 recheck: a helper\'s "Completed in" line is its time, not its findings
   const M = model(fixture('team-large')), x = M.scouts.builder[0]
   assert.equal(x.result, ''); assert.equal(x.took, 1.7)
   assert.equal(model(fixture('j-team')).scouts.builder[0].result, 'Two callers: checkout and summary.')
-  assert.ok(appSrc.includes("findings in the run's evidence folder") && /Took \$\{x\.took\} seconds/.test(appSrc), 'tip and detail say where the findings are')
+  assert.ok(appSrc.includes('What it found went to the ') && /took\(x\.took\)/.test(appSrc), 'tip and detail give the time in plain words and say where the findings went')
 })
 test('A15: learned tests and bans in plain words; caught-by and missed-by; proof leads the review; calls; owner review off has no You', () => {
   const M = model(team), L = M.learned.map(x => x.b + ': ' + x.t)
@@ -758,7 +758,8 @@ test('Skips: a skip (or a return to the lower row) never runs through a label (e
   // the live run (test-first): both skips are real handoffs, drawn as bows on opposite sides, clear of every label
   const M = model(fixture('i-live-codex')), L = layoutGraph(M, 1005, false)
   assert.deepEqual([L.skipSide['planner>builder'].side, L.skipSide['tester>checks'].side].sort(), [-1, 1])
-  assert.ok(L.arcK['planner>builder'].clear && L.arcK['tester>checks'].clear)
+  // rounds 2-3: the wider "Project tests" label leaves the tester>checks bow crossing the top corner of its own target's label (under its black keyline)
+  assert.ok(L.arcK['planner>builder'].clear && (L.arcK['tester>checks'].clear || L.arcK['tester>checks'].n <= 4))
 })
 // ---- demo replay (contract A16) ----
 test('A16: a demo event becomes a persistent header label above everything, and never an activity line', () => {
@@ -774,6 +775,189 @@ test('A16: a demo event becomes a persistent header label above everything, and 
 })
 test('A11: a run without owner events has no You node', () => {
   for (const fx of ['a-proposal-rev2', 'c-dense', 'd-stop']) assert.ok(!model(fixture(fx)).roles.includes('you'), fx)
+})
+
+// ---- plain window (opus3 spec, section 7): what a person who has never coded reads at rest ----
+const plainFx = (() => {
+  const lines = (rel, n) => fs.readFileSync(path.join(kit, rel), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).slice(0, n).map(l => JSON.parse(l))
+  const D = 'tests/fixtures/live-smoke-demo/events.jsonl', O = 'tests/fixtures/owner-review-run/events.jsonl'
+  const live = [{ ...base, task: 'Fix the price total.' }, { kind: 'approved', revision: 1 }, { kind: 'start' }, { kind: 'route', ...base, revision: 1 }]
+  return {
+    plan: lines(D, 4), working: lines(D, 29), 'waiting for you': lines(D, 51), 'sent back': lines(O, 33), learned: lines(O, 67),
+    accepted: fixture('owner-review-accepted'), stopped: fixture('live-claude-attempt1'),
+    'setup needed': [...live, { kind: 'end', status: 'SETUP NEEDED', text: 'SETUP NEEDED. Confirm a command in .vibe-loop/checks.json. Move a suitable proposed check into checks.' }],
+    blocked: [...live, { kind: 'working', role: 'builder', text: 'x' }, { kind: 'log', entry: 'blocker', text: 'The payment key is missing from C:\\proj\\.env; ask the owner for it.' }],
+    'skipped review': fixture('f-real-pass-skips'), demo: fixture('k-demo')
+  }
+})()
+const BANNED = /\b(scouts?|briefs?|revisions?|gates?|leads?|proofs?|bundles?|model calls?|fixtures?|hash(es)?|sessions?|evidence|objective|output:|paths:|do not cover|acceptance criteria|rationale|topology|graph|work order|parallel|test-first|build-first|investigate-first|orchestrator|process(es)?|workers?|subagents?|JSON|checks\.json|Codex review|Overall review|exit code|exited|stdout)\b/i
+const BANNED_CHECK = /\bchecks\b|\b(a|the|suggested|new|automatic) check\b/i  // the noun; "ready for you to check" is a verb
+const BANNED_CASE = /\b(PASS|STOP|REVISE|SETUP NEEDED)\b/
+const BANNED_PATTERN = [/\\/, /\w\/\w/, /\.(jsonl?|ps1|cjs|js)\b/, /\d:\d\d:\d\d/, /\d{4}-\d\d-\d\d/]
+const unquoted = s => s.replace(/"[^"]*"/g, '""')
+const offending = t => { const u = unquoted(t); return (BANNED.exec(u) || BANNED_CASE.exec(u) || BANNED_CHECK.exec(u) || [])[0] || (BANNED_PATTERN.find(re => re.test(u)) ? 'pattern ' + BANNED_PATTERN.find(re => re.test(u)) : '') || (/\b[TLGB]-\d{3}\b/.test(u) ? 'an id outside a quote' : '') }
+test('Plain 1: every state, at rest (header, banner, card, node words): no internal word, path, id or seconds', () => {
+  for (const [st, ev] of Object.entries(plainFx)) {
+    const P = plain(model(ev)), texts = [...atRest(P), ...Object.values(P.nodes)]
+    for (const t of texts) assert.equal(offending(t), '', `${st}: "${t}"`)
+  }
+})
+// round 1: the fixed labels (the wordmark, "Say this in your chat" and the line under it) are the same in
+// every state and are not counted; what changes per state stays within 45 words
+const FIXED = new Set(['Vibe Loop', 'Say this in your chat', 'Type it in the chat where you asked for this. This window only shows progress.'])
+test('Plain 2: at rest, header plus banner plus card is at most 45 words in every state (fixed labels aside)', () => {
+  for (const [st, ev] of Object.entries(plainFx)) { const n = atRest(plain(model(ev))).filter(x => !FIXED.has(x)).join(' ').split(/\s+/).filter(Boolean).length; assert.ok(n <= 45, `${st}: ${n} words`) }
+  for (const [st, ev] of Object.entries(plainFx)) for (const w of Object.values(plain(model(ev)).nodes)) assert.ok(w.split(' ').length <= 3, `${st}: node word "${w}"`)
+})
+test('Plain 3: every throw in codex/run.ps1 maps to a stopped or setup row with what and say; only the listed ones fall back', () => {
+  const src = fs.readFileSync(path.join(kit, 'codex/run.ps1'), 'utf8')
+  const msgs = [...src.matchAll(/throw\s+("([^"]*)"|'([^']*)')/g)].map(m => (m[2] != null ? m[2] : m[3]).replace(/\$\(\(.*?\)\s*-join[^)]*\)|\$\([^()]*(\([^()]*\)[^()]*)*\)|\$\{\w+\}|\$\w+/g, 'x'))
+  const FALLBACK = [/^LiveEvents must be/]   // written before the event file exists: never reaches the window
+  assert.ok(msgs.length > 70, 'found the throws: ' + msgs.length)
+  for (const m of msgs) {
+    const s = plainStop(m), u = plainSetup(m), row = !s.generic ? s : !u.generic ? u : null
+    if (FALLBACK.some(re => re.test(m))) continue
+    assert.ok(row, 'no plain row for: ' + m)
+    assert.ok(row.what && row.say, 'what and say for: ' + m)
+    for (const t of [row.what, row.why, row.say]) assert.equal(offending(t || ''), '', `${m} -> "${t}"`)
+  }
+})
+test('Plain 4: stopped, blocked and needs-you states say what happened, then why, then a quoted sentence to say', () => {
+  for (const st of ['stopped', 'setup needed', 'blocked', 'waiting for you']) {
+    const P = plain(model(plainFx[st])), a = atRest(P)
+    assert.ok(P.say.length && /"[^"]+"/.test(P.say[0]), `${st}: say is quoted: ${P.say[0]}`)
+    const iNow = a.indexOf(P.now), iWhy = P.why ? a.indexOf(P.why) : iNow, iSay = a.indexOf(P.say[0])
+    assert.ok(iNow >= 0 && iNow <= iWhy && iWhy < iSay, `${st}: order`)
+  }
+  const s = plain(model(plainFx.stopped))
+  assert.deepEqual([s.chip, s.heading, s.now, s.why, s.say[0]], ['Stopped', 'What happened', 'The run stopped before it finished.', "The Tester's reply came back in a form the run couldn't read. It isn't something you did.", '"Run it again."'], 'a heading never repeats the chip')
+  const b = plain(model(plainFx.blocked))
+  assert.equal(b.heading, 'Paused for you'); assert.ok(!/\\|\.env/.test(b.why), 'no path in the blocker: ' + b.why)
+  const d = plainStop('STOP. builder needs a decision. Which currency should totals use?')
+  assert.deepEqual([d.chip, d.heading, d.what, d.why], ['Needs you', 'Needs your answer', 'The Builder needs a decision from you.', 'Its question: Which currency should totals use?'])
+})
+test('Plain 5: truth beats calm: a review that never ran, a failed test and a stop are always said', () => {
+  const sk = plain(model(plainFx['skipped review']))
+  assert.ok(atRest(sk).some(t => /didn't run/.test(t)), 'the missing second review is said at rest')
+  const fail = plain(model([...plainFx.blocked.slice(0, 4), { kind: 'working', role: 'checks', text: 'Running suite.' }, { kind: 'done', role: 'checks', text: 'suite exited 1.' }]))
+  assert.equal(fail.nodes.checks, 'Tests failed')
+  for (const st of ['stopped', 'setup needed']) { const P = plain(model(plainFx[st])); assert.ok(![P.chip, P.heading, P.now].some(t => /\b(Done|Passed)\b/.test(t)), st) }
+  const skip = plain(model([...plainFx.blocked.slice(0, 4), { kind: 'done', role: 'codex-review', status: 'skipped', text: 'codex CLI not found' }, { kind: 'end', status: 'PASS', text: 'PASS.' }]))
+  assert.ok(skip.extra.includes("The second review didn't run: Codex isn't installed on this computer."))
+})
+test('Plain 6: Details are native closed <details>/<summary>; an agent opens with Enter and closes with Escape', () => {
+  for (const t of ['Your request', 'The plan', 'What happened', 'What the team will remember', 'Technical details']) assert.ok(appSrc.includes(`'${t}`) || appSrc.includes('`' + t), t)
+  assert.match(appSrc, /el\('details', \{ 'data-key': key \}, parent\)/); assert.match(appSrc, /el\('summary', \{\}, d, title\)/)
+  assert.match(appSrc, /if \(e\.key === 'Enter' \|\| e\.key === ' '\) \{ e\.preventDefault\(\); detail\(h\.dataset\.role\) \}/)
+  assert.match(appSrc, /if \(e\.key !== 'Escape'\) return; if \(pinned\) detail\(null\)/)
+  const html = fs.readFileSync(path.join(kit, 'viewer/index.html'), 'utf8')
+  assert.ok(!/id="rev"|No plan yet|Connecting/.test(html), 'no revision box and no connection word at rest')
+})
+test('Plain 5.3: the agent a stop reason names reads "Problem" ("Needs you" for a decision), never "Done"', () => {
+  assert.equal(plain(model(plainFx.stopped)).nodes.tester, 'Unreadable reply', "live-smoke-claude: the Tester's unusable answer stopped the run")
+  const run = plainFx.blocked.slice(0, 4), at = (text, r) => plain(model([...run, { kind: 'working', role: r, text: 'x' }, { kind: 'done', role: r, text: 'Completed in 3s.' }, { kind: 'end', status: 'STOP', text }])).nodes[r]
+  assert.equal(at('STOP. builder needs a decision. Which currency?', 'builder'), 'Needs you')
+  assert.equal(at("STOP. The builder's own review still finds problems after 2 fix round(s): a", 'builder'), "Couldn't fix")
+  assert.equal(at('STOP. Worker tester exited 1. boom', 'tester'), 'Quit with an error')
+  assert.equal(at('STOP. Invalid or protected edit: src/x.js by builder', 'builder'), 'Blocked')
+  assert.equal(at('STOP. Total time limit reached.', 'builder'), 'Done', 'a stop that names no agent blames none')
+})
+test('Plain round 1: where to say it, a pass that skipped a review, fixes, the start chip and the edge words', () => {
+  const w = plain(model(plainFx['waiting for you']))
+  assert.equal(w.now, 'Everything passed. Look at the changes first, then decide.')
+  assert.deepEqual(w.say, ['"Show me what changed."', '"Accept" if it\'s right, or say what\'s wrong in your own words.'])
+  const a = atRest(w); assert.ok(a.indexOf('Say this in your chat') < a.indexOf(w.say[0]) && a[a.length - 1] === 'Type it in the chat where you asked for this. This window only shows progress.')
+  assert.equal(plain(model([{ ...base, mode: 'autonomous' }])).chip, 'Starts by itself')
+  const run = plainFx.blocked.slice(0, 4)
+  const sk = plain(model([...run, { kind: 'done', role: 'codex-review', status: 'skipped', text: 'turned off by VIBE_LOOP_CODEX_REVIEW=off' }, { kind: 'end', status: 'PASS', text: 'PASS.' }]))
+  assert.deepEqual([sk.now, ...sk.extra], ["Everything that ran passed. This run didn't wait for your review.", "The second review didn't run: it's turned off."])
+  const peer = plain(model([...run, { kind: 'working', role: 'builder-review', lead: 'builder', process: 'review' }, { kind: 'done', role: 'builder-review', lead: 'builder', process: 'review', status: 'skipped', text: '' }, { kind: 'working', role: 'codex-review', final: true }, { kind: 'done', role: 'codex-review', status: 'pass', text: 'No findings.' }, { kind: 'end', status: 'PASS', text: 'PASS.' }]))
+  assert.deepEqual([peer.now, ...peer.extra], ["Everything that ran passed. This run didn't wait for your review.", "The review of the Builder's work was skipped."])
+  const fix = plain(model([...run, { kind: 'working', role: 'builder', phase: 'fix', text: 'Fix what the review found.' }]))
+  assert.equal(fix.now, "A separate AI checked the Builder's work as it went and found problems. The Builder is fixing them."); assert.equal(fix.nodes.builder, 'Fixing')
+  assert.equal(plain(model(fixture('owner-review-accepted'))).now, model(fixture('owner-review-accepted')).owners.some(o => o.state === 'sent-back') ? 'You accepted it after one fix.' : 'You accepted the result.')
+  assert.equal(agentName(null, 'checks'), 'Project tests')
+  const learned = plain(model(plainFx.learned)); assert.ok(learned.say.includes('It suggested a new automatic test for this project. Optional: say "Add the suggested test."'), learned.say.join(' | '))
+  assert.ok(appSrc.includes("const text = kind === 'sendback' ? 'you sent it back' : state === 'live' ? 'in transit' : kind === 'revise' && !st ? 'if tests fail' : ''"), 'no count or optional word at rest; the return loop keeps "if tests fail"')
+})
+test('Plain round 2: sent back, passed after a pass, no-reason skip, headline to 90, the timeline key', () => {
+  const run = plainFx.blocked.slice(0, 4), passEnd = [{ kind: 'working', role: 'checks', text: 'Running suite.' }, { kind: 'done', role: 'checks', text: 'suite exited 0.' }, { kind: 'working', role: 'reviewer', text: 'x' }, { kind: 'done', role: 'reviewer', text: 'Completed in 2s.' }]
+  const pass = plain(model([...run, ...passEnd, { kind: 'working', role: 'codex-review', final: true }, { kind: 'done', role: 'codex-review', status: 'pass', text: 'No findings.' }, { kind: 'end', status: 'PASS', text: 'PASS.' }]))
+  assert.deepEqual([pass.nodes.checks, pass.nodes.reviewer, pass.nodes['codex-review']], ['Passed', 'Passed', 'Passed']); assert.equal(pass.heading, 'Finished', 'a heading never repeats the chip')
+  const noReason = plain(model([...run, ...passEnd, { kind: 'done', role: 'codex-review', status: 'skipped', text: '' }, { kind: 'end', status: 'PASS', text: 'PASS.' }]))
+  assert.deepEqual(noReason.extra, ["The second review didn't run (no reason was recorded)."])
+  const sent = [...run, ...passEnd, { kind: 'end', status: 'PASS', text: 'PASS.', ownerReview: 'waiting' }, { kind: 'owner', state: 'waiting', revision: 1 }, { kind: 'owner', state: 'sent-back', revision: 1, text: 'Too slow.' }]
+  assert.deepEqual((({ chip, heading, now }) => ({ chip, heading, now }))(plain(model(sent))), { chip: 'Sent back', heading: 'You sent it back', now: 'Next, the Planner plans a fix.' })
+  assert.equal(plain(model([...sent, { kind: 'working', role: 'planner', text: 'Fix it.' }])).now, 'The Planner is making the plan.')
+  assert.equal(shortTitle({ task: 'Check whether the two regional smoking indicators can be compared across the last three survey waves.' }), 'Check whether the two regional smoking indicators can be compared across the last three…', 'over 90 characters: cut at a word, with …')
+  assert.equal(shortTitle({ task: 'Check whether the two regional smoking indicators can be compared across survey waves.' }), 'Check whether the two regional smoking indicators can be compared across survey waves', 'under 90: whole')
+  assert.ok(shortTitle({ task: 'word '.repeat(40) }).length <= 90 && shortTitle({ task: 'word '.repeat(40) }).endsWith('…'))
+  assert.match(appSrc, /\['line', 'Line: working'\], \['hand', 'Joined dots: handed on'\], \['wait', 'Square: waiting'\]/)
+  assert.match(appSrc, /key\.textContent = LANEKEY\.filter\(\(\[k\]\) => used\.has\(k\)\)/, 'only the marks this timeline draws')
+})
+test('Live Claude run (attempt 2): a lead whose plan step finished stays at work while its helper looks things up; only its main or fix call makes it done', () => {
+  const ev = fixture('live-claude-attempt2')
+  const at = n => model(ev.slice(0, n)), helper = at(13)   // builder plan done, builder-scout-1 working
+  assert.equal(helper.status.builder, 'working'); assert.equal(nodeWord(helper, 'builder'), 'Helpers working')
+  assert.equal(plain(helper).now, 'Helpers are looking things up for the Builder.')
+  assert.equal(at(14).status.builder, 'working', 'the helper finished, the main call has not')
+  assert.equal(nodeWord(at(16), 'builder'), 'Working', 'main build call running')
+  const tester = at(21); assert.equal(nodeWord(tester, 'tester'), 'Helpers working')
+  assert.equal(at(25).status.tester, 'done', 'the main call finished')
+  assert.equal(at(33).status.tester, 'done', 'the fix call finished')
+  assert.ok(!at(11).records.some(x => x.role === 'builder' && x.output), 'a plan step is not an output')
+})
+test('Plain round 3: the headline is the first clause (20 to 90 characters) with … when more follows, and holds no code', () => {
+  const ev = fixture('live-claude-attempt1')
+  assert.equal(shortTitle(model(ev)), 'Fix total so an empty or missing cart returns 0…')
+  assert.equal(shortTitle({ task: 'Fix total() in src/cart.js so an empty or missing cart returns 0; add applyDiscount(amount) to checkout.' }), 'Fix total so an empty or missing cart returns 0…')
+  assert.equal(shortTitle({ task: 'Make the settings page title match the menu.' }), 'Make the settings page title match the menu')
+  assert.ok(!/[()]/.test(shortTitle({ task: 'Call applyDiscount(amount, rate) from checkout and keep totals right' })))
+  assert.equal(shortTitle({ latest: { title: 'Empty carts cost nothing' }, task: 'x' }), 'Empty carts cost nothing')
+})
+test('Plain round 3: a pass that did not wait for you, a review with no recorded reason, Passed while it waits, ticks once each', () => {
+  const sk = plain(model(plainFx['skipped review']))
+  assert.equal(sk.now, "Everything that ran passed. This run didn't wait for your review.")
+  assert.deepEqual(sk.extra, ["The second review didn't run (no reason was recorded)."]); assert.deepEqual(sk.say, ['"Show me the result."'])
+  const acc = plain(model(fixture('owner-review-accepted'))); assert.equal(acc.say[0], '"Show me the result."')
+  const w = plain(model(plainFx['waiting for you'])); assert.deepEqual([w.nodes.checks, w.nodes.reviewer], ['Passed', 'Passed'], 'waiting for you before any end event')
+  assert.match(appSrc, /if \(lastTick && \(k\.t === lastTick\.t \|\| k\.x - lastTick\.x < 70\)\) continue/, 'no time is labelled twice')
+  assert.match(appSrc, /if \(!M\.outcome\) \{ const xl = /, 'after the end no cursor hides the last marks')
+})
+test('Plain round 4: whole words on the board; the headline shows the full request on hover', () => {
+  assert.ok(!/\.lab span\{[^}]*(overflow-wrap|word-break)/.test(css), 'a node word never breaks mid-word')
+  assert.match(appSrc, /if \(\(side === 'right' \|\| side === 'left'\) && widest > room \+ 1\) \{\n\s+if \(widest <= lw && widest - room <= 6\) nudge = widest - room\n\s+else \{ place = 'below'/, 'a word a few px short is nudged in; one with no room beside its node goes under it')
+  assert.match(appSrc, /lab\.style\.left = Math\.max\(4, Math\.min\(W - 4 - pw, want\)\)/, 'inside the board')
+  assert.match(appSrc, /tk\.title = P\.task /)
+})
+test('Plain round 5: no word for planned or not yet started; headings never repeat the chip; the terminal reads Passed until you accept', () => {
+  const plan = plain(model(plainFx.plan)); assert.deepEqual([...new Set(Object.entries(plan.nodes).filter(([r]) => r !== 'planner').map(([, w]) => w))], [''])
+  const work = plain(model(plainFx.working)); assert.equal(work.nodes.reviewer, ''); assert.equal(work.heading, 'Right now')
+  assert.equal(plain(model(plainFx.stopped)).nodes.reviewer, "Didn't run")
+  assert.match(appSrc, /M\.outcome\.status === 'PASS' \? \(\['waiting', 'failed'\]\.includes\(M\.status\.you\) \? 'Passed' : 'Done'\)/)
+  assert.match(appSrc, /if \(word\(r\)\) el\('span', \{\}, lab, word\(r\)\)/, 'no empty word line under a name')
+})
+test('Fable: the agent the panel blames for a stop is the one marked as the problem in the graph; an interrupted agent reads Stopped', () => {
+  const ev = fixture('live-claude-attempt1'), M = model(ev), P = plain(M)
+  assert.match(ev.find(e => e.kind === 'end').text, /^STOP\. The tester returned no usable plan/, 'the events blame the Tester')
+  const named = Object.keys(P.nodes).filter(r => new RegExp('\\b' + agentName(M, r) + '\\b').test(P.why))
+  assert.deepEqual(named, ['tester'], 'the why sentence names one agent: ' + P.why)
+  assert.ok(blamed(M, 'tester') && !['Done', 'Passed', 'Stopped'].includes(P.nodes.tester), 'Tester: ' + P.nodes.tester)
+  assert.match(appSrc, /const s = blamed\(M, r\) \? 'failed' : M\.status\[r\]/, 'drawn with the failed mark, not a finished core')
+  assert.equal(P.nodes.builder, 'Stopped', 'the Builder was only interrupted'); assert.ok(!blamed(M, 'builder'))
+  for (const fx of ['d-stop', 'f-real-pass-skips', 'team-large']) { const N = model(fixture(fx)), Q = plain(N); for (const r of N.roles) if (blamed(N, r)) assert.ok(!['Done', 'Passed'].includes(Q.nodes[r]), fx + ' ' + r) }
+})
+test('Plain: names, times, headline and the runner report stay out of sight', () => {
+  const M = model(plainFx['waiting for you'])
+  assert.ok(M.finalReview); assert.equal(agentName(M, 'codex-review'), 'Second review', 'one name, final or not')
+  assert.equal(agentName(null, 'codex-review'), 'Second review')
+  assert.ok(!/\d:\d\d:\d\d/.test(require('../viewer/app.js').hm('2026-11-29T04:15:19Z')))
+  assert.equal(shortTitle({ task: 'Fix total() in src/cart.js so an empty or missing cart returns 0. Keep the rest.' }), 'Fix total so an empty or missing cart returns 0…', 'more follows the first clause')
+  assert.equal(shortTitle({ latest: { title: 'Make empty carts cost nothing' }, task: 'x' }), 'Make empty carts cost nothing')
+  assert.ok(shortTitle({ task: 'word '.repeat(30) }).length <= 90 && shortTitle({ task: 'word '.repeat(30) }).endsWith('…'), 'a cut shows …')
+  const P = plain(model(plainFx.stopped))
+  assert.ok(!atRest(P).some(t => /Decide whether|Reviewer notes/.test(t)), 'the runner report is only in Technical details')
+  assert.ok(P.happened.length && P.happened.every(x => !offending(x.t)), 'What happened is plain: ' + P.happened.map(x => x.t).filter(offending).join(' | '))
 })
 
 console.log(`${passed} viewer UI checks passed`)

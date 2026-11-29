@@ -94,8 +94,15 @@ class Worker {
     [IO.File]::AppendAllText("$temp\vibe-graph-$s1\events.jsonl",'{"kind":"owner","state":"waiting","revision":7}' + [Environment]::NewLine)
     Refused @('-Action','SendBack','-Session',$s1,'-Revision','1','-FeedbackFile',(Feedback 'x')) 'No run is waiting'
     $fix = [ordered]@{lesson='Check the settings title at phone width before calling it done.';category='visual layout';check=[ordered]@{id='narrow-title';exe='node';args=@('test/narrow-title.js')}}
+    # Live Claude run J: a proposed check left by an earlier fix revision is reused when its command is identical, refused when it differs.
+    $seeded = [IO.File]::ReadAllText($cfgFile) | ConvertFrom-Json
+    $seeded | Add-Member -NotePropertyName proposedChecks -NotePropertyValue @([ordered]@{id='narrow-title';exe='node';args=@('test/other.js');expect='exit 0';reason='earlier revision'}) -Force
+    [IO.File]::WriteAllText($cfgFile,($seeded | ConvertTo-Json -Depth 8))
+    Refused @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',(Proposal @{ownerFix=$fix})) 'already used'
+    $seeded.proposedChecks[0].args = @('test/narrow-title.js')
+    [IO.File]::WriteAllText($cfgFile,($seeded | ConvertTo-Json -Depth 8))
     Loop @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',(Proposal @{ownerFix=$fix})) | Out-Null
-    $status = (Loop @('-Action','Status','-Session',$s1)) -replace '(?s)\r?\nViewer:.*$',''
+    $status =(Loop @('-Action','Status','-Session',$s1)) -replace '(?s)\r?\nViewer:.*$',''
     if (($status | ConvertFrom-Json).approved) { throw 'Status reports the unapproved fix revision as approved' }
     $shown = (Events $s1 | Where-Object kind -eq 'proposal')[-1]
     if ($shown.revision -ne 2 -or $shown.ownerFix.feedback -ne $sent.text -or $shown.ownerFix.check.id -ne 'narrow-title') { throw 'Fix proposal not bound to the send-back' }

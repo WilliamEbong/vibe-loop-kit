@@ -39,6 +39,18 @@ exit 0')
         if ((& $cmd -Action Status -Project $scratch -Session $id | Out-String) -notmatch '"approved":\s+true') { throw 'Status failed during a run' }
         try { & $cmd -Action Approve -Project $scratch -Session $id -Revision 2; throw 'Double approval accepted during a run' } catch { if ($_ -notmatch 'already approved') {throw} }
     } finally { $hold.Dispose() }
+    # Live Claude run I: a running session refuses a new revision; after a STOP the same session takes the next revision and its approval.
+    try { & $cmd -Action Propose -Project $scratch -Session $id -Revision 2 -ProposalFile $file -NoBrowser; throw 'Proposal accepted during a run' } catch { if ($_ -notmatch 'already approved') {throw} }
+    [IO.File]::AppendAllText("$sessionDir/events.jsonl",'{"kind":"end","status":"STOP","text":"STOP. Fixture."}' + [Environment]::NewLine)
+    if ((& $cmd -Action Status -Project $scratch -Session $id | Out-String) -notmatch '"phase":\s+"stopped"') { throw 'STOP did not leave the session stopped' }
+    try { & $cmd -Action Approve -Project $scratch -Session $id -Revision 2; throw 'Stopped revision approved again' } catch { if ($_ -notmatch 'The last run stopped') {throw} }
+    $p.workOrder='build-first'
+    [IO.File]::WriteAllText($file,($p|ConvertTo-Json))
+    & $cmd -Action Propose -Project $scratch -Session $id -Revision 2 -ProposalFile $file -NoBrowser | Out-Null
+    Remove-Item -LiteralPath "$scratch/executed.txt"
+    & $cmd -Action Approve -Project $scratch -Session $id -Revision 3 -NoBrowser
+    if ((Get-Content "$scratch/executed.txt" -Raw) -notmatch '"workOrder":"build-first"') { throw 'Revision after a STOP did not launch' }
+    $p.workOrder='test-first'
     # R4: Status restarts a stopped viewer on the same link (real start.ps1 and server).
     $p.workOrder='parallel'
     [IO.File]::WriteAllText($file,($p|ConvertTo-Json))
@@ -117,6 +129,21 @@ exit 0')
         try { & $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser; throw "INVALID TEAM ACCEPTED: $($bad.Keys)" } catch { if ($_ -match 'INVALID TEAM') {throw} }
     }
     foreach ($k in 'size','teamReason','team') { $p.Remove($k) }
+    # Contract A18: an optional display title on the event only ("" when absent), never in the plan file or its hash.
+    $p.title='Retry handling fix'
+    [IO.File]::WriteAllText($file,($p|ConvertTo-Json -Depth 5))
+    if ("$(& $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser)" -notmatch 'Session ([a-f0-9]{32})') { throw 'Missing title session' }
+    $tid=$Matches[1]; $tdir=Join-Path ([IO.Path]::GetTempPath()) "vibe-graph-$tid"; $originDirs+=$tdir
+    $p.Remove('title')
+    [IO.File]::WriteAllText($file,($p|ConvertTo-Json -Depth 5))
+    & $cmd -Action Propose -Project $scratch -Session $tid -Revision 1 -ProposalFile $file -NoBrowser | Out-Null
+    $titled=OriginEvents $tid
+    if ($titled[0].title -cne 'Retry handling fix' -or $titled[1].title -cne '' -or [IO.File]::ReadAllText("$tdir/plan-1.txt").Contains('Retry handling fix') -or $titled[0].planHash -cne $titled[1].planHash) { throw "Title not display-only: $($titled[0].title) / $($titled[1].title)" }
+    foreach ($bad in @(('x'*61),"one`ntwo",5)) {
+        $q=$p.Clone(); $q.title=$bad
+        [IO.File]::WriteAllText($file,($q|ConvertTo-Json -Depth 5))
+        try { & $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser; throw 'INVALID TITLE ACCEPTED' } catch { if ($_ -match 'INVALID TITLE' -or $_ -notmatch 'title must be') {throw} }
+    }
     # The runner itself must refuse a plan its live session never approved, a replay, or another task.
     $live=Join-Path ([IO.Path]::GetTempPath()) ('vibe-graph-'+[guid]::NewGuid().ToString('N'))
     $sessionDir2=$live

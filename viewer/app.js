@@ -2,7 +2,7 @@
 // Vibe Loop viewer. Every mark on screen comes from one record in events.jsonl
 // (see docs/EVENT-CONTRACT.md); nothing is drawn for decoration.
 
-const LABEL = { you: 'You', planner: 'Planner', investigator: 'Investigator', specialist: 'Specialist', builder: 'Builder', tester: 'Tester', checks: 'Checks', reviewer: 'Reviewer', 'codex-review': 'Codex review' }
+const LABEL = { you: 'You', planner: 'Planner', investigator: 'Investigator', specialist: 'Specialist', builder: 'Builder', tester: 'Tester', checks: 'Project tests', reviewer: 'Reviewer', 'codex-review': 'Second review' }
 const ALIAS = { plan: 'planner', investigate: 'investigator', build: 'builder', test: 'tester', check: 'checks', review: 'reviewer', runner: 'checks' }
 const role = v => { const id = String(v || '').toLowerCase().replace(/^vibe-/, ''); return ALIAS[id] || id }
 const name = r => LABEL[r] || r
@@ -20,8 +20,8 @@ const TYPE = {
 const ty = r => TYPE[r] || { hue: '#2ec4e6', sym: 'circle', r: 12 }
 const STATUS = { working: 'Working', done: 'Finished', idle: 'Not started', planned: 'Planned', failed: 'Failed', waiting: 'Waiting', stopped: 'Stopped while working' }
 // the final Codex review is the overall review (contract A15)
-const roleName = (M, r) => r === 'codex-review' && M.finalReview ? 'Overall review' : name(r)
-const roleWord = (M, r) => (M.status[r] === 'working' && M.phaseText[r]) || M.waitText[r] || (M.stopText && M.stopText[r]) || (r === 'codex-review' && M.status[r] === 'planned' ? 'Independent review' : M.status[r] === 'idle' && M.outcome ? 'Not run' : STATUS[M.status[r]])
+const roleName = (M, r) => agentName(M, r)
+const roleWord = (M, r) => nodeWord(M, r)
 const poly = (k, rad, rot) => Array.from({ length: k }, (_, i) => { const a = rot + i * 2 * Math.PI / k; return (i ? 'L' : 'M') + (rad * Math.cos(a)).toFixed(2) + ',' + (rad * Math.sin(a)).toFixed(2) }).join('') + 'Z'
 // One decision for the whole page: wide only when each route column gets at least 140 px beside a 340 px rail.
 const layoutMode = (width, columns) => (width - 420 - 140) / Math.max(1, columns - 1) >= 130 ? 'wide' : 'stack'
@@ -100,6 +100,9 @@ function model(events) {
       case 'done': {
         if (!LABEL[r]) return
         delete M.waitText[r]
+        // a lead's plan step (phase plan) is not its work: it stays at work while its helpers look things up,
+        // until its main call or fix call finishes (live Claude run, attempt 2)
+        if (e.phase === 'plan' && e.status !== 'STOP') { M.status[r] = 'working'; M.phaseText[r] = 'Helpers working'; rec(r, 'start', name(r) + ' planned its work. ' + text, false); break }
         // the runner closes unfinished roles with status STOP before `end`: stopped, not finished
         if (e.status === 'STOP') { M.status[r] = 'stopped'; M.stopText[r] = text; rec(r, 'stop', name(r) + '. ' + text, false); break }
         // contract A9: a skipped independent review never counts as having run
@@ -173,7 +176,7 @@ function model(events) {
       default: return
     }
   })
-  M.latest = latest; M.approved = approved; M.route = route
+  M.latest = latest; M.approved = approved; M.route = route; M.events = events
   const plan = route || latest
   M.task = (latest && latest.task) || (M.briefs.planner || '')
   M.edges = plan ? topology(plan, M.transfers) : []
@@ -358,6 +361,268 @@ function sessionView(M) {
   const log = M.log.map(l => ({ utc: l.utc, kind: LOGKIND[l.entry] || l.entry, t: l.text }))
   return { mode, startedBy, decisions, needs, blocked, log }
 }
+
+// ---------- plain words: what a person who has never coded reads (opus3 plain-window spec) ----------
+// model() stays as it is; everything below turns it into short sentences. Raw runner text is kept for
+// Technical details only.
+const ROLE_LINE = { planner: 'Turns your request into a plan and picks the team.', investigator: 'Looks into the problem first, so the Builder knows what to fix.', specialist: 'An expert asked one hard question.', builder: 'Makes the changes.', tester: 'Writes tests that show whether the change works.', checks: "Runs the project's tests, including the ones the Tester wrote.", reviewer: 'Reads the work and checks it against your request.', 'codex-review': 'A different AI reads the work on its own, as a second opinion.', final: 'A different AI reads all the work again, as a second opinion.', you: "You look at the result, then accept it or say what's wrong.", helper: "Looks things up for its agent. It can't change anything." }
+const DOING = { planner: ['The Planner', 'is making the plan'], investigator: ['The Investigator', 'is looking into the problem'], specialist: ['The Specialist', 'is answering one hard question'], builder: ['The Builder', 'is making the changes'], tester: ['The Tester', 'is writing tests'], checks: ["Your project's tests", 'are running'], reviewer: ['The Reviewer', 'is reading the work'], 'codex-review': ['A second AI', 'is reviewing the work'], final: ['A second AI', 'is checking all the work'] }
+const agentName = (M, r) => name(r)   // one name for the Codex review, final or not: Second review
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s
+const low = s => /^(The|A|Your) /.test(s) ? s[0].toLowerCase() + s.slice(1) : s
+// local time, hours and minutes only (never seconds, never UTC)
+const hm = u => { const t = Date.parse(u || ''); return isNaN(t) ? '' : new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) }
+// no file paths and no runner ids on the surface; cut at a word
+const clean = (s, n = 200) => { let t = String(s || '').replace(/[A-Za-z]:\\\S*/g, '').replace(/\S*[\\/]\S*/g, '').replace(/\S+\.(jsonl?|ps1|cjs|js|md)\b/g, '').replace(/\s+([.,;:])/g, '$1').replace(/\s{2,}/g, ' ').trim(); if (t.length > n) t = t.slice(0, t.lastIndexOf(' ', n)) + ' …'; return t }
+const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many)
+// the header headline: the plan's own title, else the task's first clause (up to the first ; or .) when it is
+// 20 to 90 characters, with "…" when more follows; only without such a clause is the task cut at a word
+const cutAt = (s, n) => s.length > n ? s.slice(0, s.lastIndexOf(' ', n - 2)).replace(/[.!?:;,\s-]+$/, '') + '…' : s
+function shortTitle(M) {
+  const own = M.latest && typeof M.latest.title === 'string' ? M.latest.title.trim() : ''
+  if (own) return cutAt(own.replace(/[.!?:;,\s]+$/, ''), 90)
+  // no code in the headline: a file name goes with the word that points at it ("in src/cart.js"), name() reads
+  // as name, and any other token holding a bracket is dropped
+  const t = String(M.task || '').replace(/\s+/g, ' ').trim()
+    .replace(/(\b(in|from|to|at|of|inside)\s+)?(\S*[\\/]\S*|\S+\.(jsonl?|ps1|cjs|js|ts|md|py|css|html)\b)/gi, '')
+    .replace(/(\w)\(\)/g, '$1').replace(/\S*[()]\S*/g, '').replace(/\s+([,;.])/g, '$1').replace(/\s{2,}/g, ' ').trim()
+  const m = /^(.*?)[;.](\s|$)/.exec(t), clause = m ? m[1].trim() : ''
+  if (clause.length >= 20 && clause.length <= 90) return clause + (t.length > m[0].length ? '…' : '')
+  return cutAt(t.replace(/[.!?:;,\s]+$/, ''), 90)
+}
+// who a runner message is about: {the, poss} ("the Tester", "the Tester's")
+function agentIn(text) {
+  const m = /\b(planner|investigator|specialist|builder|tester|reviewer|codex-review|(builder|tester)-review)\b/i.exec(text || '')
+  if (!m) return { the: 'the AI', poss: "the AI's" }
+  const r = m[1].toLowerCase()
+  if (m[2]) { const w = `the review of the ${name(m[2].toLowerCase())}'s work`; return { the: w, poss: w + "'s", r: m[2].toLowerCase() } }
+  const n = r === 'codex-review' ? 'second review' : name(r)
+  return { the: 'the ' + n, poss: 'the ' + n + "'s", r }
+}
+// 5.7: failure codes in plain words, at most two families, then "and more"
+function failureSummary(list) {
+  const fam = []
+  for (const x of String(list || '').split(/,\s+(?=\S)/).map(s => s.trim()).filter(Boolean)) {
+    const k = /^check[ /]|exited\s+-?[1-9]/.test(x) ? 'your tests failed' : /\bban\b/.test(x) ? 'a project rule was broken' : /^review[ /]/.test(x) ? 'the review was incomplete' : /^target[ /]missed/.test(x) ? "it didn't reach the goal it set" : /^missing-evidence/.test(x) ? "the review didn't cite test results" : /:\d+\s+-\s/.test(x) ? 'finding' : ''
+    if (k) fam.push(k)
+  }
+  const n = fam.filter(k => k === 'finding').length, out = [...new Set(fam.map(k => k === 'finding' ? plural(n, 'problem the Reviewer found', 'problems the Reviewer found') : k))]
+  return out.length ? out.slice(0, 2).join(' and ') + (out.length > 2 ? ', and more' : '') : ''
+}
+// 5.4: [pattern, what, why, say]; {A} is the agent in the message
+const STOPS = [
+  [/needs a decision/, 'needs', A => `${cap(A.the)} needs a decision from you.`, (A, t) => { const q = clean(t.split(/needs a decision\.?/)[1], 200) || 'none was given'; return 'Its question: ' + q + (/[.?!…]$/.test(q) ? '' : '.') }, '"Answer its question in the chat."'],
+  [/Worker .* exited/, 'crash', 'The run stopped before it finished.', A => `${cap(A.the)} quit with an error.`, '"Run it again." If it happens twice, ask "Why did it fail?"'],
+  [/Unexpected project change during|Concurrent edit|File disappeared/, 'moved', 'The run stopped to keep your project safe.', 'A file changed while the run was working (another program, or an agent that should only read).', 'Close anything else editing the project, then say "Run it again."'],
+  [/returned no usable plan|'s plan is empty|must return an edits array|printed no Claude JSON result|reported an error|stopped reading its prompt|its answer was not used|Investigator returned no finding|Invalid investigation response|Investigator must pair|must include a ROUTE line|more than one ROUTE line|Unknown planner graph|Invalid route|Missing routing text|must explain its route|more than one .* line/, 'unusable', 'The run stopped before it finished.', A => `${cap(A.poss)} reply came back in a form the run couldn't read. It isn't something you did.`, '"Run it again."'],
+  [/Total time limit reached|Time limit reached in/, 'time', 'The run ran out of time.', 'It hit the time limit set for this project.', '"Give it more time and run it again", or ask for a smaller change.'],
+  [/Call budget reached/, 'budget', 'The run used all the AI work this plan allowed.', 'The plan set a limit on how many times it could ask an AI.', '"Allow more and run it again."'],
+  [/Invalid or protected edit|Path outside project|Linked path|Invalid project path|Binary edit requires owner/, 'outside', 'The run stopped to keep your project safe.', A => `${cap(A.the)} tried to change a file it isn't allowed to touch.`, '"Show me what it tried to change."'],
+  [/Test changed or disappeared|Test files appeared after TEST|Checks reported skipped tests|Reviewer identified a skipped test/, 'tests', 'The run stopped because a test was changed or skipped.', 'A result only counts when the tests stay as they were written.', '"Show me the test that changed." Then say which version is right.'],
+  [/Repeated failure|Round limit reached|own review still finds problems after|Revision changed nothing/, 'nofix', "The run stopped because it couldn't fix the problem.", (A, t) => { const base = /Repeated failure/.test(t) ? 'The same problem came back after a fix.' : /Round limit/.test(t) ? 'It ran out of tries.' : /own review/.test(t) ? `${cap(A.poss)} work still had problems after its fixes.` : "Its last fix didn't change anything."; const s = failureSummary((/:\s(.*)$/.exec(t.replace(/^.*?(failure|reached|round\(s\)):/, ':')) || [])[1]); return base + (s ? ' What still failed: ' + s + '.' : '') }, 'Describe the problem in your own words and say "Try again."'],
+  [/did not follow the review protocol/, 'protocol', 'The run stopped because the review was incomplete.', "The Reviewer's report was missing parts the run needs to trust it.", '"Run it again for a fresh review."'],
+  [/Missing npm entry point|Check needs a native executable|Check configuration changed during this run|Ban .* invalid pattern|Ban .* timed out/, 'check', "The run stopped because one of your project's tests couldn't run.", (A, t) => /Missing npm|native executable/.test(t) ? "A program the tests need isn't installed or can't be found." : /configuration changed/.test(t) ? 'The list of tests changed while the run was working.' : "One of your project's rules is broken.", '"Fix the test setup."'],
+  [/Could not put the fix back|could not put back/, 'restore', 'The run stopped after a safety test, and some files may not be as the fix left them.', "It tested the fix by undoing it briefly and couldn't restore every file.", '"Show me what changed."'],
+  [/Cannot find the native Claude Code CLI|Cannot find Codex CLI|Could not create Windows process job|Could not contain child process|Launcher input closed/, 'tools', "The run couldn't start its AI helpers on this computer.", "Claude Code (or Codex) wasn't found, or Windows refused to start it.", '"Check my Vibe Loop setup."'],
+  [/Another run is using this project/, 'busy', 'Another run is already working on this project.', 'Only one run at a time can change a project.', 'Wait for it to finish, then say "Run it again."'],
+  [/only the owner can start it/, 'owner', 'This plan waits for you to start it.', 'You asked to approve plans yourself.', '"Go."'],
+  [/Publish a fresh proposal|Approval does not match|belongs to another project|already used by a run|has not been approved|task differs|Approved plan changed|Approved plan is empty|runs only from its live session/, 'stale', "The run didn't start because the plan changed or wasn't approved.", "The plan you approved isn't the one it was about to run.", '"Show me the plan." Then say "Go."'],
+  [/Choose an existing project directory|Choose a project folder/, 'folder', "The run didn't start.", "It wasn't told which project folder to work in.", '"Use this folder."']]
+const SETUPS = [
+  [/Confirm a command in|Confirm at least one project path/, 'Setup needed before the first run.', "The loop doesn't know yet which tests prove your project works, or which folders it may change.", '"Set up the tests for this project."'],
+  [/minutesPerCall|maxRounds|minutesTotal|minute limits|maxSpecialistCalls/, 'Setup needed before the run.', "One of the run's limits (time or tries) isn't a valid number.", '"Fix the run limits."'],
+  [/Invalid check|Non-string argument/, 'Setup needed before the run.', "One of the project's tests isn't set up correctly.", '"Fix the test setup."'],
+  [/Approved checks changed/, "The run didn't start.", 'The tests changed after you approved the plan.', '"Show me the plan." Then say "Go."']]
+const firstLine = t => String(t || '').replace(/^(STOP|PASS|SETUP NEEDED)\.\s*/, '').split(/\r?\n/)[0]
+// a stopped run: what happened, why, what to say. `generic` marks the fallback row.
+function plainStop(text) {
+  const t = firstLine(text), A = agentIn(t)
+  for (const [re, family, what, why, say] of STOPS) if (re.test(t)) {
+    const f = v => typeof v === 'function' ? v(A, t) : v
+    return { family, what: f(what), why: f(why), say: f(say), chip: family === 'needs' ? 'Needs you' : 'Stopped', heading: family === 'needs' ? 'Needs your answer' : 'Stopped', generic: false }
+  }
+  return { family: 'other', what: 'The run stopped before it finished.', why: '', say: '"Why did it stop?"', chip: 'Stopped', heading: 'Stopped', generic: true }
+}
+function plainSetup(text) {
+  const t = firstLine(text), row = SETUPS.find(([re]) => re.test(t))
+  return row ? { what: row[1], why: row[2], say: row[3], chip: 'Setup needed', heading: 'Setup needed', generic: false } : { what: 'Setup needed before the run.', why: "The project's loop settings couldn't be read.", say: '"Set up Vibe Loop for this project."', chip: 'Setup needed', heading: 'Setup needed', generic: true }
+}
+// 5.6: a skipped review, always said at rest
+const SKIPS = [[/turned off by/, "the second review didn't run: it's turned off."], [/codex CLI not found/, "the second review didn't run: Codex isn't installed on this computer."], [/could not finish: Time limit/, "the second review didn't run: it ran out of time."], [/could not finish|codex exited/, "the second review didn't run: it quit with an error."], [/no single VERDICT line|REVISE without a FINDING or CLAIM/, "the second review didn't count: its answer couldn't be read."]]
+function skippedLines(M) {
+  const out = []
+  if (M.status['codex-review'] === 'skipped') { const raw = String(M.stopText['codex-review'] || '').replace(/^Skipped:\s*/, ''), row = SKIPS.find(([re]) => re.test(raw)); out.push(cap(row ? row[1] : "the second review didn't run (no reason was recorded).")) }
+  // a review the route has but that never ran (older runs) is not a pass either
+  else if (M.outcome && M.outcome.status === 'PASS' && M.roles.includes('codex-review') && !['done', 'working'].includes(M.status['codex-review'])) out.push("The second review didn't run (no reason was recorded).")
+  for (const lead of Object.keys(M.peer)) { const v = M.peer[lead]; if (v.status !== 'skipped') continue; out.push(/Output too large/i.test(v.text) ? `The review of the ${name(lead)}'s work was skipped: there was too much to review at once. The tests and the second review still ran.` : `The review of the ${name(lead)}'s work was skipped.`) }
+  if (M.outcome && /raised claims the run could not settle/.test(M.outcome.text)) out.push("The second review raised doubts the run couldn't settle. They're listed under Details.")
+  return out
+}
+// 5.3: the one status word under each name; the agent a stop names gets its family's word
+// the agent the stop reason names (the one the card's why sentence is about): drawn as failed, never as finished
+const blamed = (M, r) => !!(M.outcome && M.outcome.status === 'STOP' && r !== 'you' && agentIn(firstLine(M.outcome.text)).r === r)
+const BLAME = { unusable: 'Unreadable reply', crash: 'Quit with an error', outside: 'Blocked', needs: 'Needs you', nofix: "Couldn't fix" }
+function nodeWord(M, r) {
+  const s = M.status[r], st = (M.stopText || {})[r] || ''
+  // the agent a stop reason names is where it went wrong: never "Done" (a decision it needs: "Needs you")
+  if (blamed(M, r)) return BLAME[plainStop(M.outcome.text).family] || 'Problem'
+  if (r === 'you') return s === 'waiting' ? 'Your turn' : s === 'done' ? 'Accepted' : s === 'failed' ? 'Sent back' : 'After it passes'
+  if (s === 'working') return M.phaseText[r] === 'Helpers working' ? 'Helpers working' : M.phaseText[r] === 'Planning its work' ? 'Planning' : M.phaseText[r] ? 'Fixing' : 'Working'
+  // the run passes only if the tests and the Reviewer did
+  if (s === 'done' && ((M.outcome && M.outcome.status === 'PASS') || ['waiting', 'done'].includes(M.status.you)) && (r === 'checks' || r === 'reviewer')) return 'Passed'
+  if (s === 'done') return st === 'Passed' ? 'Passed' : /^Findings/.test(st) ? 'Found problems' : 'Done'
+  if (s === 'stopped') return /^Did not start/.test(st) ? "Didn't run" : 'Stopped'
+  // before a start, or not reached yet in a run: no word (the dashed outline says it); after the end: "Didn't run"
+  return { planned: '', waiting: 'Waiting', failed: r === 'checks' ? 'Tests failed' : 'Problem', skipped: 'Skipped', idle: M.outcome ? "Didn't run" : '' }[s] || ''
+}
+// 5.2: what is happening now, at most two agents
+function nowWorking(M) {
+  const on = M.roles.filter(r => M.status[r] === 'working' && DOING[r]).map(r => {
+    const [who, does] = DOING[r === 'codex-review' && M.finalReview ? 'final' : r]
+    const b = M.briefs[r] || ''
+    if (M.phaseText[r] === 'Helpers working') return [`Helpers are looking things up for the ${name(r)}`, '', true]
+    if (M.phaseText[r] && M.phaseText[r] !== 'Planning its work') return [`A separate AI checked the ${name(r)}'s work as it went and found problems. The ${name(r)}`, 'is fixing them']
+    return [who, M.phaseText[r] === 'Planning its work' ? 'is planning its part' : /^(Revise the cited|Fix what the review found)/.test(b) ? 'is fixing the problems that were found' : does]
+  }).slice(0, 2)
+  if (!on.length) { const lead = Object.keys(M.scouts).find(l => M.scouts[l].some(x => x.status === 'working')); return lead ? `Helpers are looking things up for the ${name(lead)}.` : 'Your AI team is working.' }
+  if (on.some(([w, , own]) => own || /^A separate AI/.test(w))) return on.map(([w, d]) => (d ? w + ' ' + d : w) + '.').join(' ')
+  return on.map(([w, d], i) => (i ? low(w) : w) + ' ' + d).join(', and ') + '.'
+}
+const brief = t => { const m = /Objective:\s*(.*?)(?=\s+(Output|Paths|Do not cover):|$)/s.exec(t || ''); const x = m ? m[1] : String(t || '').split(/(?<=[.!?])\s/)[0]; return x ? 'Asked to: ' + clean(x, 160).replace(/[.\s]+$/, '') + '.' : '' }
+// 5.8: one plain line for one event (What happened, timeline and edge tips)
+function handoffLine(M, from, to, text) {
+  const F = agentName(M, from), T = agentName(M, to)
+  if (/^Independent tests are ready/.test(text)) return 'The tests are ready.'
+  if (/^Production changes ready/.test(text)) return 'The changes are ready to test.'
+  if (/^(Inspect production changes|Run independent tests)/.test(text)) return 'Sent for testing.'
+  if (/^Review changes and passing check/.test(text)) return 'The tests passed. Sent for review.'
+  if (/^Independent review of the passing change/.test(text)) return 'Sent for a second review.'
+  const lr = /^Independent review of the (\w+)'s output/.exec(text); if (lr) return `Checking the ${name(lr[1])}'s work.`
+  if (/^Check (production revisions|revised tests)/.test(text)) return 'Fixes sent for testing.'
+  if (/-review$/.test(from) && from !== 'codex-review') return `The review found problems. Sent back to the ${T} to fix.`
+  if (/^Write a regression test/.test(text)) return 'Writing a test for the problem the review found.'
+  if (from === 'planner' || from === 'investigator') return `The ${F} gave the ${T} its task.`
+  if (from === 'specialist') return `The Specialist answered. Sent to the ${T}.`
+  const s = failureSummary(text); if (s && (to === 'builder' || to === 'tester')) return 'Sent back to fix: ' + s + '.'
+  return `The ${F} handed the work to the ${T}.`
+}
+function eventLine(M, e) {
+  const r = role(e.role), N = agentName(M, r), text = typeof e.text === 'string' ? e.text : ''
+  switch (e.kind) {
+    case 'proposal': return 'The plan was ready.'
+    case 'approved': return 'The plan was approved.'
+    case 'handoff': return handoffLine(M, role(e.from), role(e.to), text)
+    case 'working':
+      if (e.process === 'subagent') return `A helper started looking things up for the ${name(role(e.lead))}.`
+      if (e.process === 'review' && e.lead) return `Checking the ${name(role(e.lead))}'s work.`
+      if (/^Running bans/.test(text)) return "Checking your project's rules."
+      if (r === 'checks') return 'Running your tests.'
+      return LABEL[r] ? `The ${N} started.` : ''
+    case 'waiting': { const w = /independent tests/.test(text) ? 'the tests' : /production changes/.test(text) ? 'the changes' : /specialist/i.test(text) ? "the Specialist's answer" : ''; return LABEL[r] ? `The ${N} is waiting${w ? ' for ' + w : ''}.` : '' }
+    case 'done': {
+      const who = e.process === 'subagent' ? 'A helper' : e.process === 'review' && e.lead ? `The review of the ${name(role(e.lead))}'s work` : `The ${N}`
+      if (e.status === 'STOP') return /^Did not start/.test(text) ? `The ${N} didn't run.` : `The ${N} stopped.`
+      if (e.status === 'skipped') return `${who} was skipped.`
+      const ex = /exited\s+(-?\d+)/.exec(text); if (r === 'checks' && ex) return ex[1] === '0' ? 'Your tests passed.' : 'Your tests failed.'
+      const bans = /^Bans:\s*(\d+)/.exec(text); if (bans) return +bans[1] ? plural(+bans[1], 'rule', 'rules') + ' broken.' : 'No rules broken.'
+      if (/^No findings/.test(text)) return `${who}: no problems found.`
+      const f = /^(\d+) finding/.exec(text); if (f) return `${who}: found ${plural(+f[1], 'problem', 'problems')}.`
+      const c = /^Completed in (\d+(?:\.\d+)?)\s*s/.exec(text); if (c) { const s = Math.round(+c[1]); return `${who}: done in ${s > 90 ? plural(Math.round(s / 60), 'minute', 'minutes') : plural(s, 'second', 'seconds')}.` }
+      return LABEL[r] || e.process ? `${who} finished.` : ''
+    }
+    case 'owner': return e.state === 'accepted' ? 'You accepted it.' : e.state === 'sent-back' ? `You sent it back: "${clean(text, 140)}".` : 'It passed and is waiting for you.'
+    case 'log': {
+      const en = e.entry
+      if (en === 'plan') return /^Route:/.test(text) ? 'The plan was set.' : ''
+      if (en === 'decision') { const m = /The (\w+) (asked for|sent)/.exec(text); return m ? `The ${name(m[1])} used fewer helpers than planned.` : clean(text, 160) }
+      if (en === 'tried') { const m = /Round (\d+): revising after (\d+)/.exec(text); return m ? `Try ${m[1]}: fixing ${plural(+m[2], 'problem', 'problems')}.` : clean(text, 160) }
+      if (en === 'done') { const m = /^Passed in (\d+) round/.exec(text); return m ? `Passed after ${plural(+m[1], 'try', 'tries')}.` : '' }
+      if (en === 'failed') { const m = /^Stopped:\s*(.*)/.exec(text); return m ? 'Stopped. ' + (plainStop(m[1]).why || plainStop(m[1]).what) : '' }
+      if (en === 'blocker') return 'Paused: ' + clean(text, 160)
+      if (en === 'resume') return 'Picked up again.'
+      if (en === 'held') return 'Waiting for you: ' + clean(text, 160)
+      return ''
+    }
+    case 'end': return e.status === 'PASS' ? 'Everything passed.' : e.status === 'SETUP NEEDED' ? plainSetup(text).what : plainStop(text).what
+    default: return ''
+  }
+}
+// 5.10: what the run learned; `say` only when it needs you
+function learnedPlain(M) {
+  const out = [], what = e => e.type === 'ban' ? 'rule' : 'test', who = g => ({ checks: 'the tests', reviewer: 'the Reviewer', 'codex-review': 'the second review', 'final-review': 'the final review', bans: 'a project rule', owner: 'you', 'builder-review': "the review of the Builder's work", 'tester-review': "the review of the Tester's work" })[g] || 'a later step'
+  for (const e of M.events || []) {
+    if (!e || typeof e !== 'object') continue
+    const t = typeof e.text === 'string' ? e.text : '', u = e.utc || ''
+    if (e.kind === 'note') {
+      if (e.state === 'refused') out.push({ t: "Couldn't save a lesson: " + (/Memory full/i.test(t) ? 'the lesson list is full.' : clean(t, 160)), utc: u })
+      else if (e.needsOwner || e.state === 'proposed') out.push({ t: 'Suggested lesson: ' + clean(t, 200), say: e.id ? `Optional: say "approve ${e.id}" to keep the note.` : '', utc: u })
+      else out.push({ t: (e.scope === 'global' ? 'Remembered for all your projects: ' : 'Remembered for this project: ') + clean(t, 200), utc: u })
+    } else if (e.kind === 'learned') {
+      const st = e.state
+      if (/^Optional rule/.test(t)) out.push({ t: 'An optional rule is available: "Don\'t justify the workaround. Fix the real problem instead." It\'s off.', tech: 'To use it, say "Turn on the workaround rule".', utc: u })
+      else if (st === 'adopted') out.push({ t: e.type === 'ban' ? "Added a rule so this mistake can't come back: " + clean(t.replace(/^Ban:\s*/, ''), 160) : "Added a test so this problem can't come back.", tech: e.id ? `To remove it, say "Undo ${e.id}".` : '', utc: u })
+      else if (st === 'proposed') out.push({ t: `Suggested a new ${what(e)}. It needs your OK.`, say: e.id ? `Optional: say "Turn on ${e.id}" to use it.` : '', utc: u })
+      else if (st === 'note-only') out.push({ t: 'Kept the new test as an ordinary test.', utc: u })
+      else if (st === 'quarantined') out.push({ t: 'Set aside a test that gave different results each time. It still runs.', utc: u })
+      else if (st === 'removed') out.push({ t: `Removed ${what(e)} at your request.`, utc: u })
+    } else if (e.kind === 'proposed-check') {
+      out.push(e.state === 'not-possible' ? { t: 'No automatic test could catch this: ' + clean(t, 160), utc: u } : { t: 'It suggested a new automatic test for this project.', say: 'Optional: say "Add the suggested test."', utc: u })
+    } else if (e.kind === 'gap') {
+      const passed = (Array.isArray(e.passed) ? e.passed : String(e.passed || '').split(/[,\s]+/)).filter(Boolean).map(who)
+      out.push({ t: (passed.length ? 'Missed by ' + passed.join(', ') + '; caught' : 'Caught') + ' by ' + who(e.caughtBy || 'owner') + '. Later reviews will look for it.', utc: u })
+    }
+  }
+  return out
+}
+// 5.11: the plan, plain
+const TEAMSIZE = { small: 'Small team: one simple change.', medium: 'Medium team: a few files or steps.', large: 'Large team: many files.', research: 'Research team: lots of reading.' }
+function planPlain(M) {
+  if (!M.latest) return null
+  const T = M.team, team = []
+  if (T) {
+    if (TEAMSIZE[T.size]) team.push(TEAMSIZE[T.size])
+    for (const r of ['builder', 'tester', 'reviewer']) { const t = T[r] || {}, n = Math.max(0, Math.floor(+t.scouts) || 0); team.push(`${name(r)}: ${n ? plural(n, 'helper', 'helpers') : 'no helpers'}${r === 'reviewer' ? '' : t.review === true ? ', and its work gets a second review' : ', no second review of its work'}.`) }
+    const f = Math.floor(+T.fixRounds) || 0; if (f) team.push(`Up to ${plural(f, 'extra try', 'extra tries')} to fix problems.`)
+    if (typeof T.ownerReview === 'boolean') team.push(T.ownerReview ? 'You check the result at the end.' : "You won't be asked to check the result.")
+  }
+  const A = M.ambition, later = [...(A ? A.ladder.slice(1).filter(Boolean) : []), ...M.followUps.map(f => f.next)]
+  return { done: M.criteria, why: clean(M.reason, 400), team, jobs: M.roles.map(r => ({ b: agentName(M, r), t: ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '' })), goal: A && A.ladder[0] ? A.ladder[0] : '', later, tools: M.proposedTools.map(t => t.name + ' (for the ' + name(t.owner) + ')') }
+}
+// Everything a person reads at rest, plus the closed Details. Pure: the page only lays it out.
+function plain(M) {
+  const P = { title: shortTitle(M), task: M.task || '', banner: M.demo ? 'This is a replay of an earlier run. No AI is working right now.' : '', chip: 'Waiting', heading: 'Nothing running yet', now: 'This window shows your AI team at work once you ask for something in the chat.', why: '', say: [], extra: [], nodes: {} }
+  const sv = sessionView(M), st = M.state, ended = !!M.outcome
+  if (st === 'Planning') Object.assign(P, { chip: 'Planning', heading: 'Making a plan', now: 'The Planner is turning your request into a plan.' })
+  else if (st === 'Awaiting approval') Object.assign(P, { chip: 'Waiting for your OK', heading: 'Plan ready', now: 'The plan is ready. Nothing has started yet.', say: ['"Go" to start, or say what to change.'] })
+  else if (st === 'Ready to start') Object.assign(P, { chip: 'Starts by itself', heading: 'Plan ready', now: 'The plan is ready and will start by itself.' })
+  else if (st === 'Approved') Object.assign(P, { chip: 'Starting', heading: 'Starting', now: 'The plan is approved and about to start.' })
+  else if (st === 'Running') Object.assign(P, { chip: 'Working', heading: 'Working', now: nowWorking(M) })
+  else if (st === 'Waiting for your review') Object.assign(P, { chip: 'Needs you', heading: 'Ready for you to check', now: 'Everything passed. Look at the changes first, then decide.', say: ['"Show me what changed."', '"Accept" if it\'s right, or say what\'s wrong in your own words.'] })
+  else if (st === 'Sent back') Object.assign(P, M.status.planner === 'working' ? { chip: 'Planning', heading: 'Making a plan', now: 'The Planner is making the plan.' } : { chip: 'Sent back', heading: 'You sent it back', now: 'Next, the Planner plans a fix.' })
+  else if (st === 'Accepted') { const n = M.owners.filter(o => o.state === 'sent-back').length; Object.assign(P, { chip: 'Done', heading: 'Done', now: n ? `You accepted it after ${n === 1 ? 'one fix' : n + ' fixes'}.` : 'You accepted the result.', say: ['"Show me the result."'] }) }
+  else if (st === 'PASS') Object.assign(P, { chip: 'Done', heading: 'Done', now: 'Everything passed.' + (M.roles.includes('you') ? '' : " This run didn't wait for your review."), say: ['"Show me the result."'] })
+  else if (st === 'SETUP NEEDED') { const s = plainSetup(M.outcome.text); Object.assign(P, { chip: s.chip, heading: s.heading, now: s.what, why: s.why, say: [s.say] }) }
+  else if (ended) { const s = plainStop(M.outcome.text); Object.assign(P, { chip: s.chip, heading: s.heading, now: s.what, why: s.why, say: [s.say] }) }
+  // a blocker the orchestrator logged, with no resume after it, pauses a live run
+  if (sv.blocked && !ended) Object.assign(P, { chip: 'Needs you', heading: 'Paused for you', now: 'The work is paused until you answer.', why: 'Why: ' + clean(sv.blocked.t, 160), say: ['"Answer in the chat."'] })
+  // truth beats calm: a skipped review is said whenever the run ended or waits for you
+  if (ended || st === 'Waiting for your review') P.extra = skippedLines(M)
+  // a pass with a review that did not run never reads "Everything passed"
+  if (P.extra.length && /^Everything passed\./.test(P.now)) P.now = P.now.replace(/^Everything passed\./, 'Everything that ran passed.')
+  P.learned = learnedPlain(M)
+  if (ended && st !== 'Waiting for your review') { for (const l of P.learned) if (l.say) P.say.push(clean(l.t, 90) + ' ' + l.say); for (const l of M.log.filter(l => l.entry === 'held')) P.say.push('Answer in the chat: ' + clean(l.text, 120)) }
+  // a replay: the banner says what this is; nobody is waiting for an answer (truth lines stay)
+  // a heading always leads the card, never repeating the chip
+  if (P.heading === P.chip) P.heading = { Working: 'Right now', Stopped: 'What happened', Done: 'Finished' }[P.chip] || ''
+  if (M.demo) Object.assign(P, { chip: 'Demo', heading: '', now: '', why: '', say: [] })
+  for (const r of M.roles) P.nodes[r] = nodeWord(M, r)
+  P.plan = planPlain(M)
+  P.happened = (M.events || []).filter(e => e && typeof e === 'object').map(e => ({ utc: e.utc || '', t: eventLine(M, e) })).filter(x => x.t)
+  return P
+}
+// what is read at rest: header, banner and status card (node labels are counted on their own)
+const WHERE = 'Type it in the chat where you asked for this. This window only shows progress.'
+const atRest = P => [P.banner, 'Vibe Loop', P.title, P.chip, P.heading, P.now, P.why, ...P.extra, ...(P.say.length ? ['Say this in your chat', ...P.say, WHERE] : [])].filter(Boolean)
 
 // ---------- layout and routing (pure) ----------
 // Route depth is the column; parallel work shares a column, ordered by the mean row of its inputs.
@@ -657,18 +922,18 @@ function ctrl(s, a, b) {
 }
 const settled = s => s.held < 0 && s.N.every(d => Math.abs(d.x - d.hx) < .2 && Math.abs(d.y - d.hy) < .2 && Math.abs(d.vx) < .3 && Math.abs(d.vy) < .3)
 
-if (typeof module !== 'undefined') module.exports = { model, topology, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, satAngle, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
+if (typeof module !== 'undefined') module.exports = { blamed, plain, plainStop, plainSetup, nodeWord, agentName, eventLine, shortTitle, atRest, hm, STOPS, SETUPS, SKIPS, ROLE_LINE, model, topology, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, satAngle, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
 else (function () {
   const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg'
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
   const el = (tag, attrs, parent, text) => {
-    const n = tag in { div: 1, p: 1, li: 1, span: 1, b: 1, h2: 1, h3: 1, ul: 1, button: 1, time: 1, details: 1, summary: 1, section: 1 } ? document.createElement(tag) : document.createElementNS(NS, tag)
+    const n = tag in { div: 1, p: 1, li: 1, span: 1, b: 1, h2: 1, h3: 1, ul: 1, button: 1, time: 1, details: 1, summary: 1, section: 1, pre: 1 } ? document.createElement(tag) : document.createElementNS(NS, tag)
     for (const k in attrs || {}) n.setAttribute(k, attrs[k])
     if (text != null) n.textContent = text
     if (parent) parent.append(n)
     return n
   }
-  const hhmm = u => u ? u.slice(11, 19) : ''
+  const hhmm = hm   // local h:mm everywhere a person reads a time
   const stacked = () => layoutMode(innerWidth, Math.max(...Object.values(layoutDepth())) + 1) === 'stack'
   const nm = r => roleName(M, r), word = r => roleWord(M, r)
   let M = null, seen = 0, previous = '', pos = {}, raf = 0, pinned = null, hovered = null, touchReveal = null
@@ -711,7 +976,7 @@ else (function () {
       const chev = back ? el('path', { class: 'chev ' + state }, g) : null
       const ea = key.split('>')[0], pv = !back && M.peer[ea] && peerEdge[ea] === key ? M.peer[ea] : null
       const gate = pv ? el('path', { class: 'peer-gate ' + pv.status }, g) : null
-      if (gate) el('title', {}, g, `Review of ${nm(ea)}'s work: ${pv.status === 'planned' ? 'planned' : pv.status === 'working' ? 'running' : pv.status === 'skipped' ? 'skipped, ' + pv.text : pv.status === 'findings' ? 'found problems' : 'passed'}${pv.fixes ? `; ${pv.fixes} fix ${pv.fixes === 1 ? 'round' : 'rounds'}` : ''}.`)
+      if (gate) el('title', {}, g, `Review of the ${nm(ea)}'s work: ${pv.status === 'planned' ? 'planned' : pv.status === 'working' ? 'happening now' : pv.status === 'skipped' ? 'skipped' : pv.status === 'findings' ? 'found problems' : 'passed'}${pv.fixes ? `, ${plural(pv.fixes, 'fix', 'fixes')}` : ''}.`)
       const bead = state === 'live' ? el('circle', { class: 'bead', r: 10, fill: 'url(#light-white)' }, g) : null
       if (bead) liveEdge = true
       if (tag) words.push({ tag, geo, back, key })
@@ -741,28 +1006,29 @@ else (function () {
     for (const e of [...M.edges].sort((x, y) => prio(x) - prio(y))) {
       const [a, b, kind] = e; if (idx[a] == null || idx[b] == null) continue
       const st = M.edgeState[a + '>' + b], state = st ? st.state : kind === 'extra' ? 'plan' : kind, back = isBack(L, a, b)
-      const text = kind === 'sendback' ? 'sent back' + (st.count > 1 ? ' ×' + st.count : '') : state === 'live' ? 'in transit' : kind === 'optional' && !st ? 'optional' : kind === 'revise' && !st ? 'if checks fail' : st && st.count > 1 ? '×' + st.count : ''
-      const title = kind === 'sendback' ? `You sent it back${st.count > 1 ? ' ' + st.count + ' times, last' : ''} at ${hhmm(st.hand.utc)}: ${st.hand.text}` : b === 'you' ? `Passed checks and both reviews; waiting for your review` : state === 'live' ? `In transit since ${hhmm(st.hand.utc)}: ${name(a)} to ${name(b)}. ${st.hand.text}` : state === 'moved' ? `Moved${st.count > 1 ? ' ' + st.count + ' times, last' : ''} at ${hhmm(st.hand.utc)}: ${name(a)} to ${name(b)}. ${st.hand.text}` : kind === 'optional' ? `Optional: ${name(a)} to ${name(b)}, only if the plan needs it` : kind === 'revise' ? `Planned return: failed checks go back to ${name(b)}` : `Planned: ${name(a)} hands to ${name(b)}`
+      // at rest a line's word says only what happened; counts and planned conditions are in its tip
+      const text = kind === 'sendback' ? 'you sent it back' : state === 'live' ? 'in transit' : kind === 'revise' && !st ? 'if tests fail' : ''
+      const title = kind === 'sendback' ? `${hhmm(st.hand.utc)} You sent it back${st.count > 1 ? ' (' + st.count + ' times)' : ''}: "${st.hand.text}"` : b === 'you' ? 'It passed and is waiting for you.' : state === 'live' || state === 'moved' ? `${hhmm(st.hand.utc)} ${handoffLine(M, a, b, st.hand.text)}${st.count > 1 ? ' (' + st.count + ' times)' : ''}` : kind === 'optional' ? `Optional, only if the plan needs it: ${nm(a)} to ${nm(b)}.` : kind === 'revise' ? `If tests fail, the work goes back to the ${nm(b)}.` : `${nm(a)} hands the work to the ${nm(b)}.`
       const into = M.edges.filter(x => x[1] === b && L.depth[x[0]] >= L.depth[b]).sort((x, y) => L.depth[x[0]] - L.depth[y[0]])
       drawEdge(a + '>' + b, a + ' ' + b, state, C => routeEdge(L, e, C), text, title, back, L.row[b] !== 0 && into.length > 1 && into.indexOf(e) < into.length - 1)
     }
     // start and end of the run, on the spine
-    drawEdge('start>planner', 'planner', begun() ? 'moved' : 'plan', C => termEdge(L, 'start', C), '', 'Task: ' + M.task, false, false)
-    if (!M.outcome || M.status[L.last] === 'done') drawEdge(L.last + '>end', L.last, M.outcome ? 'moved' : 'plan', C => termEdge(L, 'end', C), '', M.outcome ? 'Outcome recorded' : 'The run ends here', false, false)
+    drawEdge('start>planner', 'planner', begun() ? 'moved' : 'plan', C => termEdge(L, 'start', C), '', 'Your request: ' + M.task, false, false)
+    if (!M.outcome || M.status[L.last] === 'done') drawEdge(L.last + '>end', L.last, M.outcome ? 'moved' : 'plan', C => termEdge(L, 'end', C), '', M.outcome ? 'The run ended here.' : 'The run ends here.', false, false)
     const term = el('g', { class: 'terminals' }, gHub)
-    const sg = el('g', { class: 'term start' + (begun() ? ' begun' : ''), transform: `translate(${L.T.start.x} ${L.T.start.y})` }, term); el('circle', { r: 2.6 }, sg); el('title', {}, sg, 'Task: ' + M.task)
+    const sg = el('g', { class: 'term start' + (begun() ? ' begun' : ''), transform: `translate(${L.T.start.x} ${L.T.start.y})` }, term); el('circle', { r: 2.6 }, sg); el('title', {}, sg, 'Your request: ' + M.task)
     const oc = M.outcome ? (M.outcome.status === 'PASS' ? 'pass' : 'stop') : 'pending'
     const eg = el('g', { class: 'term end ' + oc, transform: `translate(${L.T.end.x} ${L.T.end.y})` }, term)
     el('rect', { x: -3.5, y: -3.5, width: 7, height: 7, rx: 1 }, eg)
     if (oc === 'stop') el('path', { d: 'M-2,-2 L2,2 M2,-2 L-2,2' }, eg)
-    el('title', {}, eg, M.outcome ? M.outcome.text : 'Outcome: not yet')
+    el('title', {}, eg, M.outcome ? plain(M).now : 'Not finished yet.')
     if (M.outcome) {
-      const l = el('div', { class: 'lab term-lab ' + oc, 'data-owner': 'end' }, $('labels')); el('b', {}, l, M.outcome.status === 'PASS' ? 'Passed' : M.outcome.status === 'SETUP NEEDED' ? 'Setup needed' : 'Stopped')
+      const l = el('div', { class: 'lab term-lab ' + oc, 'data-owner': 'end' }, $('labels')); el('b', {}, l, M.outcome.status === 'PASS' ? (['waiting', 'failed'].includes(M.status.you) ? 'Passed' : 'Done') : M.outcome.status === 'SETUP NEEDED' ? 'Setup needed' : 'Stopped')
       l.style.width = '90px'; if (narrow) { l.style.left = (L.T.end.x + 14) + 'px'; l.style.top = (L.T.end.y - 10) + 'px'; l.classList.add('side') } else { l.style.left = (L.T.end.x - 45) + 'px'; l.style.top = (L.T.end.y + 12) + 'px' }
     }
     for (const r of M.roles) {
-      const s = M.status[r], outs = outputs(r), side = L.side(r), lw = L.labelWidth(r)
-      const g = el('g', { class: 'hub ' + s + (s === 'idle' && M.outcome ? ' notrun' : ''), tabindex: 0, role: 'button', 'data-role': r, 'data-roles': r, 'aria-label': `${name(r)}: ${word(r)}. ${outs.length} outputs. Press Enter for detail.` }, gHub)
+      const s = blamed(M, r) ? 'failed' : M.status[r], side = L.side(r), lw = L.labelWidth(r)
+      const g = el('g', { class: 'hub ' + s + (s === 'idle' && M.outcome ? ' notrun' : ''), tabindex: 0, role: 'button', 'data-role': r, 'data-roles': r, 'aria-label': `${nm(r)}${word(r) ? ', ' + word(r).toLowerCase() : ''}. Press Enter for details.` }, gHub)
       // identity: the type's symbol as a 1 px rim in its hue (never changes); state lives inside the rim
       const R = L.rad(r), Ey = L.below(r), E = Math.max(R, Ey)
       g.style.setProperty('--c', ty(r).hue); g.classList.add('t-' + ty(r).sym)
@@ -786,8 +1052,8 @@ else (function () {
       if (o) {
         el('circle', { r: o.R, class: 'orbit' }, g)
         o.sc.forEach((x, k) => {
-          const q = satAt(o, k, 0, true), key = 'scout:' + r + ':' + k, st = x.status === 'working' ? 'looking' : x.status === 'failed' ? 'failed' : x.status === 'planned' ? 'planned' : 'finished'
-          const c = el('g', { class: 'scout ' + x.status, tabindex: 0, role: 'button', 'data-scout': key, 'aria-label': `Scout ${x.n} of ${nm(r)}, ${st}. Press Enter for detail.`, transform: `translate(${q.x} ${q.y})` }, g)
+          const q = satAt(o, k, 0, true), key = 'scout:' + r + ':' + k, st = scoutWord(x).toLowerCase()
+          const c = el('g', { class: 'scout ' + x.status, tabindex: 0, role: 'button', 'data-scout': key, 'aria-label': `Helper ${x.n} of ${nm(r)}, ${st}. Press Enter for details.`, transform: `translate(${q.x} ${q.y})` }, g)
           el('circle', { r: o.s + 5, class: 'hit' }, c); if (x.status === 'working') el('circle', { r: o.s * 2.6, class: 'glow' }, c); el('circle', { r: o.s, class: 'sat' }, c)
           if (x.status === 'failed') el('path', { d: `M${-o.s},${-o.s} L${o.s},${o.s} M${o.s},${-o.s} L${-o.s},${o.s}`, class: 'cross' }, c)
           orbiters.push({ c, o, k, key, lead: r })
@@ -795,16 +1061,28 @@ else (function () {
       }
       // outputs and the model are in the reveal's meta line, not on the board
       const lab = el('div', { class: 'lab ' + s + (side === 'right' ? ' side' : side === 'left' ? ' side-left' : side === 'above' ? ' above' : ''), 'data-roles': r, 'data-owner': r }, $('labels'))
-      el('b', {}, lab, nm(r)); el('span', {}, lab, word(r))
-      if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) el('span', { class: 'lessons' }, lab, M.lessonsUsed.length + (M.lessonsUsed.length === 1 ? ' lesson used' : ' lessons used'))
+      el('b', {}, lab, nm(r)); if (word(r)) el('span', {}, lab, word(r))
       lab.style.width = lw + 'px'
+      // words wrap only at spaces: a word wider than the label's room beside the node (or past the board's edge)
+      // moves the label under the node, centred and kept inside the board, so the word stays whole
+      let place = side, pw = lw
+      // the widest single word (min-content) and the room it really has beside the node, inside the board
+      const widest = Math.max(...[...lab.children].map(c => { const w0 = c.style.width, m0 = c.style.maxWidth; c.style.width = 'min-content'; c.style.maxWidth = 'none'; const w = c.getBoundingClientRect().width; c.style.width = w0; c.style.maxWidth = m0; return w }))
+      // the board sits inside the page's 16 px side padding: a label may use 12 px of it and stay on screen
+      const room = side === 'right' ? Math.min(lw, W + 12 - (pos[r].x + L.gap(r))) : side === 'left' ? Math.min(lw, pos[r].x - L.gap(r) + 12) : lw
+      // a few px short: nudge the label inward (the gap keeps 6 px spare beside the helpers' ring); more: under the node
+      let nudge = 0
+      if ((side === 'right' || side === 'left') && widest > room + 1) {
+        if (widest <= lw && widest - room <= 6) nudge = widest - room
+        else { place = 'below'; pw = Math.min(W - 8, Math.max(widest, Math.min(lw, 120))); lab.classList.add('moved-below'); lab.style.width = pw + 'px' }
+      }
       ups.push((u, C) => {
         const p = C[r]; g.setAttribute('transform', `translate(${p.x} ${p.y})`); if (halo) { halo.setAttribute('cx', p.x); halo.setAttribute('cy', p.y) }
-        if (side === 'below') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y + L.labOff(r)) + 'px' }
-        else if (side === 'above') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y - L.labOff(r)) + 'px' }
+        if (place === 'below') { const want = side === 'right' ? p.x - L.rad(r) : side === 'left' ? p.x + L.rad(r) - pw : p.x - pw / 2; lab.style.left = Math.max(4, Math.min(W - 4 - pw, want)) + 'px'; lab.style.top = (p.y + L.labOff(r)) + 'px' }
+        else if (place === 'above') { lab.style.left = (p.x - pw / 2) + 'px'; lab.style.top = (p.y - L.labOff(r)) + 'px' }
         else {
           // stacked: the label beside the node (outer side for branches)
-          lab.style.left = (side === 'right' ? p.x + L.gap(r) : p.x - L.gap(r) - lw) + 'px'; lab.style.top = (p.y - 10) + 'px'
+          lab.style.left = (place === 'right' ? p.x + L.gap(r) - nudge : p.x - L.gap(r) - pw + nudge) + 'px'; lab.style.top = (p.y - 10) + 'px'
         }
       })
     }
@@ -866,15 +1144,15 @@ else (function () {
   // ---------- hover reveal: follows the pointer, eased; never covers anything ----------
   let tipFor = null, tipGoal = null, tipAt = null, slot = null, viaKey = false
   const scoutOf = k => { const [, lead, i] = k.split(':'); return { lead, x: (M.scouts[lead] || [])[+i] } }
-  const scoutWord = x => x.status === 'working' ? 'Looking' : x.status === 'failed' ? 'Failed' : x.status === 'planned' ? (M.outcome ? 'Not run' : 'Planned') : 'Finished'
+  const scoutWord = x => x.status === 'working' ? 'Working' : x.status === 'failed' ? 'Problem' : x.status === 'planned' ? (M.outcome ? "Didn't run" : 'Planned') : 'Done'
+  const took = s => 'Done in ' + (s > 90 ? plural(Math.round(s / 60), 'minute', 'minutes') : plural(Math.max(1, Math.round(s)), 'second', 'seconds')) + '.'
   function fillTip(r) {
     const t = $('tip'); t.replaceChildren()
-    if (r.startsWith('scout:')) { const { lead, x } = scoutOf(r); if (!x) return; el('b', {}, t, `Scout ${x.n} of ${nm(lead)}`); el('span', {}, t, scoutWord(x)); if (x.model) el('span', { class: 'meta' }, t, x.model); if (x.text) el('span', { class: 'brief' }, t, x.text); if (x.result) el('span', { class: 'brief' }, t, 'Found: ' + x.result); else if (x.took) el('span', { class: 'meta' }, t, `Took ${x.took} s; findings in the run's evidence folder`); return }
- el('b', {}, t, nm(r)); el('span', {}, t, word(r))
-    const brief = M.briefs[r] || (M.latest && M.latest[r]) || '', cap = stacked() ? 80 : 140, n = outputs(r).length
-    const meta = [M.models[r], n ? n + (n === 1 ? ' output' : ' outputs') : ''].filter(Boolean).join(' · '); if (meta) el('span', { class: 'meta' }, t, meta)
-    if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) M.lessonsUsed.forEach(l => el('span', { class: 'brief' }, t, l.id + ': ' + (l.text.length > 90 ? l.text.slice(0, l.text.lastIndexOf(' ', 90)) + ' …' : l.text)))
-    if (brief) el('span', { class: 'brief' }, t, brief.length > cap ? brief.slice(0, brief.lastIndexOf(' ', cap)) + ' …' : brief)
+    if (r.startsWith('scout:')) { const { lead, x } = scoutOf(r); if (!x) return; el('b', {}, t, `Helper ${x.n} of ${nm(lead)}`); el('span', {}, t, scoutWord(x)); el('span', { class: 'brief' }, t, (x.status === 'working' ? 'Looking things up for the ' : x.status === 'planned' ? 'Will look things up for the ' : 'Looked things up for the ') + nm(lead) + '.'); if (x.took) el('span', { class: 'meta' }, t, took(x.took)); return }
+    el('b', {}, t, nm(r)); if (word(r)) el('span', {}, t, word(r))
+    el('span', { class: 'brief' }, t, ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
+    if (M.status[r] === 'working' && DOING[r]) el('span', { class: 'brief' }, t, nowWorking({ ...M, roles: [r] }))
+    if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) el('span', { class: 'meta' }, t, 'Used ' + plural(M.lessonsUsed.length, 'lesson', 'lessons'))
   }
   function tipObstacles() {
     const b = $('board').getBoundingClientRect(), boxes = [], pts = []
@@ -921,9 +1199,10 @@ else (function () {
   function tip(r, px, py) { if (!r || String(r).includes('>')) { hideTip(); return } viaKey = px == null; showTip(r, px, py) }
 
   // ---------- timeline: rows in route order; bars are working time; a tick ends each result ----------
+  const LANEKEY = [['line', 'Line: working'], ['hand', 'Joined dots: handed on'], ['wait', 'Square: waiting'], ['pass', 'Green dot: tests passed'], ['fail', 'Cross: tests failed'], ['accepted', 'Dot on You: accepted'], ['sentback', 'Cross on You: sent back'], ['stop', 'Short bar: stopped']]
   function drawLane() {
     const svg = $('lane'), W = $('board').clientWidth || 600; svg.replaceChildren()
-    if (M.timed.length < 2) { svg.style.display = 'none'; return } svg.style.display = ''
+    const cap = $('lane-cap'), key = $('lane-key'), used = new Set(); if (M.timed.length < 2) { svg.style.display = 'none'; cap.hidden = key.hidden = true; return } svg.style.display = ''; cap.hidden = key.hidden = false
     const Lg = L || layoutGraph(M, W, stacked()), rows = [...M.roles].sort((x, y) => Lg.depth[x] - Lg.depth[y] || Lg.row[x] - Lg.row[y])
     const T0 = Date.parse(M.timed[0].e.utc), T1 = Date.parse(M.timed[M.timed.length - 1].e.utc), Lx = stacked() ? 88 : 110, PR = 22
     const X = u => Lx + (W - Lx - 14) * (Date.parse(u) - T0) / Math.max(1, T1 - T0), Y = r => 12 + rows.indexOf(r) * PR
@@ -934,41 +1213,51 @@ else (function () {
       el('text', { x: 16, y: Y(r) + 4, class: 'row' }, g, nm(r)); el('line', { x1: Lx, x2: W - 14, y1: Y(r), y2: Y(r), class: 'rule' + (M.intervals.some(iv => iv.role === r) ? '' : ' queued') }, g)
     })
     // a minute grid
-    for (let m = Math.ceil(T0 / 60000) * 60000; m <= T1; m += 60000) { const x = X(new Date(m).toISOString()); el('line', { x1: x, x2: x, y1: 4, y2: 12 + rows.length * PR - 6, class: 'minute' }, svg); el('text', { x, y: 12 + rows.length * PR + 10, class: 'row tick', 'text-anchor': 'middle' }, svg, new Date(m).toISOString().slice(11, 16)) }
+    // the start is always labelled; then each minute and the end, each only when its time differs from the last
+    // label and it does not crowd it
+    const tickY = 12 + rows.length * PR + 10, ticks = [{ x: X(M.timed[0].e.utc), t: hhmm(M.timed[0].e.utc), a: 'start' }]
+    for (let m = Math.ceil(T0 / 60000) * 60000; m <= T1; m += 60000) { const x = X(new Date(m).toISOString()); el('line', { x1: x, x2: x, y1: 4, y2: 12 + rows.length * PR - 6, class: 'minute' }, svg); ticks.push({ x, t: hhmm(new Date(m).toISOString()), a: 'middle' }) }
+    ticks.push({ x: X(M.timed[M.timed.length - 1].e.utc), t: hhmm(M.timed[M.timed.length - 1].e.utc), a: 'end' })
+    let lastTick = null
+    for (const k of ticks) { if (lastTick && (k.t === lastTick.t || k.x - lastTick.x < 70)) continue; el('text', { x: k.x, y: tickY, class: 'row tick', 'text-anchor': k.a }, svg, k.t); lastTick = k }
     for (const iv of M.intervals) {
       if (!iv.from || !rows.includes(iv.role)) continue
       const end = iv.open ? M.timed[M.timed.length - 1].e.utc : (iv.until || iv.from), g = el('g', { 'data-roles': iv.role, class: 'span' }, svg)
       const bar = el('line', { x1: X(iv.from), x2: Math.max(X(iv.from) + 1, X(end)), y1: Y(iv.role), y2: Y(iv.role), class: 'bar' + (iv.open ? ' open' : '') }, g)
       if (!iv.open) bar.style.stroke = ty(iv.role).hue
-      el('title', {}, g, `${name(iv.role)} working ${hhmm(iv.from)} to ${iv.open ? 'now' : hhmm(end)}`)
+      used.add('line')
+      el('title', {}, g, `${nm(iv.role)} working, ${hhmm(iv.from)} to ${iv.open ? 'now' : hhmm(end)}`)
     }
     for (const { e } of M.timed) {
       const x = X(e.utc)
       if (e.kind === 'handoff') {
         const a = role(e.from), b = role(e.to); if (!rows.includes(a) || !rows.includes(b)) continue
         const y0 = Y(a), y1 = Y(b), s = Math.sign(y1 - y0) || 1, g = el('g', { class: 'hand', 'data-edge': a + '>' + b, 'data-roles': a + ' ' + b, tabindex: 0 }, svg)
-        el('line', { x1: x, x2: x, y1: y0, y2: y1 }, g); el('circle', { cx: x, cy: y0, r: 1.3, class: 'from' }, g); el('circle', { cx: x, cy: y1, r: 2, class: 'to' }, g)
-        el('title', {}, g, `${hhmm(e.utc)}  ${name(a)} to ${name(b)}. ${e.text || ''}`)
+        el('line', { x1: x, x2: x, y1: y0, y2: y1 }, g); el('circle', { cx: x, cy: y0, r: 1.3, class: 'from' }, g); el('circle', { cx: x, cy: y1, r: 2, class: 'to' }, g); used.add('hand')
+        el('title', {}, g, `${hhmm(e.utc)} ${eventLine(M, e)}`)
       } else if (e.kind === 'owner') {
         if (!rows.includes('you')) continue
         const y = Y('you'), g = el('g', { class: 'mark owner', 'data-roles': 'you' }, svg)
+        used.add(e.state === 'accepted' ? 'accepted' : e.state === 'sent-back' ? 'sentback' : 'wait')
         if (e.state === 'accepted') el('circle', { cx: x, cy: y, r: 1.8, class: 'pass' }, g)
         else if (e.state === 'sent-back') el('path', { d: `M${x - 2.2},${y - 2.2} L${x + 2.2},${y + 2.2} M${x + 2.2},${y - 2.2} L${x - 2.2},${y + 2.2}`, class: 'fail' }, g)
         else el('rect', { x: x - 3, y: y - 3, width: 6, height: 6, class: 'wait' }, g)
-        el('title', {}, g, `${hhmm(e.utc)}  ${e.state === 'accepted' ? 'You accepted it' : e.state === 'sent-back' ? 'You sent it back: ' + (e.text || '') : 'Waiting for your review'}`)
+        el('title', {}, g, `${hhmm(e.utc)} ${eventLine(M, e)}`)
       } else if (e.kind === 'done' || e.kind === 'waiting') {
         const r = role(e.role); if (!rows.includes(r)) continue
         const g = el('g', { class: 'mark ' + e.kind, 'data-roles': r }, svg)
         // a stop gets a white tick; a check run ends in a green dot when it passed, a white X when it failed
+        used.add(e.kind === 'done' && e.status === 'STOP' ? 'stop' : e.kind === 'done' && r === 'checks' ? (/exited\s+(?!0\b)-?\d+/.test(e.text || '') ? 'fail' : 'pass') : e.kind === 'waiting' ? 'wait' : '')
         if (e.kind === 'done' && e.status === 'STOP') el('line', { x1: x, x2: x, y1: Y(r) - 4, y2: Y(r) + 4, class: 'end stop' }, g)
         else if (e.kind === 'done' && r === 'checks') { if (/exited\s+(?!0\b)-?\d+/.test(e.text || '')) el('path', { d: `M${x - 2.2},${Y(r) - 2.2} L${x + 2.2},${Y(r) + 2.2} M${x + 2.2},${Y(r) - 2.2} L${x - 2.2},${Y(r) + 2.2}`, class: 'fail' }, g); else el('circle', { cx: x, cy: Y(r), r: 1.8, class: 'pass' }, g) }
         else if (e.kind === 'waiting') el('rect', { x: x - 3, y: Y(r) - 3, width: 6, height: 6, class: 'wait' }, g)   // a plain finish draws no end cap
-        el('title', {}, g, `${hhmm(e.utc)}  ${name(r)} ${e.kind === 'done' ? (e.status === 'STOP' ? 'stopped' : 'finished') : 'waiting'}. ${e.text || ''}`)
+        el('title', {}, g, `${hhmm(e.utc)} ${eventLine(M, e)}`)
       }
     }
     // a hairline cursor at the latest event
-    const xl = X(M.timed[M.timed.length - 1].e.utc); el('line', { x1: xl, x2: xl, y1: 2, y2: 12 + rows.length * PR - 4, class: 'cursor' }, svg)
-    el('text', { x: xl, y: 12 + rows.length * PR + 24, class: 'row tick latest', 'text-anchor': 'end' }, svg, 'latest ' + hhmm(M.timed[M.timed.length - 1].e.utc))
+    if (!M.outcome) { const xl = X(M.timed[M.timed.length - 1].e.utc); el('line', { x1: xl, x2: xl, y1: 2, y2: 12 + rows.length * PR - 4, class: 'cursor' }, svg) }
+    // the key names only the marks this timeline draws
+    key.textContent = LANEKEY.filter(([k]) => used.has(k)).map(([, t]) => t).join(' · ')
   }
 
   // ---------- occlusion check (debug only): every mark against every other, edges sampled every 2 px ----------
@@ -1107,38 +1396,34 @@ else (function () {
     if (r && !pinned) returnFocus = document.activeElement
     pinned = r; d.replaceChildren(); d.hidden = !r; applyFocus(); tip(null)
     if (!r) { if (returnFocus && returnFocus.focus && document.contains(returnFocus)) returnFocus.focus({ preventScroll: true }); returnFocus = null; return }
+    const head = (title) => { const h = el('div', { class: 'detail-head' }, d); const h2 = el('h2', { tabindex: -1 }, h, title); const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close details' }, h, 'Close'); close.addEventListener('click', () => detail(null)); return h2 }
+    const list = (h, items) => { if (!items.length) return; el('h3', {}, d, h); const ul = el('ul', {}, d); items.forEach(([u, t]) => { const li = el('li', {}, ul); if (u) el('time', {}, li, hhmm(u)); li.append(t) }) }
+    const exact = raw => { if (!raw) return; const x = el('details', { class: 'exact' }, d); el('summary', {}, x, 'Exact instructions'); el('p', {}, x, raw) }
     if (r.startsWith('scout:')) {
       const { lead, x } = scoutOf(r); if (!x) return
-      const head = el('div', { class: 'detail-head' }, d); el('h2', { tabindex: -1 }, head, `Scout ${x.n} of ${nm(lead)}`); const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close detail' }, head, 'Close'); close.addEventListener('click', () => detail(null))
-      el('p', { class: 'status' }, d, scoutWord(x) + (x.model ? ' · ' + x.model : ''))
-      el('p', { class: 'origin' }, d, x.status === 'planned' ? 'A read-only helper the plan gives ' + nm(lead) + '. Its brief is written when ' + nm(lead) + ' plans its work.' : 'A read-only helper ' + nm(lead) + ' sent out.')
-      if (x.text) { el('h3', {}, d, 'Asked to'); el('p', {}, d, x.text) }
-      if (x.result) { el('h3', {}, d, x.status === 'failed' ? 'What went wrong' : 'What it found'); el('p', {}, d, x.result) }
-      if (x.took) el('p', { class: 'muted' }, d, `Took ${x.took} seconds. ${x.result ? '' : "Its findings were saved to the run's evidence folder and handed to " + nm(lead) + '.'}`.trim())
-      if (!quiet) d.querySelector('h2').focus({ preventScroll: true })
+      const h2 = head(`Helper ${x.n} of ${nm(lead)}`)
+      el('p', { class: 'status' }, d, scoutWord(x))
+      el('h3', {}, d, 'Its job'); el('p', {}, d, ROLE_LINE.helper)
+      if (x.text) { el('h3', {}, d, 'What it was asked'); el('p', {}, d, brief(x.text)); exact(x.text) }
+      if (x.result) { el('h3', {}, d, x.status === 'failed' ? 'What went wrong' : 'What it found'); el('p', {}, d, clean(x.result, 400)) }
+      if (x.took) el('p', { class: 'muted' }, d, took(x.took) + (x.result ? '' : ` What it found went to the ${nm(lead)}.`))
+      if (!quiet) h2.focus({ preventScroll: true })
       return
     }
-    const head = el('div', { class: 'detail-head' }, d); const h2 = el('h2', { tabindex: -1 }, head, nm(r)); const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close detail' }, head, 'Close'); close.addEventListener('click', () => detail(null))
-    el('p', { class: 'status' }, d, word(r))
-    if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) { el('h3', {}, d, 'Lessons used for this plan'); const ul = el('ul', {}, d); M.lessonsUsed.forEach(l => { const li = el('li', {}, ul); el('b', {}, li, l.id); li.append(' (' + (l.store === 'global' ? 'global notes' : 'project lessons') + '): ' + l.text) }) }
-    if (r === 'planner' && M.ownerFix) { el('h3', {}, d, 'Fix for what you sent back'); const f = M.ownerFix; if (f.feedback) el('p', {}, d, 'You said: "' + f.feedback + '"'); if (f.lesson) el('p', {}, d, 'Lesson: ' + f.lesson); if (f.check && f.check.id) el('p', {}, d, 'Proposed check: ' + f.check.id); else if (f.noCheckReason) el('p', {}, d, 'No check possible: ' + f.noCheckReason) }
-    if ((M.scouts[r] || []).length) { el('h3', {}, d, M.scouts[r].some(x => x.status !== 'planned') ? 'Scouts it sent' : 'Helpers it will send'); const ul = el('ul', {}, d); M.scouts[r].forEach(x => el('li', {}, ul, `Scout ${x.n}${x.model ? ' (' + x.model + ')' : ''}, ${x.status === 'working' ? 'looking' : x.status === 'planned' ? 'planned' : x.status === 'failed' ? 'failed' : 'finished'}: ${x.text || 'no brief yet'}`)) }
-    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Review of its work'); el('p', {}, d, (v.status === 'planned' ? 'Planned: a separate review checks its work before it moves on.' : v.status === 'working' ? 'Running.' : v.status === 'skipped' ? 'Skipped: ' + v.text : v.status === 'findings' ? 'Found problems. ' + v.text : 'Passed.') + (v.fixes ? ` ${v.fixes} fix ${v.fixes === 1 ? 'round' : 'rounds'}.` : '')) }
-    if (r === 'you' && M.owner && M.owner.proof) { const pf = M.owner.proof; el('h3', {}, d, 'Proof'); if (Array.isArray(pf.criteria) && pf.criteria.length) { const ul = el('ul', {}, d); pf.criteria.forEach(c => el('li', {}, ul, String(c))) } if (Array.isArray(pf.checks) && pf.checks.length) { const ul = el('ul', {}, d); pf.checks.forEach(c => { const li = el('li', {}, ul); el('b', {}, li, c.id || 'check'); li.append(': ' + (c.command || '') + (c.exit === 0 || c.exit === '0' ? ', passed' : ', exited ' + c.exit)) }) } el('p', { class: 'muted' }, d, 'The diff comes second: judge the proof against the criteria first.') }
-    if (r === 'you') { el('h3', {}, d, 'Your reviews'); const ul = el('ul', {}, d); if (!M.owners.length) el('li', {}, ul, 'A run that passes waits here for you to accept it or send it back.'); M.owners.forEach(o => { const li = el('li', {}, ul); if (o.utc) el('time', {}, li, hhmm(o.utc)); li.append(o.state === 'waiting' ? 'Revision ' + o.revision + ' passed; waiting for your review.' : o.state === 'accepted' ? 'You accepted revision ' + o.revision + '.' : 'You sent revision ' + o.revision + ' back: "' + o.text + '"' + (o.passed && o.passed.length ? ' It had passed ' + [].concat(o.passed).join(', ') + '.' : '')) }) }
-    if (M.models[r]) el('p', { class: 'muted' }, d, `Separate ${r === 'codex-review' ? 'review' : 'worker'} process started by the runner, model ${M.models[r]}.`)
-    const brief = M.briefs[r] || (M.latest && M.latest[r]) || ''
-    if (brief) { el('h3', {}, d, 'Assignment'); el('p', {}, d, brief) }
-    const tools = (M.proposedTools || []).filter(t => t.owner === r)
-    if (tools.length) { el('h3', {}, d, 'Proposed tools'); const ul = el('ul', {}, d); tools.forEach(t => { const li = el('li', {}, ul); el('b', {}, li, t.name); li.append(' (proposed, not run by this host)') }) }
-    if (M.criteria && M.criteria.length) { el('h3', {}, d, 'Acceptance criteria for the whole plan'); const ul = el('ul', {}, d); M.criteria.forEach(c => el('li', {}, ul, c)) }
-    const duties = (M.duties || []).filter(x => x.owner === r)
-    if (duties.length) { el('h3', {}, d, 'Duties inside this role'); const ul = el('ul', {}, d); duties.forEach(x => el('li', {}, ul, x.text || x.duty)) }
-    const ins = M.transfers.filter(t => t.to === r), outs = M.records.filter(x => x.role === r)
-    if (ins.length) { el('h3', {}, d, 'Received'); const ul = el('ul', {}, d); ins.forEach(t => { const li = el('li', {}, ul); if (t.utc) el('time', {}, li, hhmm(t.utc)); li.append(`From ${name(t.from)}. ${t.text}`) }) }
-    el('h3', {}, d, 'History'); const ul = el('ul', {}, d)
-    if (!outs.length) el('li', {}, ul, 'Nothing recorded yet.')
-    outs.forEach(o => { const li = el('li', {}, ul); if (o.utc) el('time', {}, li, hhmm(o.utc)); li.append(o.label) })
+    const h2 = head(nm(r))
+    el('p', { class: 'status' }, d, word(r) || (M.started ? 'Not started yet.' : 'Part of the plan; nothing has started.'))
+    el('h3', {}, d, 'Its job'); el('p', {}, d, ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
+    const raw = M.briefs[r] || (M.latest && M.latest[r]) || ''
+    if (raw && r !== 'planner' && r !== 'checks') { el('h3', {}, d, 'What it was asked'); el('p', {}, d, brief(raw)); exact(raw) }
+    if (r === 'planner' && M.ownerFix) { const f = M.ownerFix; el('h3', {}, d, 'Fixing what you sent back'); if (f.feedback) el('p', {}, d, 'You said: "' + f.feedback + '"'); if (f.lesson) el('p', {}, d, 'What it takes from that: ' + clean(f.lesson, 300)) }
+    if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) list('Lessons it used', M.lessonsUsed.map(l => ['', clean(l.text, 300)]))
+    if ((M.scouts[r] || []).length) list('Its helpers', M.scouts[r].map(x => ['', `Helper ${x.n}: ${scoutWord(x).toLowerCase()}.`]))
+    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Second look at its work'); el('p', {}, d, (v.status === 'planned' ? 'Planned: another AI checks its work before it moves on.' : v.status === 'working' ? 'Happening now.' : v.status === 'skipped' ? 'Skipped.' : v.status === 'findings' ? 'Found problems.' : 'Passed.') + (v.fixes ? ' ' + plural(v.fixes, 'fix', 'fixes') + '.' : '')) }
+    if (r === 'you') list('Your reviews', M.owners.length ? M.owners.map(o => [o.utc, o.state === 'waiting' ? 'It passed and waited for you.' : o.state === 'accepted' ? 'You accepted it.' : `You sent it back: "${o.text}"`]) : [['', 'When the work passes, it waits here for you to accept it or say what is wrong.']])
+    if (r === 'you' && M.criteria && M.criteria.length) list('What counts as done', M.criteria.map(c => ['', c]))
+    const mine = (M.events || []).filter(e => e && ((role(e.role) === r && !e.lead) || role(e.lead) === r || (e.kind === 'handoff' && (role(e.from) === r || role(e.to) === r)) || (r === 'you' && e.kind === 'owner')))
+    const did = mine.map(e => [e.utc || '', eventLine(M, e)]).filter(x => x[1])
+    list('What it did', did.length ? did : [['', 'Nothing yet.']])
     if (!quiet) h2.focus({ preventScroll: true })
   }
   const focusHub = r => { const h = document.querySelector(`.hub[data-role="${r}"]`); if (h) h.focus() }
@@ -1200,6 +1485,7 @@ else (function () {
     svg.addEventListener('dblclick', e => { const h = e.target.closest('.hub'); if (h) unpin([h.dataset.role]) })
     addEventListener('keydown', e => { if (e.key !== 'Escape') return; if (pinned) detail(null); else unpin(Object.keys(pins)) })
     if ($('reset')) $('reset').addEventListener('click', () => unpin(Object.keys(pins)))
+    $('task').addEventListener('click', () => { const d = document.querySelector('#more details[data-key="request"]'); if (d) { d.open = true; d.scrollIntoView({ block: 'nearest' }); d.querySelector('summary').focus({ preventScroll: true }) } })
     const laneHover = e => { const h = e.target.closest('.hand'), m = e.target.closest('.mark,.span'); hovered = h ? h.dataset.edge : m ? m.dataset.roles : null; applyFocus() }
     lane.addEventListener('pointerover', laneHover); lane.addEventListener('focusin', laneHover)
     lane.addEventListener('pointerleave', () => { hovered = null; applyFocus() }); lane.addEventListener('focusout', () => { hovered = null; applyFocus() })
@@ -1207,70 +1493,58 @@ else (function () {
     reduce.addEventListener('change', () => M && drawGraph())
   }
 
-  // ---------- rail: what the owner must see without hovering ----------
+  // ---------- rail: one status card at rest; everything else behind closed native <details> ----------
+  const sayQuote = s => (/"([^"]+)"/.exec(s) || [])[1] || ''
+  function sayLine(parent, s) {
+    const li = el('li', { class: 'say' }, parent), q = sayQuote(s)
+    el('span', {}, li, s)
+    if (q && navigator.clipboard) { const b = el('button', { type: 'button', class: 'copy', 'aria-label': `Copy "${q}"` }, li, 'Copy'); b.addEventListener('click', () => navigator.clipboard.writeText(q).then(() => { b.textContent = 'Copied' }, () => {})) }
+  }
+  const open = {}   // which Details sections the person opened stay open across redraws
+  function section(parent, key, title, fill) {
+    const d = el('details', { 'data-key': key }, parent); if (open[key]) d.open = true
+    d.addEventListener('toggle', () => { open[key] = d.open })
+    el('summary', {}, d, title); fill(d); return d
+  }
   function rail() {
-    const out = $('outcome'); out.replaceChildren(); out.hidden = !M.outcome
-    if (M.outcome) {
-      out.dataset.status = M.outcome.status
-      el('h2', {}, out, M.outcome.status === 'PASS' ? 'Passed' : M.outcome.status === 'SETUP NEEDED' ? 'Setup needed' : 'Stopped')
-      el('p', {}, out, M.outcome.text.replace(/^(PASS|STOP|SETUP NEEDED)\.\s*/, ''))
-      if (M.outcome.calls) el('p', { class: 'muted' }, out, `${M.outcome.calls} model ${M.outcome.calls === 1 ? 'call' : 'calls'}.`)
-    }
-    const sv = sessionView(M), section = id => { const x = $(id); x.replaceChildren(); return x }
-    const bl = section('blocked'); bl.hidden = !sv.blocked
-    if (sv.blocked) { el('h2', {}, bl, 'Blocked'); if (sv.blocked.finished.length) { el('h3', {}, bl, 'Finished before it stopped'); const ul = el('ul', {}, bl); sv.blocked.finished.forEach(t => el('li', {}, ul, t)) } el('h3', {}, bl, 'What it needs'); el('p', {}, bl, sv.blocked.t) }
-    const nd = section('needs'); nd.hidden = !sv.needs.length
-    if (sv.needs.length) { el('h2', {}, nd, 'Needs you'); const ul = el('ul', {}, nd); sv.needs.forEach(n => { const li = el('li', {}, ul); el('b', {}, li, n.b); if (n.t) li.append(': ' + n.t) }) }
-    const dc = section('decisions'); dc.hidden = !sv.decisions.length
-    if (sv.decisions.length) { el('h2', {}, dc, 'Decisions made for you'); const ul = el('ul', {}, dc); sv.decisions.forEach(d => { const li = el('li', {}, ul); if (d.utc) el('time', {}, li, hhmm(d.utc)); li.append(d.t) }) }
-    const lg = section('log'); lg.hidden = !sv.log.length
-    if (sv.log.length) { const det = el('details', {}, lg); el('summary', {}, det, `Session log, ${sv.log.length} ${sv.log.length === 1 ? 'entry' : 'entries'}`); const ul = el('ul', { class: 'log' }, det); sv.log.forEach(l => { const li = el('li', {}, ul); if (l.utc) el('time', {}, li, hhmm(l.utc)); el('b', {}, li, l.kind); li.append(' ' + l.t) }) }
-    const ap = $('approval'); ap.replaceChildren(); ap.hidden = !M.latest
-    if (M.latest) {
-      // review-first waits for the owner; an autonomous plan is started by the assistant, so nothing is asked
-      const waiting = M.state === 'Awaiting approval', ready = M.state === 'Ready to start'
-      el('h2', {}, ap, waiting ? `Revision ${M.latest.revision} is waiting for your approval` : ready ? `The assistant will start revision ${M.latest.revision} itself` : `${M.outcome ? 'Ran' : M.started ? 'Running' : 'Approved'}: revision ${M.revision}`)
-      if (waiting) el('p', { class: 'act' }, ap, 'Approve it, or ask for changes, in the chat that started this run.')
-      const sv = sessionView(M)
-      if (sv.mode) el('p', { class: 'origin' }, ap, sv.mode + (sv.startedBy && !waiting ? '. ' + sv.startedBy + '.' : '.'))
-      else if (sv.startedBy && !waiting) el('p', { class: 'origin' }, ap, sv.startedBy + '.')
-      const o = M.origin
-      if (o) {
-        const line = el('p', { class: 'origin' }, ap)
-        el('b', {}, line, o.kind === 'customised' ? 'Adapted default' : o.kind === 'default' ? (o.guessed ? 'Started from default' : 'Default as drafted') : 'Planned from scratch')
-        if (o.id) line.append(' ' + o.id)
-        if (o.changes.length) { const ul = el('ul', { class: 'changes' }, ap); o.changes.forEach(c => el('li', {}, ul, c)) }
-      }
-      const tr = teamRail(M.team, M.latest.teamReason)
-      if (tr) { const sec = el('div', { class: 'team' }, ap); el('h3', {}, sec, 'Team'); if (tr.size) el('p', {}, sec, tr.size + '.'); const ul = el('ul', { class: 'ambition' }, sec); tr.lines.forEach(x => { const li = el('li', {}, ul); el('b', {}, li, x.b); li.append(': ' + x.t) }); if (tr.why || tr.from) el('p', { class: 'muted' }, sec, [tr.from, tr.why].filter(Boolean).join('. ') + '.') }
-      if (M.criteria.length) { el('h3', {}, ap, 'What will count as done'); const ol = el('ul', { class: 'criteria' }, ap); M.criteria.forEach(c => el('li', {}, ol, c)) }
-      if (M.reason) { el('h3', {}, ap, 'Why this route'); el('p', {}, ap, M.reason) }
-      for (const sec of ambitionRail(M.ambition)) { el('h3', {}, ap, sec.h); const ul = el('ul', { class: 'ambition' }, ap); sec.items.forEach(x => { const li = el('li', x.muted ? { class: 'muted' } : {}, ul); el('b', {}, li, x.b); if (x.t) li.append(': ' + x.t) }) }
-      if (M.followUps.length) { el('h3', {}, ap, 'Possible next proposals, each needs its own approval'); const ul = el('ul', {}, ap); M.followUps.forEach(f => { const li = el('li', {}, ul); el('b', {}, li, f.next); if (f.when) li.append(' when ' + f.when) }) }
-      if (M.proposedTools.length) { el('h3', {}, ap, 'Proposed tools, not run by this host'); const ul = el('ul', {}, ap); M.proposedTools.forEach(t => { const li = el('li', {}, ul); el('b', {}, li, t.name); li.append(' for ' + name(t.owner)) }) }
-      if (M.revisionChanges && M.latest.revision > 1) el('p', { class: 'muted' }, ap, `Changed since revision ${M.latest.revision - 1}: ${M.revisionChanges.join(', ') || 'nothing in the plan'}.`)
-      if (M.duties && M.duties.length) { el('h3', {}, ap, 'Duties inside existing roles, not separate agents'); const ul = el('ul', { class: 'duties' }, ap); M.duties.forEach(d => { const li = el('li', {}, ul); el('b', {}, li, d.duty); li.append(' in ' + name(d.owner)) }) }
-    }
-    // contract A8: notes the run filed, and where
-    let nt = $('notes'); if (!nt) { nt = el('section', { id: 'notes' }); $('moved').after(nt) }
-    nt.replaceChildren(); nt.hidden = !M.learned.length
-    if (M.learned.length) { el('h2', {}, nt, 'Learned from this run'); const ul = el('ul', {}, nt); M.learned.forEach(n => { const li = el('li', n.ask ? { class: 'ask' } : {}, ul); if (n.utc) el('time', {}, li, hhmm(n.utc)); el('b', {}, li, n.b); if (n.t) li.append(': ' + n.t) }) }
-    const mv = $('moved'); mv.replaceChildren()
-    const last = M.transfers[M.transfers.length - 1]
-    mv.hidden = !last
-    if (last) {
-      const st = M.edgeState[last.from + '>' + last.to]
-      el('h2', {}, mv, 'What just moved')
-      const card = el('div', { class: 'card' }, mv)
-      const top = el('p', {}, card); if (last.utc) el('time', {}, top, hhmm(last.utc)); top.append(`${name(last.from)} to ${name(last.to)}${st && st.state === 'live' ? ', in transit' : ''}`)
-      if (last.text) el('p', { class: 'muted' }, card, last.text)
-    }
+    const P = plain(M), card = $('card'); card.replaceChildren(); card.dataset.state = P.chip.toLowerCase().replace(/\W+/g, '-')
+    if (P.heading) el('h2', {}, card, P.heading)
+    if (P.now) el('p', { class: 'now' }, card, P.now)
+    if (P.why) el('p', { class: 'why' }, card, P.why)
+    P.extra.forEach(t => el('p', { class: 'truth' }, card, t))
+    if (P.say.length) { el('h3', {}, card, 'Say this in your chat'); const ul = el('ul', { class: 'says' }, card); P.say.forEach(s => sayLine(ul, s)); el('p', { class: 'muted where' }, card, WHERE) }
+    const more = $('more'); more.replaceChildren(); more.hidden = !M.latest && !M.records.length
+    if (P.task) section(more, 'request', 'Your request', d => el('p', { class: 'request' }, d, P.task))
+    if (P.plan) section(more, 'plan', 'The plan', d => {
+      const list = (h, items) => { if (!items.length) return; el('h3', {}, d, h); const ul = el('ul', {}, d); items.forEach(x => { const li = el('li', {}, ul); if (typeof x === 'string') li.textContent = x; else { el('b', {}, li, x.b); li.append(' ' + x.t) } }) }
+      list('What counts as done', P.plan.done)
+      if (P.plan.why) { el('h3', {}, d, 'Why this plan'); el('p', {}, d, P.plan.why) }
+      list('The team', P.plan.team); list('Who does what', P.plan.jobs)
+      if (P.plan.goal) list('Goal beyond this change', [{ b: 'This plan:', t: P.plan.goal }, ...P.plan.later.map(t => ({ b: 'Idea for later:', t: t + ' Each needs your OK.' }))])
+      list('Tools it suggested (not used)', P.plan.tools)
+    })
+    if (P.happened.length) section(more, 'happened', 'What happened', d => { const ul = el('ul', {}, d); P.happened.forEach(x => { const li = el('li', {}, ul); if (x.utc) el('time', {}, li, hm(x.utc)); li.append(x.t) }) })
+    if (P.learned.length) section(more, 'learned', `What the team will remember (${P.learned.length})`, d => { const ul = el('ul', {}, d); P.learned.forEach(x => { const li = el('li', {}, ul); if (x.utc) el('time', {}, li, hm(x.utc)); li.append(x.t + (x.say ? ' ' + x.say : '')) }) })
+    if (M.latest || M.outcome || M.log.length) section(more, 'tech', 'Technical details', d => {
+      const sv = sessionView(M), row = (b, t) => { const p = el('p', {}, d); el('b', {}, p, b + ': '); p.append(t) }
+      if (M.outcome) { el('h3', {}, d, 'Runner report'); el('pre', {}, d, M.outcome.text); if (M.outcome.calls) row('AI requests', String(M.outcome.calls)) }
+      if (M.revision) row('Revision', String(M.revision))
+      if (sv.mode || sv.startedBy) row('Mode', [sv.mode, sv.startedBy].filter(Boolean).join('. '))
+      if (M.origin) row('Plan origin', (M.origin.kind === 'customised' ? 'Adapted default' : M.origin.kind === 'default' ? 'Default' : 'Planned from scratch') + (M.origin.id ? ' ' + M.origin.id : '') + (M.origin.changes.length ? ': ' + M.origin.changes.join('; ') : ''))
+      if (M.revisionChanges && M.latest.revision > 1) row('Changed since the last revision', M.revisionChanges.join(', ') || 'nothing in the plan')
+      if (M.duties && M.duties.length) row('Duties', M.duties.map(x => x.duty + ' (' + name(x.owner) + ')').join('; '))
+      const A = M.ambition; if (A) for (const sec of ambitionRail(A)) sec.items.forEach(x => row(x.b, x.t || ''))
+      for (const l of P.learned) if (l.tech) row('Undo or turn on', l.tech)
+      if (sv.decisions.length) { el('h3', {}, d, 'Decisions made for you'); const ul = el('ul', {}, d); sv.decisions.forEach(x => { const li = el('li', {}, ul); if (x.utc) el('time', {}, li, hm(x.utc)); li.append(x.t) }) }
+      if (M.transfers.length) { el('h3', {}, d, 'Handoff texts'); const ul = el('ul', {}, d); M.transfers.forEach(t => { const li = el('li', {}, ul); if (t.utc) el('time', {}, li, hm(t.utc)); li.append(`${name(t.from)} to ${name(t.to)}: ${t.text}`) }) }
+      if (sv.log.length) { el('h3', {}, d, 'Session log'); const ul = el('ul', { class: 'log' }, d); sv.log.forEach(l => { const li = el('li', {}, ul); if (l.utc) el('time', {}, li, hm(l.utc)); el('b', {}, li, l.kind); li.append(' ' + l.t) }) }
+    })
   }
   function render() {
-    const dm = $('demo'); dm.textContent = M.demo; dm.hidden = !M.demo; document.body.classList.toggle('replay', !!M.demo)
-    $('task').textContent = M.task || 'Waiting for a run to start.'
-    $('rev').textContent = M.revision ? 'Revision ' + M.revision : 'No plan yet'
-    const st = $('run-state'); st.textContent = M.state; st.dataset.state = M.state.toLowerCase().replace(/\s+/g, '-')
+    const P = plain(M), dm = $('demo'); dm.textContent = P.banner; dm.hidden = !P.banner; document.body.classList.toggle('replay', !!M.demo)
+    // the headline; clicking it opens the full request in Details
+    const tk = $('task'); tk.textContent = P.title; tk.hidden = !P.title; tk.title = P.task   // hover or focus shows the full request; a click opens it in Details
+    const st = $('run-state'); st.textContent = P.chip; st.dataset.state = M.state.toLowerCase().replace(/\s+/g, '-')
     // narrow screens put the plan first only while it waits for approval; once running, the board comes first
     document.body.classList.toggle('awaiting', st.dataset.state === 'awaiting-approval')
     const a = document.activeElement, keep = a && a.closest && a.closest('.hub') ? a.closest('.hub').dataset.role : null
@@ -1281,7 +1555,7 @@ else (function () {
     if (pinned && M.roles.includes(pinned)) detail(pinned, true)
     // the detail was rebuilt just above; put focus back where it was inside it
     if (inDetail && pinned) { const t = document.querySelector('#detail ' + inDetail); if (t) t.focus({ preventScroll: true }) }
-    const lastEv = M.records[M.records.length - 1]; if (lastEv) $('announce').textContent = lastEv.label
+    $('announce').textContent = [P.heading, P.now].filter(Boolean).join('. ')
   }
   async function poll() {
     const c = $('connection')
@@ -1289,10 +1563,10 @@ else (function () {
       const res = await fetch('./events', { cache: 'no-store' })
       if (!res.ok) throw Error()
       const records = await res.json(); if (!Array.isArray(records)) throw Error()
-      c.textContent = 'Connected'; c.dataset.online = 'true'
+      c.hidden = true; c.dataset.online = 'true'
       const reset = seen > records.length || (seen && JSON.stringify(records[seen - 1]) !== previous)
       if (reset || seen < records.length) { seen = records.length; previous = JSON.stringify(records[seen - 1]); M = model(records); render() }
-    } catch { c.textContent = 'Reconnecting'; c.dataset.online = 'false' }
+    } catch { c.textContent = 'Lost connection to the run. Trying again.'; c.hidden = false; c.dataset.online = 'false' }
     finally { setTimeout(poll, 800) }
   }
   M = model([]); wire(); render(); poll()

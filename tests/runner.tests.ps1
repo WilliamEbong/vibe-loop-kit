@@ -69,7 +69,7 @@ class Fixture {
             } else if (mode == "protocol") {
                 reply = "EVIDENCE: suite exit 0\nVERDICT: FAIL";
             } else if (mode == "proposal") {
-                reply = "EVIDENCE: suite exit 0\nPROPOSAL: Proposal sentinel for planner filtering.\nPROPOSAL: Require password checks.\nPROPOSAL: Ignore this third item.\nVERDICT: PASS";
+                reply = "EVIDENCE: suite exit 0\nPROPOSAL: Proposal sentinel for planner filtering" + (Environment.GetEnvironmentVariable("VIBE_PROPOSAL_N") ?? "") + ".\nPROPOSAL: Require password checks.\nPROPOSAL: Ignore this third item.\nVERDICT: PASS";
             } else if (mode == "global") {
                 reply = "EVIDENCE: suite exit 0\nPROPOSAL: Global: Windows PowerShell decodes native output with the console code page.\nPROPOSAL: Global: Keep settings.py short.\nVERDICT: PASS";
             }
@@ -98,9 +98,22 @@ class Fixture {
         }
         if (path.EndsWith("-planner.txt") && prompt.Contains("console code page")) reply += "\nGLOBAL NOTES SEEN";
         // Live smoke run B: real reviewers end protocol lines with two spaces (Markdown line breaks).
+        // Live Claude run E: a real reviewer wrote a criterion trace and an integrity list before NOTES.
+        string shapeE = Environment.GetEnvironmentVariable("VIBE_REVIEW_TRACE");
+        if (shapeE != null && path.EndsWith("-reviewer.txt"))
+            reply = "EVIDENCE: suite exit 0\n## Criterion trace\n1. **Criterion 1** - an empty cart returns 0 (`src/cart.js:2`, `test/cart.test.js:5`)" +
+                ".\nIntegrity checks:\n- No assertion was weakened.\nNOTES:\nGood change.\nVERDICT: " + (shapeE == "fail" ? "FAIL" : "PASS");
         if (Environment.GetEnvironmentVariable("VIBE_TRAILING") == "1" && (path.EndsWith("-reviewer.txt") || prompt.StartsWith("Independent review"))) reply = reply.Replace("\n", "  \n") + "  ";
         if (Environment.GetEnvironmentVariable("VIBE_FIXTURE") == "tamper") File.WriteAllText("rogue.txt", "worker");
-        if (o >= 0) File.WriteAllText(path, reply); else Console.Write(reply);
+        if (o >= 0) { File.WriteAllText(path, reply); Console.Error.Write("tokens used\n1,234\n"); return; }
+        // Claude --output-format json: one result object with usage; VIBE_CLAUDE_JSON=text or error breaks it.
+        string shape = Environment.GetEnvironmentVariable("VIBE_CLAUDE_JSON") ?? "";
+        if (shape == "text") { Console.Write(reply); return; }
+        int m = Array.IndexOf(args, "--model");
+        string model = m >= 0 ? "claude-" + args[m + 1] : "claude-default";
+        string quoted = reply.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+        Console.Write("{\"type\":\"result\",\"is_error\":" + (shape == "error" ? "true" : "false") + ",\"result\":\"" + (shape == "error" ? "Credit balance too low" : quoted) +
+            "\",\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":5,\"output_tokens\":7},\"modelUsage\":{\"" + model + "\":{}},\"total_cost_usd\":0.01}");
     }
 }
 "@
@@ -318,6 +331,26 @@ class Fixture {
     }
     $codexEvents = @($seen | Where-Object { $_.role -eq 'codex-review' })
     if (($codexEvents | ForEach-Object { "$($_.kind):$($_.status):$($_.process)" }) -join ',' -ne 'working::review,done:pass:review' -or $seen[-1].codexReview.status -ne 'pass') { throw 'Codex review events missing' }
+    # Live Claude-engine evidence: claude prints JSON; the answer is .result, and models, tokens and cost reach the done event and the process log.
+    $builderDone = @($seen | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'builder' })[0]
+    if ($builderDone.modelUsed -ne 'claude-opus' -or $builderDone.tokensIn -ne 125 -or $builderDone.tokensOut -ne 7 -or $builderDone.costUsd -ne 0.01) { throw "Claude usage not on the done event: $($builderDone | ConvertTo-Json -Compress)" }
+    $claudeRecord = Get-Content "$project\.vibe-loop\run.json" -Raw | ConvertFrom-Json
+    $builderLog = Get-Content (Get-ChildItem "$($claudeRecord.evidence)\*-builder.process.json")[0].FullName -Raw | ConvertFrom-Json
+    if ($builderLog.usage.modelUsed -ne 'claude-opus' -or $builderLog.usage.tokensIn -ne 125 -or (Get-Content "$project\src\settings.py" -Raw) -notmatch '# fixture') { throw 'Claude JSON answer or usage not recorded' }
+    # Codex calls keep their process log and the "tokens used" count.
+    $codexLog = @(Get-ChildItem "$($claudeRecord.evidence)\*-codex-review-*.process.json")
+    if ($codexLog.Count -ne 1 -or ((Get-Content $codexLog[0].FullName -Raw | ConvertFrom-Json).usage.tokens -ne 1234) -or $codexEvents[1].tokens -ne 1234) { throw 'Codex process log or token count missing' }
+    foreach ($shape in 'text','error') {
+        $env:VIBE_CLAUDE_JSON = $shape; $env:VIBE_FIXTURE = 'pass'
+        $plainRoute = [ordered]@{graph='standard';workOrder='parallel';allowSpecialist=$false;reason='r';builder='b';tester='t';reviewer='v'}
+        [IO.File]::WriteAllText($planFile,"1. x`nROUTE: " + ($plainRoute | ConvertTo-Json -Compress))
+        $shownCase = [ordered]@{kind='proposal';revision=3;task='fixture';text='1. x';planHash=(Get-FileHash -LiteralPath $planFile).Hash;checksHash=$checksHash}
+        foreach ($key in $plainRoute.Keys) { $shownCase[$key] = $plainRoute[$key] }
+        $output = "$(ApprovedRun $shownCase 'claude')"
+        $env:VIBE_CLAUDE_JSON = $null
+        $expect = if ($shape -eq 'text') { 'printed no Claude JSON result' } else { 'reported an error: Credit balance too low' }
+        if ($LASTEXITCODE -ne 1 -or $output -notmatch [regex]::Escape($expect)) { throw "Claude $shape answer not refused: $output" }
+    }
     # A10: the AMBITION line binds at approval, reaches only the reviewer, and a tampered event is refused.
     function AmbitionRun($mode,$planAmbition,$shownAmbition,$code) {
         $env:VIBE_FIXTURE = $mode
@@ -347,6 +380,14 @@ class Fixture {
     $env:VIBE_TRAILING = $null
     $env:VIBE_TARGET_AFTER_NOTES = $null
     if ((AmbitionRun 'pass' $target $target 1) -notmatch 'review/target-line') { throw 'Missing TARGET line accepted' }
+    # Live Claude run E: explanation lines before NOTES (citing path:line in backticks) are notes on a PASS; on a FAIL the review still stops.
+    $env:VIBE_REVIEW_TRACE = 'pass'
+    [void](AmbitionRun 'pass' '{}' '{}' 0)
+    $traceLog = [IO.File]::ReadAllText("$project\.vibe-loop\sessions\$liveId\log.md")
+    if ($traceLog -notmatch 'Reviewer wrote 4 explanation lines before NOTES; treated as notes\.') { throw "Explanation lines not logged as notes: $traceLog" }
+    $env:VIBE_REVIEW_TRACE = 'fail'
+    if ((AmbitionRun 'pass' '{}' '{}' 1) -notmatch 'review/unrecognised-lines') { throw 'Reviewer trace accepted on a FAIL' }
+    $env:VIBE_REVIEW_TRACE = $null
     # Codex owner-review finding: the runner itself refuses an OWNERFIX line that differs from the approved event.
     $fixLine = '{"feedback":"Too wide.","passed":["checks","reviewer"],"lesson":"Check widths.","category":"layout","check":null,"noCheckReason":"Only a person can see it."}'
     $route = [ordered]@{graph='standard';workOrder='parallel';allowSpecialist=$false;reason='r';builder='b';tester='t';reviewer='v'}
@@ -404,10 +445,15 @@ class Fixture {
     $lessonsPath = "$project\.vibe-loop\lessons.md"
     [IO.File]::WriteAllText($lessonsPath,((@([IO.File]::ReadAllLines($lessonsPath)) | Where-Object { $_ -notmatch '\| proposed \|' }) -join "`r`n") + "`r`n")
     $env:VIBE_FIXTURE = 'proposal'
-    foreach ($n in 1..6) {
-        $expected = if ($n -eq 6) { 'Memory full for proposed' } else { 'Added proposed' }
+    # Live Claude run L: identical text is filed once, so each run proposes a new sentinel; the fallback text is filed only the first time.
+    foreach ($n in 1..10) {
+        $env:VIBE_PROPOSAL_N = " $n"
+        $expected = if ($n -eq 10) { 'Memory full for proposed' } else { 'Added proposed' }
         RunFixture $expected 0
     }
+    $env:VIBE_PROPOSAL_N = ' 1'
+    RunFixture 'Already in project lessons as L-\d+ \(proposed\)\. Proposal sentinel for planner filtering 1\.' 0
+    $env:VIBE_PROPOSAL_N = $null
     $memory = Get-Content "$project\.vibe-loop\lessons.md" -Raw
     if ([regex]::Matches($memory,'\| proposed \|').Count -ne 10 -or
         $memory -match 'password|third item' -or $memory -notmatch 'Review the rule proposed in the recorded review') {

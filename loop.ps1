@@ -69,11 +69,12 @@ try {
     $latest = $history | Where-Object kind -eq 'proposal' | Select-Object -Last 1
     $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
     # Contract A11 phases: planning -> approved (a run) -> review (owner) -> planning after a send-back, or closed.
+    # A run that ended without a PASS is stopped: the next revision may be proposed in the same session (send-back context kept).
     $phase = 'planning'; $sendBacks = 0; $sentBack = $null; $fixProposed = $false
     foreach ($e in $history) {
-        if ($e.kind -eq 'proposal' -and $sentBack) { $fixProposed = $true }
+        if ($e.kind -eq 'proposal') { if ($phase -eq 'stopped') { $phase = 'planning' }; if ($sentBack) { $fixProposed = $true } }
         elseif ($e.kind -eq 'approved') { $phase = 'approved'; $approvedRevision = [int]$e.revision }
-        elseif ($e.kind -eq 'end' -and $phase -eq 'approved') { $phase = if ($e.status -eq 'PASS' -and $e.ownerReview -eq 'off') { 'finished' } else { 'closed' } }
+        elseif ($e.kind -eq 'end' -and $phase -eq 'approved') { $phase = if ($e.status -eq 'PASS' -and $e.ownerReview -eq 'off') { 'finished' } elseif ($e.status -ne 'PASS') { 'stopped' } else { 'closed' } }
         elseif ($e.kind -eq 'owner') {
             # Only the run of the approved revision can open review.
             if ($e.state -eq 'waiting') { if ($phase -eq 'approved' -and [int]$e.revision -eq $approvedRevision) { $phase = 'review' } }
@@ -157,7 +158,8 @@ try {
         # With owner review off a passing run is finished, and the owner can still send it back.
         if ($phase -ne 'review' -and !($Action -eq 'SendBack' -and $phase -eq 'finished')) { throw 'No run is waiting for your review in this session.' }
     } elseif ($phase -eq 'review') { throw 'The run is waiting for your review. Accept it or send it back first.' }
-    elseif ($phase -ne 'planning') { throw 'This graph was already approved. Start a new proposal for another run.' }
+    elseif ($phase -eq 'stopped' -and $Action -ne 'Propose') { throw 'The last run stopped. Propose the next revision in this session, then approve it.' }
+    elseif ($phase -notin 'planning','stopped') { throw 'This graph was already approved. Start a new proposal for another run.' }
     if ($Revision -ne [int]$latest.revision) { throw "Stale graph revision. The current revision is $($latest.revision)." }
     $checks = Join-Path $projectPath '.vibe-loop/checks.json'
     $checksHash = (Get-FileHash -LiteralPath $checks -Algorithm SHA256).Hash
@@ -207,6 +209,12 @@ try {
         if ($size -isnot [string] -or $size -cnotin 'small','medium','large','research') { throw 'size must be small, medium, large or research.' }
         $row = @{small=0,0,0,1;medium=1,1,0,1;large=2,2,1,2;research=2,1,2,2}[$size]
         $team = [ordered]@{builder=[ordered]@{scouts=$row[0];review=$true};tester=[ordered]@{scouts=$row[1];review=$true};reviewer=[ordered]@{scouts=$row[2]};fixRounds=$row[3];maxCalls=0;ownerReview=$ownerDefault}
+        # Contract A18: an optional display title, never in the plan file or its hash.
+        $title = ''
+        if ($p.PSObject.Properties['title']) {
+            $title = $p.title
+            if ($title -isnot [string] -or $title.Length -gt 60 -or $title -match '[\r\n]' -or ($title -and !(LessonText $title ''))) { throw 'title must be one line of safe text, at most 60 characters.' }
+        }
         $teamReason = ''
         if ($p.PSObject.Properties['teamReason']) {
             $teamReason = $p.teamReason
@@ -303,7 +311,10 @@ try {
                     $c.args -isnot [array] -or @($c.args | Where-Object { $_ -isnot [string] }).Count) { throw 'ownerFix.check needs id (letters, digits, . _ -), exe and an args list of text.' }
                 if (!(SafeCommandText ((@($c.exe) + @($c.args)) -join " "))) { throw "ownerFix.check contains a credential or link. Name the command without it." }
                 $cfg0 = (FileText $checks) | ConvertFrom-Json
-                if (@(@($cfg0.checks) + @($cfg0.proposedChecks) | Where-Object { $_ -and $_.id -ceq $c.id }).Count) { throw "ownerFix.check id $($c.id) is already used in checks.json. Choose another id." }
+                # A proposed check with the same id and the same command (filed by an earlier revision's run) is reused, not refused.
+                $command0 = (@($c.exe.Trim()) + @($c.args)) -join ' '
+                if (@($cfg0.checks | Where-Object { $_ -and $_.id -ceq $c.id }).Count -or
+                    @($cfg0.proposedChecks | Where-Object { $_ -and $_.id -ceq $c.id -and ((@($_.exe) + @($_.args)) -join ' ') -cne $command0 }).Count) { throw "ownerFix.check id $($c.id) is already used in checks.json. Choose another id." }
                 $check = [ordered]@{id=$c.id;exe=$c.exe.Trim();args=@($c.args)}
             } else {
                 $reason = "$($f.noCheckReason)".Trim()
@@ -360,6 +371,7 @@ try {
         if ($lessonsUsed.Count) { $event.lessonsUsed = $lessonsUsed }
         $event.mode = $mode
         $event.team = $team
+        $event.title = $title
         if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) {
             Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'})
         }

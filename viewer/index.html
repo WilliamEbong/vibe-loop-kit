@@ -11,31 +11,26 @@
   <p class="demo" id="demo" role="note" hidden></p>
   <header class="top">
     <span class="word">Vibe Loop</span>
+    <h1 class="title"><button type="button" id="task" hidden></button></h1>
+    <span class="state" id="run-state">Waiting</span>
     <button type="button" class="reset" id="reset" hidden>Reset layout</button>
-    <span class="conn" id="connection">Connecting</span>
-    <span class="state" id="run-state">Waiting for a run</span>
-    <span class="box" id="rev">No plan yet</span>
+    <span class="conn" id="connection" role="status" hidden></span>
   </header>
   <main>
     <section class="stage" aria-label="Run graph">
-      <h1 id="task">Waiting for a run to start.</h1>
       <div class="board" id="board">
-        <svg id="graph" role="group" aria-label="Roles and handoffs. Tab to a role, Enter for detail, arrow keys to move between roles. Drag a role to move it; double-click it or press Escape to put it back."></svg>
+        <svg id="graph" role="group" aria-label="Your AI team. Tab to an agent and press Enter for details; arrow keys move between agents. Drag an agent to move it; double-click it or press Escape to put it back."></svg>
         <div id="labels" aria-hidden="true"></div>
         <div class="tip" id="tip" role="tooltip" hidden></div>
       </div>
-      <svg id="lane" role="group" aria-label="Timeline: one mark per timed event; bars are working time"></svg>
+      <p class="lane-cap" id="lane-cap" hidden>When each one was working</p>
+      <p class="lane-key" id="lane-key" hidden></p>
+      <svg id="lane" role="group" aria-label="Timeline: bars show when each agent was working"></svg>
     </section>
-    <aside class="rail" aria-label="Run details">
-      <section id="blocked" hidden></section>
-      <section id="outcome" hidden></section>
-      <section id="needs" hidden></section>
-      <section id="approval" hidden></section>
-      <section id="moved" hidden></section>
-      <section id="notes" hidden></section>
-      <section id="decisions" hidden></section>
-      <section id="log" hidden></section>
-      <section id="detail" role="dialog" aria-modal="false" aria-label="Role detail" hidden></section>
+    <aside class="rail" aria-label="Status">
+      <section id="card" aria-live="polite"></section>
+      <section id="more" aria-label="Details" hidden></section>
+      <section id="detail" role="dialog" aria-modal="false" aria-label="Agent details" hidden></section>
     </aside>
   </main>
   <span class="sr" id="announce" role="status"></span>

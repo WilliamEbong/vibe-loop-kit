@@ -11,7 +11,7 @@ The runner (`loop.ps1`, which drives `codex\run.ps1`) starts each role as its ow
 - In a Claude Code run, Opus carries the builder, tester and reviewer, and Sonnet carries the investigator and specialist.
 - A Codex run starts every role with the Codex CLI's default model. It ignores your Codex config file so a local setting can't change the run.
 
-Workers receive the text of the files in their scope and return proposed edits. The runner applies the edits, runs your confirmed checks and saves the evidence in the project's `.vibe-loop` folder. Before a pass, a separate Codex review reads the changes and the check results and flags any claim they don't support. If Codex isn't installed or fails, the run still finishes, and the report and the window say the Codex review was skipped. The window shows which processes actually ran.
+Workers receive the text of the files in their scope and return proposed edits. The runner applies the edits, runs your confirmed checks and saves the evidence in the project's `.vibe-loop` folder. Before a pass, a separate Codex review reads the changes and the check results and flags any claim they don't support. If Codex isn't installed or fails, the run still finishes, and the report says the Codex review was skipped and the window says the second review didn't run. The window shows which processes actually ran.
 
 ## Team shape
 
@@ -95,7 +95,7 @@ A passing run waits for your review. Accept it, or say what is wrong. Your words
 
 ## The window
 
-The window is a small local web page served by `viewer\server.cjs` and drawn by `viewer\app.js`, with no dependencies. It reads the run's event stream, described in [EVENT-CONTRACT.md](EVENT-CONTRACT.md). It opens once per session, and later revisions reuse it. If its server restarts, it keeps the same link unless another program has taken the port, so an open window reconnects by itself.
+The window is a small local web page served by `viewer\server.cjs` and drawn by `viewer\app.js`, with no dependencies. It reads the run's event stream, described in [EVENT-CONTRACT.md](EVENT-CONTRACT.md). It opens once per session, and later revisions reuse it. It is written for someone who doesn't code: the runner's and controller's own messages are translated in the viewer into plain sentences (what happened, why, and what to say next), and the original text stays under Technical details. The window calls the checks "Project tests" and the final Codex review "Second review". If its server restarts, it keeps the same link unless another program has taken the port, so an open window reconnects by itself.
 
 Set `VIBE_LOOP_VIEWER` to `app` (the default: an Edge or Chrome app window), `browser` (a normal tab) or `none`.
 

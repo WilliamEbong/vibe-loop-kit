@@ -28,7 +28,7 @@ class Worker {
         else return 3;
         int output = Array.IndexOf(args, "-o");
         if (output >= 0) File.WriteAllText(args[output + 1], answer);
-        else if (Array.IndexOf(args, "--print") >= 0) Console.WriteLine(answer);
+        else if (Array.IndexOf(args, "--print") >= 0) Console.WriteLine("{\"type\":\"result\",\"is_error\":false,\"result\":\"" + answer.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n") + "\"}");
         else return 4;
         return 0;
     }

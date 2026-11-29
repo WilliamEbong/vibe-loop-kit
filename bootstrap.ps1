@@ -83,7 +83,7 @@ function Instructions($path, $block) {
     $nl = [regex]::Match($body,"\r\n|\n|\r").Value
     if (!$nl) { $nl = [Environment]::NewLine }
     $block = $block -replace '\r?\n',$nl
-    $pattern = '(?s)(?<![^\r\n])<!-- vibe-loop:start v1 -->(?:\r\n|\r|\n).*?(?<![^\r\n])<!-- vibe-loop:end -->(?=[\r\n]|$)'
+    $pattern = '(?s)(?<![^\r\n])<!-- vibe-loop:start v\d+ -->(?:\r\n|\r|\n).*?(?<![^\r\n])<!-- vibe-loop:end -->(?=[\r\n]|$)'
     $match = [regex]::Match($body,$pattern)
     if ($body.Contains('<!-- vibe-loop:')) {
         if (!$match.Success -or [regex]::Matches($body,'<!-- vibe-loop:').Count -ne 2) {

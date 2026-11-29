@@ -2,7 +2,7 @@
 
 Vibe Loop is a kit for Claude Code and Codex on Windows. You describe a change once. A team of separate AI agents plans it, builds it, tests it and reviews it, and you get the change with proof that it works.
 
-![The Vibe Loop window after a run: the planner, tester, builder, checks, reviewer and overall review have all finished, and the last step, "You", is waiting for the owner's review. The side panel lists what needs the owner.](docs/images/hero-waiting-for-review.png)
+![The Vibe Loop window after a run. The planner, tester, builder, project tests, reviewer and second review have all finished or passed, and the last step, "You", says "Your turn". The side panel says "Ready for you to check" and gives two sentences to say in the chat, each with a Copy button: "Show me what changed." and "Accept" if it is right.](docs/images/hero-waiting-for-review.png)
 
 *A small bug fix: every step has passed, and the run is waiting for you to accept the change or send it back.*
 
@@ -25,25 +25,25 @@ You open Claude Code or Codex in your project and say one sentence:
 
 Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
-**1. A window opens by itself and shows the plan.** The chat you typed in becomes the *orchestrator*. It reads your project, writes a plan and opens the Vibe Loop window (a plain Edge or Chrome app window, with no tabs or address bar). The plan says what will count as done, which check proves each point, which agents will do the work, and in what order. By default the orchestrator starts the plan straight away. If you'd like to approve it first, say "show me the plan before you start".
+**1. A window opens by itself and shows the plan.** The chat you typed in becomes the *orchestrator*. It reads your project, writes a plan and opens the Vibe Loop window (a plain Edge or Chrome app window, with no tabs or address bar). The side panel says in one sentence what is happening. Open "The plan" under it to see what will count as done, which check proves each point, which agents will do the work, and in what order. By default the orchestrator starts the plan straight away. If you'd like to approve it first, say "show me the plan before you start".
 
-![The plan: a row of planned steps (tester, builder, checks, reviewer, Codex review) after a finished planner. The side panel lists three acceptance criteria, each with the check that proves it, and why this route was chosen.](docs/images/1-plan.png)
+![The plan: a finished planner, then a tester, builder, project tests, reviewer and second review, shown as faint outlines because nothing has started yet. The side panel says "Plan ready. The plan is ready and will start by itself." Below it are closed sections: Your request, The plan, What happened and Technical details.](docs/images/1-plan.png)
 
 **2. Agents work, hand off, review each other and fix what they find.** Each step is a separate agent with a short brief. Here the tester writes the tests first, so the builder's fix is judged by tests it didn't write. The builder's work is then reviewed, the review finds a problem, and the builder fixes it. The curved line back to the builder is that fix loop. The timeline below the graph shows who worked when.
 
-![Mid-run: the tester has finished, and the builder is "Fixing what its review found". A dashed arc labelled "if checks fail" loops back from the checks to the builder.](docs/images/2-fix-loop.png)
+![Mid-run: the tester is done and the builder is "Fixing". The side panel says a separate AI checked the builder's work as it went and found problems, and the builder is fixing them. A dashed arc labelled "if tests fail" loops back from the project tests to the builder, and the timeline below shows when each one was working.](docs/images/2-fix-loop.png)
 
 **3. Bigger jobs get bigger teams.** For a larger change the builder and tester work side by side, each with its own helpers and its own review, before the shared checks and reviews.
 
-![A run where the builder and tester worked in parallel and joined at the checks, followed by the reviewer, the overall review and "You". The side panel shows that it passed, what needs the owner, and what was learned.](docs/images/3-team-and-proof.png)
+![A run where the builder and tester worked side by side and joined at the project tests, followed by the reviewer, the second review and "You". The side panel says everything that ran passed, says that the review of the tester's work was skipped, and gives the sentences to say next.](docs/images/3-team-and-proof.png)
 
-**4. You review the proof and accept or send it back.** When everything has passed, the run waits for you. The side panel shows the evidence: which checks ran and what they returned. Say "accept" to close the run, or say in plain words what is wrong. A send-back is recorded word for word, and the fix runs as a new revision, through all the checks and reviews again. The long arc labelled "sent back" in this image is one of those.
+**4. You review the proof and accept or send it back.** When everything has passed, the run waits for you, and the side panel tells you what to say. Say "show me what changed" to see the change and its proof (which checks ran and what they returned), then say "accept" to close the run, or say in plain words what is wrong. A send-back is recorded word for word, and the fix runs as a new revision, through all the checks and reviews again. The long arc labelled "you sent it back" in this image is one of those.
 
-![A run that the owner sent back once. A long arc labelled "sent back" runs from "You" back to the planner, and the run is waiting for review again.](docs/images/4-sent-back.png)
+![A run that the owner sent back. A long arc labelled "you sent it back" runs from "You" to the planner, and the side panel says "You sent it back. Next, the Planner plans a fix."](docs/images/4-sent-back.png)
 
-**5. It keeps what it learned.** At the end the window lists what the run learned. Your complaint became a project lesson in your own words, plus a proposed check that would have caught the problem. It also records which steps missed it, so later reviews are told to look for it.
+**5. It keeps what it learned.** At the end, "What the team will remember" in the side panel lists what the run learned. Your complaint became a project lesson in your own words, plus a proposed check that would have caught the problem. It also records which steps missed it, so later reviews are told to look for it.
 
-![The finished run, accepted. The side panel shows "Learned in this run": a project lesson about checking the title at phone width, a proposed check, and which steps missed the problem.](docs/images/5-learned.png)
+![The finished run, accepted after one fix. The side panel says "You accepted it after one fix", offers "Show me the result." to say in the chat, and says the run suggested a new automatic test for the project, with an optional sentence to add it. "What the team will remember (4)" holds the lesson and the rest.](docs/images/5-learned.png)
 
 ## The ideas behind it
 
@@ -51,7 +51,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 **Each agent is a lead with its own helpers and its own review.** Every plan runs as a team. The builder and the tester each lead their own part, and by default each has its output checked by an independent Codex review before it is handed on. Where the work needs it, a lead also gets cheap, read-only helper agents ("scouts") that look things up for it. The planner sizes the team to the job: a small change gets no helpers, a medium one gets one each for the builder and tester, and a large or research-heavy one gets more, including helpers for the reviewer and up to two fix rounds. The planner can adjust the team, but it has to say why in one line, and the window shows the team and the reason.
 
-**One overall review at the end.** After your checks pass, a reviewer reads the changes against the check results. Then a separate Codex review reads the whole change and flags any claim the evidence doesn't support. The reviewer has to cite check results; "looks good to me" isn't enough.
+**One overall review at the end.** After your checks pass, a reviewer reads the changes against the check results. Then a separate Codex review (the window calls it the "Second review") reads the whole change and flags any claim the evidence doesn't support. The reviewer has to cite check results; "looks good to me" isn't enough.
 
 **Every correction becomes a check, not a note.** A note in a file can't stop anything. So when a run fixes a mistake, the kit tries to leave something behind that can:
 
@@ -94,13 +94,14 @@ Vibe Loop applies these ideas to building software: bans and checks the runner e
 
 ## How to read the window
 
-![Annotated legend of the Vibe Loop window: a run in progress with numbered callouts for a straight handoff, an S that changes row, a dotted optional line and a return arc with a chevron, then each role's symbol and colour, and one role in each state: planned, working, finished, waiting, failed, stopped and not run.](docs/images/legend.png)
+![Annotated legend of the Vibe Loop window. A run in progress with numbered callouts: a straight handoff, an S-shaped handoff that changes row, a dotted optional line, and an arc with a chevron where failed tests send the work back to the Builder. Below them, the dashed "if tests fail" arc as it looks before anything goes back. Then each role's symbol and colour: Planner, Investigator, Specialist, Builder, Tester, Project tests, Reviewer, Second review and You. Last, one role in each state: Planned (an outline with no word), then Working, Waiting, Done, Passed, Tests failed, Stopped and Didn't run, each shown by the word under its name.](docs/images/legend.png)
 
-- **Each symbol is an agent.** Colour and shape show the kind of agent: the planner is a blue hexagon, the builder a green square, the tester a green circle, the investigator and specialist cyan diamonds and triangles, the reviewers teal octagons. The checks are a grey bar, a gate the work passes through. The last review is labelled "Codex review" until it runs and "Overall review" after. "You" at the end is your review.
+- **Each symbol is an agent.** The name says who, and the word under it says what that agent is doing: Working, Waiting, Done, Passed, Stopped, Skipped or Didn't run (no word yet means it hasn't started), or a short reason when something went wrong, such as "Unreadable reply". Hover over an agent, or tab to it, for one line about its job; click it for what it was asked and what it did. Colour and shape show the kind of agent: the planner is a blue hexagon, the builder a green square, the tester a green circle, the investigator and specialist cyan diamonds and triangles, the reviewers teal octagons. "Project tests" is a grey bar: your project's tests, run by the kit rather than by an AI. "Second review" is a different AI reading all the work again. "You" at the end is your review.
 - **Lines show handoffs, and their shape says what kind.** Work flows left to right (top to bottom on a narrow window). A straight line stays on the main path. An S-shaped line is a branch or a join, for example when the builder and tester work side by side. An arc above the main path, with a small arrowhead in the middle, goes *back*: failed checks, review findings, or your send-back. A dotted line is optional and runs only if needed.
-- **States show what each agent is doing.** A faint dashed outline means planned. A bright white core with a breathing glow means working now. A filled core means finished. A small core means waiting, and the word under the name says what for. A cross means failed, a white square means stopped while it worked, and a dotted outline means the run ended before that step ran.
-- **The timeline** under the graph has one row per agent, so you can see who worked when and where the handoffs went.
-- **The side panel** answers the questions you'd ask: what needs you, what will count as done, why this route was chosen, what just moved, and what the run learned.
+- **States show what each agent is doing.** A faint dashed outline means planned. A bright white core with a breathing glow means working now. A filled core means finished. A small core means waiting; hover over it to see what for. A cross means failed, a white square means stopped while it worked, and a dotted outline means the run ended before that step ran.
+- **The timeline**, "When each one was working", has one row per agent and a one-line key, so you can see who worked when and where the work was handed on.
+- **The side panel** starts with one short card: what is happening now, whether it needs you, and the outcome once there is one. When it needs you, it gives the exact words to say, with a Copy button, because you always answer in the chat; the window only shows progress. A stopped run says what happened, why if it is known, and what you can say next. A skipped review, a step that didn't run or a failed test is always said in the card, never only in the details.
+- **Everything else is one click away.** Closed sections under the card hold your full request, the plan (what counts as done, why this plan, the team), what happened, what the team will remember, and the technical details: the runner's own report, file paths and counts.
 
 Hover over a step for its details. You can drag a step to get a better view; double-click it or press Escape to put it back.
 
@@ -149,7 +150,7 @@ Open PowerShell in your project folder and run:
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\vibe-loop-kit\bootstrap.ps1" -Project .
 ```
 
-This adds the role files, a `.vibe-loop` folder and a short marked section in the project's `CLAUDE.md` and `AGENTS.md`. You can run it again safely: it updates files it installed earlier, and if you edited one, it reports a conflict and changes nothing.
+This adds the role files, a `.vibe-loop` folder and a short marked section in the project's `CLAUDE.md` and `AGENTS.md`. That section tells the agent how to use the kit and its lessons, and ends with a one-line note that the codebase is the agent's own to build on, while what runs is still only the plan you were shown. You can run it again safely: it updates files it installed earlier, and if you edited one, it reports a conflict and changes nothing.
 
 Then open `.vibe-loop\checks.json`. This file is your finish line:
 
@@ -225,7 +226,7 @@ More detail, including every message a run can end with and how routing works, i
 | The run ends in **SETUP NEEDED** | `.vibe-loop\checks.json` has no confirmed finish line. Fill in `sourcePaths`, `testPaths` and at least one check (step 4). |
 | The window didn't open | The chat prints a local link, so open that. To choose how the window opens, set `VIBE_LOOP_VIEWER` to `app` (the default), `browser` or `none`. |
 | The window went blank after a while | The server stops 5 minutes after no page is showing it, unless a run is in progress. Ask the chat for "the Vibe Loop status" and it restarts it on the same link. |
-| "Codex review skipped" | The Codex CLI isn't installed or failed. The run still finishes, but without that cross-check. |
+| The window says "The second review didn't run" (the report says "Codex review skipped") | The Codex CLI isn't installed or failed. The run still finishes, but without that cross-check. |
 | The run ends in **STOP** | It needs a decision from you. Read the reason in the window. Changes already made stay in your project. |
 
 ## Credits

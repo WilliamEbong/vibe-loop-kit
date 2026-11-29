@@ -235,8 +235,10 @@ function Collect($w) {
     return $result
 }
 function SaveRoleLog($w,$result) {
-    $path = Join-Path $evidence ("{0}-{1}.process.json" -f $w.round,$w.label)
+    # Name the log by the call's file label (builder-plan, builder-fix1-1), so calls sharing a role never overwrite each other.
+    $path = Join-Path $evidence ("{0}-{1}.process.json" -f $w.round,$(if ($w.logName) { $w.logName } else { $w.label }))
     $record = [ordered]@{exit=$result.exit; stdout=$result.stdout; stderr=$result.stderr}
+    if ($result.usage) { $record.usage = $result.usage }
     AtomicText $path ($record | ConvertTo-Json)
     foreach ($active in $workers) {
         if ($active.before) { $active.before[$path] = (Get-FileHash -LiteralPath $path).Hash }
@@ -247,7 +249,7 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
     $out = Join-Path $workerTemp "$($state.round)-$file.txt"
     $model = ''
     if ($Engine -eq 'claude') {
-        $argv = @('--print','--output-format','text','--restricted','--tools','','--strict-mcp-config','--disable-slash-commands','--no-session-persistence')
+        $argv = @('--print','--output-format','json','--restricted','--tools','','--strict-mcp-config','--disable-slash-commands','--no-session-persistence')
         # Contract A9: the role header names its model (opus lead roles, sonnet for bounded read-only roles).
         # Scouts are bounded read-only calls and share the investigator's model.
         $header = [IO.File]::ReadAllText("$kit\claude\headers\$(if ($role -eq 'scout') { 'investigator' } else { $role }).yml")
@@ -262,7 +264,8 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
     # Provide scoped text inputs even when Windows read-only policy denies shell reads.
     $inputs = [ordered]@{}
     $files = SnapshotFiles ($sources + $tests)
-    $paths = @($memory, (LocalPath 'AGENTS.md'), (LocalPath 'CLAUDE.md')) + @($files.Keys | Sort-Object)
+    $package = LocalPath 'package.json'
+    $paths = @($memory, (LocalPath 'AGENTS.md'), (LocalPath 'CLAUDE.md')) + @(if ([IO.File]::Exists($package) -and (Get-Item -LiteralPath $package).Length -le 16KB) { $package }) + @($files.Keys | Sort-Object)
     $budget = 192KB
     foreach ($path in $paths) {
         if (![IO.File]::Exists($path) -or (Get-Item -LiteralPath $path).Length -gt $budget) { continue }
@@ -293,12 +296,27 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
     $w.started = [DateTime]::UtcNow
     $w.before = $before
     $w.file = $out
+    $w.logName = $file
     $w.model = $model
     $w.tags = $tags
     return $w
 }
+# The claude engine prints one JSON result: the answer is .result; models, tokens and cost are recorded with it.
+function ClaudeResult($stdout) {
+    try { $j = $stdout | ConvertFrom-Json } catch { return @{error='printed no Claude JSON result'} }
+    if ($j -is [array]) { $j = @($j | Where-Object { $_.type -eq 'result' }) | Select-Object -Last 1 }
+    if (!$j -or !$j.PSObject.Properties['result']) { return @{error='printed no Claude JSON result'} }
+    if ($j.is_error) { return @{error="reported an error: $(@(([string]$j.result).Trim() -split '\r?\n')[0])"} }
+    $u = $j.usage
+    $in = 0; foreach ($k in 'input_tokens','cache_creation_input_tokens','cache_read_input_tokens') { if ($u -and $u.PSObject.Properties[$k]) { $in += [long]$u.$k } }
+    $models = if ($j.PSObject.Properties['modelUsage'] -and $j.modelUsage) { @($j.modelUsage.PSObject.Properties.Name) -join ',' } else { '' }
+    $out = if ($u -and $u.PSObject.Properties['output_tokens']) { [long]$u.output_tokens } else { 0 }
+    $cost = if ($j.PSObject.Properties['total_cost_usd']) { [double]$j.total_cost_usd } else { 0 }
+    return @{text=[string]$j.result;usage=[ordered]@{modelUsed=$models;tokensIn=$in;tokensOut=$out;costUsd=$cost}}
+}
 function Answer($w) {
     $result = Collect $w
+    if ($Engine -eq 'claude') { $claude = ClaudeResult $result.stdout; if ($claude.usage) { $result.usage = $claude.usage } }
     try {
     $now = SnapshotFiles @($root) -EntireProject
     foreach ($path in @($now.Keys) + @($w.before.Keys)) {
@@ -311,7 +329,11 @@ function Answer($w) {
         throw "Worker $($w.label) exited $($result.exit). $line"
     }
     if ($w.pipeError) { throw "Worker $($w.label) stopped reading its prompt before the end ($($w.pipeError)); its answer was not used." }
-    if ($Engine -eq 'claude') { [IO.File]::WriteAllText($w.file,$result.stdout,$utf8) }
+    if ($Engine -eq 'claude') {
+        if ($claude.error) { throw "Worker $($w.label) $($claude.error); its answer was not used." }
+        [IO.File]::WriteAllText($w.file,$claude.text,$utf8)
+        foreach ($k in $claude.usage.Keys) { $w.tags[$k] = $claude.usage[$k] }
+    }
     $archive = Join-Path $evidence ([IO.Path]::GetFileName($w.file))
     [IO.File]::Copy($w.file,$archive)
     foreach ($active in $workers) { $active.before[$archive] = (Get-FileHash -LiteralPath $archive).Hash }
@@ -380,8 +402,16 @@ function DiffText($path) {
     if ([Array]::IndexOf($bytes,[byte]0) -ge 0) { return $label }
     try { return $utf8.GetString($bytes).TrimStart([char]0xfeff) } catch [Text.DecoderFallbackException] { return $label }
 }
+# A worker's JSON answer, tolerant of one surrounding code fence and of prose before the first { or after the last }.
+function JsonAnswer($text) {
+    $t = "$text".Trim()
+    if ($t -match '(?s)^```[A-Za-z]*[ \t]*\r?\n(.*?)\r?\n```$') { $t = $Matches[1].Trim() }
+    $a = $t.IndexOf('{'); $z = $t.LastIndexOf('}')
+    if ($a -ge 0 -and $z -gt $a) { $t = $t.Substring($a, $z - $a + 1) }
+    return $t | ConvertFrom-Json
+}
 function Changes($json,$allowed,$forbidden,$baseline) {
-    $reply = $json | ConvertFrom-Json
+    $reply = JsonAnswer $json
     if ($reply.edits -isnot [array]) { throw 'Worker must return an edits array.' }
     $writes = @{}
     foreach ($edit in $reply.edits) {
@@ -432,6 +462,13 @@ function AppendLesson($kind,$applies,$observation,$proof,$revisit,$source='revie
         if (($kind -eq 'proposed' -and $existing -eq 'proposed') -or
             ($kind -in 'observed','approved' -and $existing -in 'observed','approved')) { $count++ }
     }
+    foreach ($line in ($body -split '\r?\n')) {
+        $cells = @($line -split '\|' | ForEach-Object { $_.Trim() })
+        if ($cells.Count -ge 5 -and $cells[1] -cmatch '^L-\d+$' -and $cells[4] -ceq $observation) {
+            Live note '' $observation -extra @{scope='project';id=$cells[1];state=$cells[2];source=$source;needsOwner=($cells[2] -eq 'proposed')}
+            return "Already in project lessons as $($cells[1]) ($($cells[2])). $observation"
+        }
+    }
     $cap = if ($kind -eq 'proposed') { 10 } else { 20 }
     $id = 'L-{0:D3}' -f ($highest + 1)
     $append = "| $id | $kind | $applies | $observation | $proof | $revisit |" + [Environment]::NewLine
@@ -478,17 +515,24 @@ function CodexCall($label,$prompt,$extra=@{}) {
     CountCall $label '' $prompt.Length
     $before = SnapshotFiles @($root) -EntireProject
     Live working $label $(if ($label -eq 'codex-review') { 'Independent review of the passing change.' } else { "Independent review of the $($tags.lead)'s output." }) -extra $tags
-    $reason = ''
+    $reason = ''; $result = $null
+    $log = @{round=$state.round;label=([IO.Path]::GetFileNameWithoutExtension($out) -replace '^\d+-','')}
     try { $result = Collect (Launch $cli.exe $argv $prompt $label) }
     catch {
         $reason = "codex review could not finish: $($_.Exception.Message)"
         foreach ($w in @($workers | Where-Object { $_.label -eq $label })) { [void]$workers.Remove($w); CloseWorker $w }
     }
-    # Check integrity on every path, a timeout included, after the process tree has ended.
-    $now = SnapshotFiles @($root) -EntireProject
-    foreach ($path in @($now.Keys) + @($before.Keys)) {
-        if ($now[$path] -ne $before[$path]) { throw "Unexpected project change during ${label}: $path" }
+    if ($result) {
+        # codex prints "tokens used" and the count; keep it with the process log and on the done event.
+        if ("$($result.stdout)`n$($result.stderr)" -match '(?i)tokens used\W*([\d,]+)') { $tags.tokens = [long]($Matches[1] -replace ',','') ; $result.usage = [ordered]@{tokens=$tags.tokens} }
     }
+    # Check integrity on every path, a timeout included, after the process tree has ended; then keep the process log.
+    $now = SnapshotFiles @($root) -EntireProject
+    try {
+        foreach ($path in @($now.Keys) + @($before.Keys)) {
+            if ($now[$path] -ne $before[$path]) { throw "Unexpected project change during ${label}: $path" }
+        }
+    } finally { if ($result) { SaveRoleLog $log $result } else { SaveRoleLog $log @{exit=$null;stdout='';stderr=$reason} } }
     if ($reason) { TimeLeft; return (& $skip $reason) }
     if ($result.exit -ne 0) { return (& $skip "codex exited $($result.exit)") }
     $text = if ([IO.File]::Exists($out)) { [IO.File]::ReadAllText($out,$utf8).Trim() } else { '' }
@@ -501,13 +545,23 @@ function CodexCall($label,$prompt,$extra=@{}) {
     $bans = @($lines | Where-Object { $_ -cmatch '^BAN: (.+?) :: (.+)$' } | ForEach-Object { $null = $_ -cmatch '^BAN: (.+?) :: (.+)$'; [ordered]@{pattern=$Matches[1].Trim();message=$Matches[2].Trim()} })
     # A FINDING or CLAIM line is a finding whatever the verdict says.
     $items = @($lines | Where-Object { $_ -cmatch '^(FINDING|CLAIM): \S' } | ForEach-Object { $_ -creplace '^FINDING: ','' })
-    $status = if ($items.Count) { 'findings' } elseif ($verdict -eq 'PASS') { 'pass' } else { '' }
+    # A per-agent review runs before the checks, so it cannot settle a claim about check results:
+    # its CLAIM lines are reported on the record and the event, never routed back to the lead.
+    $claims = @(); $notes = @()
+    if (!$tags.final) {
+        $notes = @($lines | Where-Object { $_ -cmatch '^NOTE: \S' } | ForEach-Object { HideSensitive ($_ -creplace '^NOTE:\s*','') 300 })
+        $claims = @($items | Where-Object { $_ -cmatch '^CLAIM: ' } | ForEach-Object { HideSensitive ($_ -creplace '^CLAIM:\s*','') 300 })
+        $items = @($items | Where-Object { $_ -cnotmatch '^CLAIM: ' })
+    }
+    $status = if ($items.Count) { 'findings' } elseif ($verdict -eq 'PASS') { 'pass' } elseif ($claims.Count) { 'claims' } elseif ($notes.Count) { 'notes' } else { '' }
     if (!$status) { return (& $skip 'codex said REVISE without a FINDING or CLAIM line') }
-    $said = if ($status -eq 'pass') { 'No findings.' } else { "$($items.Count) finding(s)." }
+    $said = if ($status -eq 'findings' -and !@($items | Where-Object { $_ -cnotmatch '^CLAIM: ' }).Count) { "$($items.Count) claim(s), reported." } elseif ($status -eq 'findings') { "$($items.Count) finding(s)." } elseif ($claims.Count) { "No findings; $($claims.Count) claim(s) the checks will settle (reported, not routed)." } else { 'No findings.' }
     $done = @{}; foreach ($k in $tags.Keys) { $done[$k] = $tags[$k] }
+    if ($claims.Count) { $done.claims = $claims }
+    if ($notes.Count) { $done.notes = $notes }
     Live done $label $said '' '' '' $status -extra $done
-    RunLog $(if ($status -eq 'pass') { 'done' } else { 'failed' }) "${label}: $said"
-    return @{status=$status;reason='';items=$items;bans=$bans}
+    RunLog $(if ($status -eq 'findings' -and @($items | Where-Object { $_ -cnotmatch '^CLAIM: ' }).Count) { 'failed' } else { 'done' }) "${label}: $said"
+    return @{status=$status;reason='';items=$items;bans=$bans;claims=$claims;notes=$notes}
 }
 # Contract A11: learning from an owner send-back. The owner approved this fix revision, which showed the
 # lesson wording, so the lesson is filed approved; the check stays proposed until the owner confirms it.
@@ -620,9 +674,9 @@ function Scouts($lead,$packet,$brief) {
     $n = [int]$team.$lead.scouts
     if ($n -lt 1 -or $state.scoutsUsed.ContainsKey($lead)) { return '' }
     $state.scoutsUsed[$lead] = $n
-    $planW = Role $lead "$packet Lead plan step. Before any work write your plan, then up to $n briefs for read-only scouts, each answering one bounded question from the supplied files. Use fewer scouts for a small task. Return only JSON: {""plan"": text, ""scouts"": [{""objective"": text, ""output"": text, ""tools"": text, ""doNotCover"": text}]}." $brief $lead @{phase='plan'} "$lead-plan"
+    $planW = Role $lead "$packet Lead plan step. Before any work write your plan, then exactly $n briefs for read-only scouts; the owner approved $n. Each brief is one distinct, bounded question answered from the supplied files, with no overlap between briefs. Return fewer only if fewer distinct questions exist, and say why in reason. Return only JSON: {""plan"": text, ""scouts"": [{""objective"": text, ""output"": text, ""tools"": text, ""doNotCover"": text}], ""reason"": text}." $brief $lead @{phase='plan'} "$lead-plan"
     $reply = Answer $planW
-    try { $spec = $reply | ConvertFrom-Json } catch { throw "The $lead returned no usable plan and scout briefs." }
+    try { $spec = JsonAnswer $reply } catch { throw "The $lead returned no usable plan and scout briefs." }
     if ($spec.plan -isnot [string] -or !$spec.plan.Trim()) { throw "The $lead's plan is empty." }
     AtomicText (Join-Path $evidence "$($state.round)-$lead-plan.md") $spec.plan
     $briefs = @($spec.scouts | Where-Object { $_ })
@@ -630,13 +684,19 @@ function Scouts($lead,$packet,$brief) {
         RunLog decision "The $lead asked for $($briefs.Count) scouts; the approved plan allows $n, so the rest were not run."
         $briefs = @($briefs | Select-Object -First $n)
     }
+    $why = ''
+    if ($briefs.Count -lt $n) {
+        $rawWhy = "$($spec.reason)".Trim(); $why = LessonText $rawWhy 'no reason given' 200
+        if (!$why) { $why = 'no reason given' }
+        RunLog decision "The $lead sent $($briefs.Count) of $n approved scouts: $why"
+    }
     $running = @()
     for ($i = 0; $i -lt $briefs.Count; $i++) {
         $b = $briefs[$i]
         $text = "Objective: $($b.objective). Output format: $($b.output). Tools: $($b.tools). Do not cover: $($b.doNotCover)."
         $running += Role scout "Lead plan: $($spec.plan) Brief: $text" "$($b.objective)" "$lead-scout-$($i + 1)" @{lead=$lead;process='subagent'}
     }
-    $state.scouts = @($state.scouts | Where-Object { $_ }) + [ordered]@{lead=$lead;approved=$n;asked=@($spec.scouts | Where-Object { $_ }).Count;ran=$running.Count}
+    $state.scouts = @($state.scouts | Where-Object { $_ }) + [ordered]@{lead=$lead;approved=$n;asked=@($spec.scouts | Where-Object { $_ }).Count;ran=$running.Count;reason=$why}
     $found = foreach ($w in $running) { $answer = Answer $w; "[.vibe-loop/evidence/$runId/$($state.round)-$($w.label).txt] $answer" }
     if (!$found) { return " Lead plan: $($spec.plan)" }
     return " Lead plan: $($spec.plan) Scout findings, each saved at the path shown; check every claim against the supplied files before relying on it: $($found -join ' ')"
@@ -645,24 +705,48 @@ function Scouts($lead,$packet,$brief) {
 function LeadAnswer($lead,$w,$packetForFix,$brief) {
     $answer = Answer $w
     if ($lead -notin 'builder','tester' -or !$team.$lead.review) { return $answer }
+    # Every review sees the lead's paths as they are before this output: existing code and tests (from earlier rounds,
+    # an earlier revision or the project itself) are not the agent's proposal. A fix round or a send-back also says what it asked.
+    $current = [ordered]@{}; $budget = 40000
+    foreach ($path in @((SnapshotFiles $(if ($lead -eq 'tester') { $tests } else { $sources })).Keys | Sort-Object)) {
+        $text = DiffText $path
+        if ($text.Length -gt $budget) { $text = '(not shown: over the review budget)' }
+        $budget -= $text.Length
+        $current[$path.Substring($root.Length+1).Replace([char]92,'/')] = $text
+    }
+    $roundContext = [Environment]::NewLine + "Current files in its paths, before this output: $($current | ConvertTo-Json -Compress)" +
+        [Environment]::NewLine + "Code and tests already in these files are not this agent's proposal. Never ask it to remove or weaken an existing test; a test it may not change is out of scope for your findings."
+    $asked = ''
+    if ($state.round -gt 1) {
+        $asked = if ($packet -and $packetForFix.StartsWith($packet)) { $packetForFix.Substring($packet.Length).Trim() } else { "$packetForFix" }
+        $roundContext += [Environment]::NewLine + "This is round $($state.round). Earlier rounds' work is already in these files; judge only whether this output does what this round asked without breaking the plan."
+    } elseif ($ownerWords) {
+        $asked = $ownerWords.Trim()
+        $roundContext += [Environment]::NewLine + "This revision fixes what the owner sent back. The earlier revision's work is already in these files; judge only whether this output does what was asked without breaking the plan."
+    }
+    if ($asked) {
+        if ($asked.Length -gt 8000) { $asked = $asked.Substring(0,8000) }
+        $roundContext += [Environment]::NewLine + "What this round asked: $asked"
+    }
     for ($attempt = 0; ; $attempt++) {
         $prompt = "Per-agent review of one agent's output before it is handed on. You did not write it; read only." +
             [Environment]::NewLine + "Agent: $lead. Its brief: $brief" + [Environment]::NewLine + "Plan and criteria: $plan" +
-            [Environment]::NewLine + "Its paths: $(if ($lead -eq 'tester') { $cfg.testPaths -join ', ' } else { $cfg.sourcePaths -join ', ' }). The tester owns tests; the builder never edits them." +
+            [Environment]::NewLine + "Its paths: $(if ($lead -eq 'tester') { $cfg.testPaths -join ', ' } else { $cfg.sourcePaths -join ', ' }). The tester owns tests; the builder never edits them.$roundContext" +
             [Environment]::NewLine + "Its proposed output (edits as JSON): $(if ($answer.Length -gt 60000) { $answer.Substring(0,60000) } else { $answer })" + [Environment]::NewLine +
-            'Judge whether the output meets its brief and the criteria and stays within its paths. Report each problem as "FINDING: <project-relative path>:<line> - <problem>", an unsupported claim as "CLAIM: <claim>", a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+            'Judge whether the output meets its brief and the criteria and stays within its paths. The checks run after this review; do not raise claims about test or check results. Raise FINDING only for something that breaks a numbered criterion, the round''s request, or the agent''s paths. Report any other behaviour change or edge case as "NOTE: <text>"; notes go to the final review and are not sent back. Report each problem as "FINDING: <project-relative path>:<line> - <problem>", an unsupported claim as "CLAIM: <claim>", a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
         # A review must see all of what it passes: an output too large for one prompt is skipped, labelled, never half-read.
         $r = if ($answer.Length -gt 60000) {
             Live done "$lead-review" 'Output too large to review in one pass; the checks and the final review still run.' '' '' '' 'skipped' -extra @{lead=$lead;process='review';model=''}
             @{status='skipped';reason='output too large to review in one pass';items=@();bans=@()}
         } else { CodexCall "$lead-review" $prompt @{lead=$lead} }
-        $state.agentReviews = @($state.agentReviews | Where-Object { $_ }) + [ordered]@{lead=$lead;round=$state.round;attempt=$attempt;status=$r.status;reason=$r.reason}
+        $state.agentReviews = @($state.agentReviews | Where-Object { $_ }) + [ordered]@{lead=$lead;round=$state.round;attempt=$attempt;status=$r.status;reason=$r.reason;claims=@($r.claims | Where-Object { $_ });notes=@($r.notes | Where-Object { $_ })}
         foreach ($ban in $r.bans) { $script:banIdeas += [ordered]@{pattern=$ban.pattern;message=$ban.message;caughtBy="$lead-review"} }
         if ($r.status -ne 'findings') { return $answer }
         AddGap "$lead self-check" ($r.items[0] -replace '^(.+?:\d+\s+-\s*|CLAIM:\s*)','') @($lead) "$lead-review"
-        # Fix rounds are per lead per run, however many times the lead is reviewed.
-        if ([int]$state.fixUsed[$lead] -ge $team.fixRounds) { throw "The $lead's own review still finds problems after $($team.fixRounds) fix round(s): $($r.items -join '; ')" }
-        $state.fixUsed[$lead] = [int]$state.fixUsed[$lead] + 1
+        # Fix rounds are per lead per round (A15/A17); maxRounds and maxCalls bound the whole run.
+        $fixKey = "$lead/$($state.round)"
+        if ([int]$state.fixUsed[$fixKey] -ge $team.fixRounds) { throw "The $lead's own review still finds problems after $($team.fixRounds) fix round(s) in round $($state.round): $($r.items -join '; ')" }
+        $state.fixUsed[$fixKey] = [int]$state.fixUsed[$fixKey] + 1
         Live handoff '' ($r.items -join '; ') "$lead-review" $lead
         $answer = Answer (Role $lead "$packetForFix An independent review of your proposed output found these problems. Return the complete corrected output in the same format. Problems: $($r.items -join [Environment]::NewLine) Your previous output: $answer" 'Fix what the review found.' $lead @{phase='fix'} "$lead-fix$($state.round)-$($attempt + 1)")
     }
@@ -817,7 +901,7 @@ function WriteProof($results) {
         $tail = (@(("$($r.stdout)`n$($r.stderr)") -split '\r?\n' | Where-Object { $_.Trim() }) | Select-Object -Last 15 | ForEach-Object { HideSensitive $_ 400 }) -join "`n"
         [ordered]@{id=$id;command=((@($r.exe) + @($r.args)) -join ' ');exit=$r.exit;tail=$tail;file=$file}
     }
-    $proof = [ordered]@{criteria=$criteria;checks=@($checks);bans=@($activeBans | ForEach-Object { [ordered]@{id=$_.id;message=$_.message} });rounds=@($state.proofRounds | Where-Object { $_ });execution=[ordered]@{note='How this run went, recorded by the runner: every model call in order with its start time, calls per role, and each check round.';callCount=[int]$state.callCount;calls=@($state.calls | Where-Object { $_ } | ForEach-Object { [ordered]@{label=$_.label;model=$_.model;at=$_.at} });callsByRole=[ordered]@{};steps=@($state.history | ForEach-Object { [ordered]@{step=$_.node;round=$_.round;at=$_.utc} })};learned=@($state.learnedItems | Where-Object { $_ });agentReviews=@($state.agentReviews | Where-Object { $_ })}
+    $proof = [ordered]@{criteria=$criteria;checks=@($checks);bans=@($activeBans | ForEach-Object { [ordered]@{id=$_.id;message=$_.message} });rounds=@($state.proofRounds | Where-Object { $_ });execution=[ordered]@{note='How this run went, recorded by the runner: every model call in order with its start time, calls per role, and each check round.';callCount=[int]$state.callCount;calls=@($state.calls | Where-Object { $_ } | ForEach-Object { [ordered]@{label=$_.label;model=$_.model;at=$_.at} });callsByRole=[ordered]@{};steps=@($state.history | ForEach-Object { [ordered]@{step=$_.node;round=$_.round;at=$_.utc} })};learned=@($state.learnedItems | Where-Object { $_ });agentReviews=@($state.agentReviews | Where-Object { $_ });proposedChecks=[ordered]@{note='Proposed in checks.json, not run: each waits for the owner to confirm it.';items=@(@(([IO.File]::ReadAllText($configFile) | ConvertFrom-Json).proposedChecks) | Where-Object { $_ } | ForEach-Object { [ordered]@{id=$_.id;command=HideSensitive ((@($_.exe) + @($_.args)) -join ' ') 300} })}}
     foreach ($c in @($state.calls | Where-Object { $_ })) { $role = $c.label -replace '-(scout|fix)\S*$',''; $proof.execution.callsByRole[$role] = 1 + [int]$proof.execution.callsByRole[$role] }
     $state.proofFile = ".vibe-loop/evidence/$runId/proof.json"
     AtomicText (LocalPath $state.proofFile) ($proof | ConvertTo-Json -Depth 8)
@@ -1135,7 +1219,7 @@ try {
     if ($routing.graph -ceq 'investigate-first') {
         Live handoff '' $routing.reason planner investigator
         $answer = Answer (Role investigator "Plan: $plan.$ownerWords Trace the relevant evidence in the supplied files. Return only a JSON object with finding, expertise and question strings. Give a concrete finding and its evidence. When a separate specialist would change implementation, name persistence, concurrency, compatibility or accessibility and one unresolved question. Otherwise leave expertise and question empty." 'Trace the uncertain boundary and identify any unresolved question.')
-        $investigation = $answer | ConvertFrom-Json
+        $investigation = JsonAnswer $answer
         foreach ($field in 'finding','expertise','question') {
             if ($investigation.$field -isnot [string]) { throw "Invalid investigation response for $field." }
         }
@@ -1315,6 +1399,12 @@ try {
             foreach ($line in ($primary -split '\r?\n')) {
                 if ($line -cmatch '^BAN: (.+?) :: (.+)$') { $script:banIdeas += [ordered]@{pattern=$Matches[1].Trim();message=$Matches[2].Trim();caughtBy='reviewer'} }
             }
+            # A passing review may explain itself (a criterion trace citing path:line, an integrity list) before NOTES;
+            # those lines are notes, and the independent Codex review still runs after it. A FAIL stays strict.
+            if ($unknown.Count -and !$findings.Count -and ($review -split '\r?\n')[-1] -ceq 'VERDICT: PASS') {
+                RunLog decision "Reviewer wrote $($unknown.Count) explanation lines before NOTES; treated as notes."
+                $unknown = @()
+            }
             if ($unknown.Count) { $failures += 'review/unrecognised-lines' }
             # Contract A10: with a stated target the reviewer must say whether it was met; a missed target goes back to the builder.
             if ($reviewAmbition) {
@@ -1453,7 +1543,7 @@ try {
         if ($firstFailure.codex) { $proof = "Codex review found it despite a passing $checkId and review. See round $($firstFailure.reviewRound)" }
         $lesson = AppendLesson $kind "Running $checkId" (LessonText $firstFailure.text "Recheck $checkId and the previously failing case.") "$proof (run $runId)." 'Check coverage changes' $(if ($firstFailure.codex) { 'codex' } elseif ($firstFailure.reviewRound) { 'reviewer' } else { 'check' })
     }
-    $codexNote = if ($state.codexReview.status -eq 'pass') { 'Codex review passed.' } elseif ($state.codexReview.status -eq 'claims') { $state.claimsNote } else { "Codex review skipped: $($state.codexReview.reason)." }
+    $codexNote = if ($state.codexReview.status -eq 'pass') { 'Codex review passed.' } elseif ($state.codexReview.status -eq 'claims') { $state.claimsNote } else { "Codex review skipped: $(if ("$($state.codexReview.reason)".Trim()) { $state.codexReview.reason } else { 'no reason was recorded' })." }
     $state.report = "PASS. All checks and the review passed in $($state.round) round(s). $codexNote Reviewer notes do not block a PASS." + [Environment]::NewLine + "$lesson Evidence: $evidence"
     ReportProposals
     if ($state.learned) { $state.report += [Environment]::NewLine + "Learned in this run: " + (@($state.learned) -join " ") }
@@ -1481,7 +1571,7 @@ try {
     RunLog failed "Stopped: $headline"
     # Without the project lock this run wrote no record; the checkpoint belongs to another run.
     $pointer = if ($lock) { "Evidence: $checkpoint. " } else { '' }
-    $state.report = "STOP. $headline" + [Environment]::NewLine + "Reviewer notes do not block a PASS. ${pointer}Decide whether to correct the reported issue and request another run."
+    $state.report = "STOP. $headline" + [Environment]::NewLine + "${pointer}Fix the problem above or say what to change, then ask for another run."
     # The proof survives a STOP: what ran, round by round, up to the stop.
     if ($evidence -and $state.lastChecks) { try { [void](WriteProof $state.lastChecks) } catch { } }
     if ($state.learned) { $state.report += [Environment]::NewLine + "Learned in this run: " + (@($state.learned) -join " ") }
