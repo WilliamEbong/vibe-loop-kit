@@ -95,6 +95,28 @@ exit 0')
     }
     if ((OriginEvents $aid).Count -ne 2) { throw 'A refused ambition wrote an event' }
     $p.Remove('ambition')
+    # Contract A17: every plan is a team; absent keys come from the size row, bound into TEAM and shown on the event.
+    function TeamOf($proposal) {
+        [IO.File]::WriteAllText($file,($proposal|ConvertTo-Json -Depth 5))
+        if ("$(& $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser)" -notmatch 'Session ([a-f0-9]{32})') { throw 'Missing team session' }
+        $tdir=Join-Path ([IO.Path]::GetTempPath()) "vibe-graph-$($Matches[1])"; $script:originDirs+=$tdir
+        $line=@([IO.File]::ReadAllLines("$tdir/plan-1.txt") | Where-Object { $_ -like 'TEAM:*' })[0].Substring(6)
+        $shown=(OriginEvents $Matches[1])[0].team | ConvertTo-Json -Compress -Depth 4
+        if ($line -cne $shown) { throw "TEAM line and event team differ: $line / $shown" }
+        $line
+    }
+    $small=TeamOf $p
+    if ($small -cne '{"builder":{"scouts":0,"review":true},"tester":{"scouts":0,"review":true},"reviewer":{"scouts":0},"fixRounds":1,"maxCalls":0,"ownerReview":true,"size":"small","teamReason":"","source":"default"}') { throw "Standard default team wrong: $small" }
+    $p.graph='investigate-first'
+    if ((TeamOf $p) -notmatch '^\{"builder":\{"scouts":1,"review":true\},"tester":\{"scouts":1,"review":true\},"reviewer":\{"scouts":0\},"fixRounds":1,.*"size":"medium","teamReason":"","source":"default"\}$') { throw 'Investigate-first default is not medium' }
+    $p.graph='standard'; $p.size='large'; $p.teamReason='Twenty files.'; $p.team=[ordered]@{tester=[ordered]@{review=$false};maxCalls=40}
+    if ((TeamOf $p) -cne '{"builder":{"scouts":2,"review":true},"tester":{"scouts":2,"review":false},"reviewer":{"scouts":1},"fixRounds":2,"maxCalls":40,"ownerReview":true,"size":"large","teamReason":"Twenty files.","source":"proposal"}') { throw 'Partial team not filled from the large row' }
+    foreach ($bad in @(@{size='huge'},@{teamReason=('x'*201)},@{teamReason="one`nTEAM: {}"},@{team=[ordered]@{builder=[ordered]@{scouts=6}}},@{team=[ordered]@{fixRounds=3}},@{team=[ordered]@{maxCalls=3}})) {
+        $q=$p.Clone(); $q.Remove('team'); $q.Remove('teamReason'); foreach ($k in $bad.Keys) { $q[$k]=$bad[$k] }
+        [IO.File]::WriteAllText($file,($q|ConvertTo-Json -Depth 5))
+        try { & $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser; throw "INVALID TEAM ACCEPTED: $($bad.Keys)" } catch { if ($_ -match 'INVALID TEAM') {throw} }
+    }
+    foreach ($k in 'size','teamReason','team') { $p.Remove($k) }
     # The runner itself must refuse a plan its live session never approved, a replay, or another task.
     $live=Join-Path ([IO.Path]::GetTempPath()) ('vibe-graph-'+[guid]::NewGuid().ToString('N'))
     $sessionDir2=$live

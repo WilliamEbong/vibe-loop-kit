@@ -1,0 +1,736 @@
+[
+  {
+    "id": "content-calendar-from-source",
+    "title": "Content calendar from source material",
+    "when": "Turn a set of approved source material into a dated posting calendar with one clear idea per slot. Use when: You have a backlog of articles, notes, talks or product updates and need a few weeks of planned posts across channels.",
+    "skip": "Skip if you post fewer than once a week or already have a calendar; just draft the next post.",
+    "input": "Approved source documents, channel list with posting cadence, blackout dates, campaign dates and any brand guide.",
+    "steps": [
+      "Source map — list each source item, its core claim and which channels it suits; mark items that need fresh permission.",
+      "Calendar draft — one row per slot: date, channel, idea, source reference, format and owner; no slot without a source.",
+      "Coverage check — every slot traces to a source, cadence matches the channel list, no blackout date is used, no idea repeats inside the repeat window.",
+      "Editorial review — balance across themes and channels; flag thin weeks and over-reliance on one source."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A calendar table (CSV or Markdown) with date, channel, idea, source link, format and status=draft for every slot. The owner reviews: The calendar table and the tester's rule report showing zero failing rows.",
+    "check": "Every row cites a supplied source; no row falls on a blackout date; each channel matches its stated cadence; no idea repeats within the repeat window.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Editorial_calendar"
+    ],
+    "team": {
+      "size": "small",
+      "why": "One table from known sources; the checks are counting rules, so little lookup is needed.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "pull the core claim and date limits from each source item; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count calendar slots the owner dropped or rewrote before posting.",
+      "change": "If the same kind of slot is dropped twice, add a narrow rule (for example a minimum gap between promo posts).",
+      "stop": "A one-off campaign calendar records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The inputs are all supplied and the rules are mechanical, so calendar and checks can be built at the same time."
+      },
+      {
+        "owner": "planner",
+        "name": "scheduler export",
+        "instruction": "Proposed, not run by the host: Export the calendar to a scheduling tool format for the owner to import."
+      }
+    ],
+    "next": [
+      {
+        "to": "long-piece-to-platform-posts",
+        "when": "A calendar slot needs a long piece turned into platform posts"
+      },
+      {
+        "to": "brand-voice-claims-check",
+        "when": "Drafts contain claims, numbers, comparisons or paid content"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Build a dated posting calendar from the supplied sources only.",
+        "format": "One table row per slot: date, channel, idea (one sentence), source reference, format, status=draft.",
+        "tools": "Supplied sources, channel cadence list, blackout dates.",
+        "notCover": "Writing the posts themselves; inventing topics without a source; scheduling anything in a tool. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove the calendar obeys the cadence, blackout and source rules.",
+        "format": "A short script or checklist run that lists every failing row with the rule it breaks. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "The calendar file and the input lists.",
+        "notCover": "Judging whether ideas are good; editing the calendar. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Judge editorial balance and say what to change.",
+        "format": "Findings as row:problem:suggested change, then a pass or fail line.",
+        "tools": "Calendar, sources, brand guide.",
+        "notCover": "Rewriting the calendar; adding new sources. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "long-piece-to-platform-posts",
+    "title": "One long piece into platform-specific posts",
+    "when": "Rewrite one approved long piece (article, talk, report) into posts that fit each platform's length and format. Use when: A long piece is approved and you want native versions for several platforms rather than one pasted link.",
+    "skip": "Skip for a single platform or a short piece; edit one post by hand.",
+    "input": "The approved long piece, target platforms with their length and media limits, brand guide, links to use.",
+    "steps": [
+      "Platform drafts — one post per platform within its character, line-break and media limits, each keeping the piece's main claim.",
+      "Limit and fidelity check — lengths, link placement and hashtags per platform; every factual sentence traceable to the long piece.",
+      "Meaning review — no post overstates, drops a key caveat, or changes the piece's conclusion."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A set of draft posts, one file or section per platform, each with character count and the source passage it relies on. The owner reviews: The drafts side by side with their source passages and the limit table.",
+    "check": "Each draft is within its platform limit; every factual claim maps to a passage in the long piece; no caveat present in the source is dropped from a claim that depends on it.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://www.w3.org/WAI/tips/writing/"
+    ],
+    "team": {
+      "size": "small",
+      "why": "One source, a handful of outputs; the risk is meaning drift, so the reviewer carries the weight.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "read the owner-supplied platform limits list for each named platform; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count drafts the owner rewrote for meaning, not style.",
+      "change": "If meaning drift repeats on one platform, add a required caveat line for that platform.",
+      "stop": "A single piece with no rewrites records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The limits check and the fidelity check need the drafts to exist first."
+      },
+      {
+        "owner": "planner",
+        "name": "platform limit lookup",
+        "instruction": "Proposed, not run by the host: Confirm current character and media limits per platform."
+      }
+    ],
+    "next": [
+      {
+        "to": "hook-caption-variants",
+        "when": "One post matters enough to test its opening and caption"
+      },
+      {
+        "to": "post-accessibility-check",
+        "when": "Drafts include images, graphics or video"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Write one native post per platform from the long piece.",
+        "format": "Per platform: post text, character count, the quoted source passage it uses.",
+        "tools": "The long piece, platform limits, brand guide.",
+        "notCover": "Adding facts not in the piece; posting or scheduling. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Check limits and trace every claim.",
+        "format": "Table: platform, length vs limit, claims without a source passage.",
+        "tools": "Drafts, long piece, platform limits.",
+        "notCover": "Rewriting drafts; judging tone. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Confirm no post changes what the piece means.",
+        "format": "Findings per post, then pass or fail.",
+        "tools": "Drafts and the long piece.",
+        "notCover": "Style preferences that do not affect meaning. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "hook-caption-variants",
+    "title": "Hook and caption variants scored against a rubric",
+    "when": "Produce several opening hooks and captions for one post and score them against an agreed rubric so the owner picks with reasons. Use when: A post matters enough to test wording, and you can name what a good hook must do.",
+    "skip": "Skip for routine posts; one good draft is enough.",
+    "input": "The post topic or draft, audience, rubric (for example clarity, specificity, accuracy, brand fit), banned phrases.",
+    "steps": [
+      "Rubric lock — fix the rubric and scoring scale before any variant is written.",
+      "Variants — write 5 to 8 hooks and captions that differ in approach, not just word swaps; variants.md holds numbered variants only, and the approach for each number goes in a separate key file outside the tester paths.",
+      "Blind scoring — score each variant against the locked rubric without knowing which approach it used; flag banned phrases.",
+      "Pick shortlist — rank the top three with the rubric reasons and any accuracy risk."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A table of variants with rubric scores, flags and a ranked shortlist of three with reasons. The owner reviews: The locked rubric, the blind score table and the three-variant shortlist.",
+    "check": "The rubric is recorded before variants; at least five variants differ in approach; every score cites a rubric line; no shortlisted variant contains a banned phrase or an unsupported claim.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/A/B_testing"
+    ],
+    "team": {
+      "size": "small",
+      "why": "Short texts, but scoring must be independent of writing, so the tester works blind.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Compare the owner's pick and, if later posted, its results with the rubric rank.",
+      "change": "If the rubric repeatedly ranks the owner's pick low, propose one rubric line change.",
+      "stop": "One test with no posted result records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The planner locks the rubric before writing starts; the tester then scores the finished variants blind, so scoring needs the variants first."
+      },
+      {
+        "owner": "planner",
+        "name": "platform A/B test",
+        "instruction": "Proposed, not run by the host: Run a live split test of two shortlisted variants, if the owner chooses to."
+      }
+    ],
+    "next": [
+      {
+        "to": "post-performance-review",
+        "when": "The chosen variant has been posted and a cycle of results exists"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Write varied hooks and captions for one post.",
+        "format": "variants.md: numbered variant and caption only; key file: number to approach label.",
+        "tools": "Post draft, audience note, banned phrases.",
+        "notCover": "Scoring your own variants; claims beyond the post draft. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Score each variant against the locked rubric.",
+        "format": "Table: variant id, score per rubric line, flags.",
+        "tools": "Rubric and variants.md only; never the key file.",
+        "notCover": "Writing new variants. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Rank a shortlist and name the risks.",
+        "format": "Top three with reasons, then any accuracy or brand risk.",
+        "tools": "Scores, variants, post draft.",
+        "notCover": "Changing the rubric after scoring. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "comment-dm-triage",
+    "title": "Comment and message triage into reply drafts",
+    "when": "Sort a batch of public comments and direct messages by what they need and draft replies for the owner to approve. Use when: A batch of comments or messages has built up and you need to answer the ones that matter first.",
+    "skip": "Skip for a handful of messages; reply directly.",
+    "input": "An exported batch of comments and messages (with personal details removed where possible), reply guidelines, escalation rules, FAQ.",
+    "steps": [
+      "Triage — label each item: question, complaint, praise, sales lead, abuse or spam, safety or legal; set priority.",
+      "Reply drafts — draft replies only for items the rules say to answer, using the FAQ; leave escalations unanswered with a note.",
+      "Rule check — every safety or legal item is escalated, not answered; no reply promises refunds, dates or prices outside the guidelines; no personal data repeated back.",
+      "Tone and accuracy — replies are polite, correct per FAQ, and match the brand guide."
+    ],
+    "owners": [
+      "builder",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A triage table (item id, label, priority, action) and a reply draft file keyed by item id, all marked draft. The owner reviews: The triage table, the escalation list and the reply drafts with the tester's zero-violation report.",
+    "check": "Every item has one label and an action; every safety or legal item is marked escalate with no draft; no draft contains a commitment outside the guidelines or repeats personal data.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Customer_service"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Many short items with mixed risk; the builder needs help classifying and the tester guards escalations.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "classify a slice of the batch by label and priority; do not cover writing the deliverable",
+          "match questions to FAQ answers; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count drafts the owner changed and items they relabelled.",
+      "change": "If one label is often wrong, add an example to the triage rules.",
+      "stop": "A small batch with no changes records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The rule checks run on the finished triage table and drafts."
+      },
+      {
+        "owner": "planner",
+        "name": "inbox export",
+        "instruction": "Proposed, not run by the host: Export comments and messages from the platform for the batch."
+      },
+      {
+        "owner": "planner",
+        "name": "reply sender",
+        "instruction": "Proposed, not run by the host: Post approved replies; only the owner may run it."
+      }
+    ],
+    "next": [
+      {
+        "to": "customer-feedback-synthesis",
+        "when": "The same complaint or question keeps appearing in the batch"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Label every item and draft allowed replies.",
+        "format": "Triage table plus reply drafts keyed by item id, status=draft.",
+        "tools": "The exported batch, guidelines, FAQ, escalation rules.",
+        "notCover": "Answering escalations; promising anything not in the guidelines. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove escalation and commitment rules hold.",
+        "format": "List of violations by item id with the rule broken.",
+        "tools": "Triage table, drafts, rules.",
+        "notCover": "Rewriting replies. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Check tone and factual accuracy of drafts.",
+        "format": "Per-draft notes, then pass or fail.",
+        "tools": "Drafts, FAQ, brand guide.",
+        "notCover": "Changing labels the tester already verified. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "post-performance-review",
+    "title": "Past post performance into next-cycle hypotheses",
+    "when": "Read exported post metrics, separate signal from noise, and propose a few testable changes for the next cycle. Use when: You have at least a month of exported post data and want to decide what to change next.",
+    "skip": "Skip with fewer than about 20 posts or when nothing will change next cycle.",
+    "input": "Exported post metrics (reach, engagement, clicks, follows) with post date, format, topic and channel; any known outages or paid boosts.",
+    "steps": [
+      "Question framing — fix the comparison groups (format, topic, time) and the metric before looking at results.",
+      "Analysis — rates per group with counts, excluding boosted posts or marking them; note follower growth over the period.",
+      "Sanity checks — totals reconcile with the export; small groups flagged; rates use the right denominator.",
+      "Hypotheses — at most three changes, each with the evidence, the expected effect and how the next cycle will tell."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A short report: group table with counts and rates, flagged small groups, and up to three hypotheses with a test for each. The owner reviews: The reconciled group table and the three hypotheses with their tests.",
+    "check": "Group totals equal export totals; every rate shows its count; groups under the stated minimum are flagged, not ranked; each hypothesis names a measurable outcome for next cycle.",
+    "route": "investigate-first",
+    "workOrder": "test-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Social_media_measurement"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Messy exports and small groups; denominators must be checked before conclusions.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "confirm each platform's metric definitions in the export; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "reconcile export totals; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 1,
+        "focus": [
+          "find a counterexample post for each hypothesis; do not cover rewriting the work"
+        ]
+      }
+    },
+    "feedback": {
+      "measure": "Next cycle, check whether each hypothesis held.",
+      "change": "If a hypothesis type keeps failing, raise the minimum group size.",
+      "stop": "With no next-cycle data, record no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Exports differ by platform, so an investigator first confirms metric definitions before any comparison."
+      },
+      {
+        "owner": "planner",
+        "name": "analytics export",
+        "instruction": "Proposed, not run by the host: Download post metrics from each platform."
+      }
+    ],
+    "next": [
+      {
+        "to": "content-calendar-from-source",
+        "when": "Hypotheses or trends should shape the next calendar"
+      },
+      {
+        "to": "hook-caption-variants",
+        "when": "One post matters enough to test its opening and caption"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Compute per-group rates from the export.",
+        "format": "Table: group, posts, metric total, rate, flag.",
+        "tools": "Exported metrics and the framing note.",
+        "notCover": "Picking winners; changing the framing after seeing results."
+      },
+      "tester": {
+        "objective": "Prove the numbers reconcile.",
+        "format": "Reconciliation lines and a list of small groups. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Export and analysis table.",
+        "notCover": "Interpreting results."
+      },
+      "reviewer": {
+        "objective": "Turn evidence into at most three testable changes.",
+        "format": "Hypothesis, evidence, expected effect, next-cycle test.",
+        "tools": "Report and table.",
+        "notCover": "Claims of cause from a single cycle."
+      }
+    }
+  },
+  {
+    "id": "trend-competitor-scan",
+    "title": "Trend and competitor scan with sources",
+    "when": "Collect what peers and the wider field posted recently, with links and dates, and say what is worth responding to. Use when: Before planning a new cycle or when a topic is moving fast in your field.",
+    "skip": "Skip if you will not change plans based on the result.",
+    "input": "Captures the owner supplies: saved or exported posts and articles from the named accounts and sites, each with its link and date, plus the account list, topics of interest and the date window. Workers read only these files and have no web access.",
+    "steps": [
+      "Scope — fix accounts, topics and the date window; say what counts as a trend (for example three or more independent sources).",
+      "Collection — from the supplied captures, record each relevant post or article with link, date, account and a one-line summary; no paraphrase without a link.",
+      "Source check — every row matches a supplied capture with its link and a date inside the window; duplicates removed; trends meet the source threshold.",
+      "So-what — which trends fit your audience and brand, which to ignore, and why."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A sourced table of items and a short list of trends, each with supporting links and a respond or ignore recommendation. The owner reviews: The sourced item table and the respond or ignore list.",
+    "check": "Every item has a link and a date inside the window; every listed trend cites at least the stated number of independent sources.",
+    "route": "investigate-first",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Competitive_intelligence"
+    ],
+    "team": {
+      "size": "research",
+      "why": "Wide reading across many accounts; helpers split the sources and the reviewer checks fit.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 4,
+        "review": true,
+        "focus": [
+          "read the supplied captures from competitor accounts; do not cover writing the deliverable",
+          "read the supplied topic-search captures; do not cover writing the deliverable",
+          "read the supplied industry news captures; do not cover writing the deliverable",
+          "list each capture's link and date; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "match each row to its supplied capture and date; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 1,
+        "focus": [
+          "check fit against the brand guide; do not cover rewriting the work"
+        ]
+      }
+    },
+    "feedback": {
+      "measure": "Count trends the owner acted on.",
+      "change": "If ignored trends dominate, narrow the topic list.",
+      "stop": "A one-off scan records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Most of the work is gathering, so an investigator scopes sources before the builder collects."
+      },
+      {
+        "owner": "planner",
+        "name": "web search",
+        "instruction": "Proposed, not run by the host: The owner or host collects public posts and articles in the window and saves them as captures."
+      },
+      {
+        "owner": "planner",
+        "name": "link checker",
+        "instruction": "Proposed, not run by the host: Confirm each link still resolves before the owner acts on a trend."
+      }
+    ],
+    "next": [
+      {
+        "to": "content-calendar-from-source",
+        "when": "Hypotheses or trends should shape the next calendar"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Collect relevant items in the window from the supplied captures.",
+        "format": "Table: link, date, account, one-line summary, topic.",
+        "tools": "The supplied captures and the scope note only; no web access.",
+        "notCover": "Fetching anything live; copying whole posts; engaging with any post."
+      },
+      "tester": {
+        "objective": "Verify each row against its capture, its date and the trend threshold.",
+        "format": "List of failing rows and trends below threshold.",
+        "tools": "The table and the supplied captures.",
+        "notCover": "Judging relevance; fetching links."
+      },
+      "reviewer": {
+        "objective": "Say which trends matter and why.",
+        "format": "Trend, sources, respond or ignore, reason.",
+        "tools": "Table, brand guide.",
+        "notCover": "Planning the posts themselves."
+      }
+    }
+  },
+  {
+    "id": "brand-voice-claims-check",
+    "title": "Brand voice and claims check before posting",
+    "when": "Check a set of draft posts against the brand guide and for claims that need evidence or a disclosure before the owner posts them. Use when: Drafts are ready and include product claims, numbers, comparisons, testimonials or paid partnerships.",
+    "skip": "Skip for purely personal or factual announcements with no claims.",
+    "input": "Draft posts, brand guide, approved claims list with evidence, disclosure rules (for example for sponsored content).",
+    "steps": [
+      "Claim extraction — list every claim, number, comparison and endorsement in each draft.",
+      "Evidence match — each claim matched to the approved list or marked unsupported; sponsored or affiliate posts carry the required disclosure.",
+      "Voice and risk — tone against the brand guide; unsupported claims get a softer wording or removal suggestion."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "Per draft: claims table (claim, evidence or unsupported, disclosure needed), voice notes and suggested edits. The owner reviews: The claims table per draft with evidence links and disclosure flags.",
+    "check": "Every claim in every draft appears in the table; no claim is marked supported without an evidence entry; every paid or affiliate draft has a disclosure flag.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Influencer_marketing",
+      "https://www.asa.org.uk/codes-and-rulings/advertising-codes/non-broadcast-code.html"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Claims are easy to miss and costly when wrong; two reviews and a careful tester.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "extract numbers and comparisons; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "match claims to the approved evidence list; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count claims the owner removed that the check passed.",
+      "change": "If misses recur for a claim type, add it to the extraction list.",
+      "stop": "A clean batch records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Claims must be extracted before they can be checked. Regulated-topic questions go to the owner's own adviser, outside the run."
+      }
+    ],
+    "next": [
+      {
+        "to": "post-accessibility-check",
+        "when": "Drafts include images, graphics or video"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Extract every claim from the drafts.",
+        "format": "Table per draft: claim text, type, location.",
+        "tools": "Draft posts.",
+        "notCover": "Judging whether claims are true. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Match claims to evidence and disclosure rules.",
+        "format": "Table: claim, evidence id or unsupported, disclosure needed yes or no.",
+        "tools": "Claims table, approved claims list, disclosure rules.",
+        "notCover": "Legal advice; rewriting drafts. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Check voice and suggest safer wording.",
+        "format": "Per draft: voice notes and suggested edits.",
+        "tools": "Drafts, brand guide, claims table.",
+        "notCover": "Approving posts for publication. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "post-accessibility-check",
+    "title": "Post image, video and caption accessibility check",
+    "when": "Check post images, graphics and captions for alt text, readable contrast, legible text size and accessible hashtags before posting. Use when: Posts include images, text-on-image graphics, video or many hashtags.",
+    "skip": "Skip for text-only posts.",
+    "input": "Draft posts with a short owner-written description of each image and video (workers cannot see media), existing alt text and captions, the measured foreground and background hex colours of each text-on-image area and the rendered text size at the platform display width (for example from a colour picker).",
+    "steps": [
+      "Alt text and captions — write or improve alt text for each image from the image descriptions the owner wrote; add camel-case to multi-word hashtags; note where video needs captions.",
+      "Measurements — contrast ratio of text on images, smallest text size at the platform's display width, alt text present and under platform limits.",
+      "Reader check — alt text describes what matters for the post, not decoration; no important text exists only inside an image."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "Per post: alt text, fixed hashtags, contrast and size measurements, and a list of images to redesign. The owner reviews: The per-image table of alt text, contrast ratio and text size.",
+    "check": "Every image has alt text within limits; every text-on-image area has a measured contrast ratio with failures under 4.5:1 listed; every multi-word hashtag is camel-case.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://www.w3.org/WAI/tutorials/images/",
+      "https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html"
+    ],
+    "team": {
+      "size": "small",
+      "why": "Few files; measurement is mechanical, so the tester has a helper for contrast and the builder works alone.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "compute contrast from the supplied hex colour pairs; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count images redesigned after the check.",
+      "change": "If one template keeps failing contrast, propose a template fix.",
+      "stop": "A clean batch records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Writing alt text and measuring contrast are independent jobs on the same files."
+      },
+      {
+        "owner": "planner",
+        "name": "contrast checker",
+        "instruction": "Proposed, not run by the host: Compute contrast ratios from sampled colours."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Write alt text and fix hashtags.",
+        "format": "Per post: alt text per image, fixed hashtag list, video caption note.",
+        "tools": "Draft posts and media files.",
+        "notCover": "Redesigning images. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Measure contrast and text size and confirm alt text.",
+        "format": "Table: image, contrast ratio, min text size, alt length, pass or fail. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Media files, alt text, platform display width.",
+        "notCover": "Writing alt text. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Judge whether alt text serves a reader who cannot see the image.",
+        "format": "Notes per image, then pass or fail.",
+        "tools": "Posts, alt text, images.",
+        "notCover": "Visual taste. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  }
+]

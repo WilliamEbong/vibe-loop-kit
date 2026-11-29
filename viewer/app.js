@@ -61,8 +61,10 @@ function model(events) {
     if ((e.kind === 'working' || e.kind === 'done') && LABEL[lead] && (e.process === 'subagent' || e.process === 'review')) {
       if (e.process === 'subagent') {
         const S = M.scouts[lead] = M.scouts[lead] || []; let sc = S.find(x => x.id === r)
-        if (!sc) S.push(sc = { id: r, n: S.length + 1, model: '', text: '' })
-        sc.status = e.kind === 'working' ? 'working' : 'done'; if (e.model) sc.model = String(e.model); if (text && e.kind === 'working') sc.text = text
+        if (!sc) S.push(sc = { id: r, n: S.length + 1, model: '', text: '', result: '' })
+        sc.status = e.kind === 'working' ? 'working' : /^(failed|error|stop)$/i.test(e.status || '') ? 'failed' : 'done'; if (e.model) sc.model = String(e.model)
+        if (text && e.kind === 'working') sc.text = text
+        if (e.kind === 'done') { const t = /^Completed in (\d+(?:\.\d+)?)\s*s\.?$/i.exec(text); sc.took = t ? +t[1] : 0; sc.result = t ? '' : text }
         rec(lead, 'scout', `Scout ${sc.n} ${e.kind === 'working' ? 'started' : 'finished'}. ${text}`, e.kind === 'done')
       } else {
         const v = M.peer[lead] = M.peer[lead] || { fixes: 0, status: '', text: '' }
@@ -77,7 +79,7 @@ function model(events) {
     switch (e.kind) {
       case 'proposal':
         // a proposal after an ended run (the owner sent it back) starts a new planning round
-        if (M.outcome) { M.outcome = null; M.started = false; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {}; M.endReview = '' }
+        if (M.outcome) { M.outcome = null; M.started = false; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {}; M.endReview = ''; M.scouts = {}; M.peer = {} }
         latest = e; M.proposals.push(e); rec('planner', 'revision', 'Revision ' + e.revision + ' proposed', true)
         break
       case 'approved': approved = e; rec('planner', 'approval', 'Revision ' + e.revision + ' approved', false); break
@@ -225,6 +227,8 @@ function model(events) {
   const prev = M.proposals[M.proposals.length - 2]
   M.revisionChanges = latest && prev ? Object.keys(FIELDS).filter(k => JSON.stringify(prev[k]) !== JSON.stringify(latest[k])).map(k => FIELDS[k]) : null
   // ambition (A10) is part of what the owner approves: name which parts of it changed
+  // contract A17: the team is part of what the owner approves; name each setting that changed
+  if (M.revisionChanges) M.revisionChanges.push(...teamChanges(prev, latest))
   if (M.revisionChanges) { const a0 = ambitionOf(prev.ambition) || {}, a1 = ambitionOf(latest.ambition) || {}, parts = ['lenses', 'why', 'expert', 'source', 'target', 'check', 'ladder'].filter(k => JSON.stringify(a0[k]) !== JSON.stringify(a1[k])).map(k => ({ why: 'reason', expert: 'expert', source: 'starting point' })[k] || k); if (parts.length) M.revisionChanges.push('ambition (' + parts.join(', ') + ')') }
   // Plan origin (contract A1), with the reason-prefix fallback for older proposals.
   if (latest) {
@@ -240,6 +244,16 @@ function model(events) {
     M.lessonsUsed = []; for (const pr of M.proposals) for (const l of Array.isArray(pr.lessonsUsed) ? pr.lessonsUsed : []) if (l && l.id && !M.lessonsUsed.some(x => x.id === String(l.id))) M.lessonsUsed.push({ id: String(l.id), store: l.store === 'global' ? 'global' : 'project', text: String(l.text || '').slice(0, 300) })
     M.ownerFix = latest.ownerFix && typeof latest.ownerFix === 'object' ? latest.ownerFix : null
     M.ambition = ambitionOf(latest.ambition)
+    // contract A17: the plan's team. Each helper it plans sits on its lead's orbit before it runs; the run's own
+    // <lead>-scout-N events take its place. A lead with its own review shows its gate, planned until that review runs.
+    M.team = latest.team && typeof latest.team === 'object' ? latest.team : null
+    if (M.team) for (const lead of ['builder', 'tester', 'reviewer']) {
+      const t = M.team[lead] && typeof M.team[lead] === 'object' ? M.team[lead] : {}, n = Math.min(5, Math.max(0, Math.floor(+t.scouts) || 0)), S = M.scouts[lead] || []
+      for (let k = 1; k <= n; k++) if (!S.some(x => x.id === lead + '-scout-' + k)) S.push({ id: lead + '-scout-' + k, n: k, status: 'planned', model: '', text: '', result: '' })
+      S.forEach(x => { const m = /-scout-(\d+)$/.exec(x.id); if (m) x.n = +m[1] }); S.sort((a, b) => a.n - b.n)
+      if (S.length) M.scouts[lead] = S
+      if (t.review === true && lead !== 'reviewer' && !M.peer[lead]) M.peer[lead] = { fixes: 0, status: 'planned', text: '' }
+    }
   }
   M.revision = (route && route.revision) || (approved && approved.revision) || (latest && latest.revision) || 0
   const cur = M.status.you
@@ -262,7 +276,7 @@ const LENS = { altitude: 'Altitude', depth: 'Depth', range: 'Range' }
 function ambitionOf(a) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) return null
   // invisible characters (zero-width, byte-order mark) do not count as text
-  const str = v => typeof v === 'string' ? v.replace(/[​-‍⁠﻿]/g, '').trim().slice(0, 300) : ''
+  const str = v => typeof v === 'string' ? v.replace(/[\u200b-\u200d\u2060\ufeff]/g, '').trim().slice(0, 300) : ''
   const A = { lenses: Array.isArray(a.lenses) ? [...new Set(a.lenses.filter(l => LENS[l]))].slice(0, 3) : [], ladder: Array.isArray(a.ladder) ? a.ladder.slice(0, 3).map(str) : [] }   // positions kept: rung 1 is ladder[0] whatever its text
   for (const k of ['why', 'expert', 'source', 'target', 'check']) A[k] = str(a[k])
   return A.lenses.length || A.ladder.some(Boolean) || ['why', 'expert', 'source', 'target', 'check'].some(k => A[k]) ? A : null
@@ -281,17 +295,46 @@ function ambitionRail(A) {
   return out
 }
 
-// ---------- scouts around their lead (contract A15) ----------
-function scoutSpots(L, r, n) {
-  const p = L.pos[r], d = Math.max(L.rad(r), L.below(r)) + 13, side = L.side(r)
-  const pts = L.M.edges.filter(e => e[0] === r || e[1] === r).flatMap(e => { const S = routeEdge(L, e); return Array.from({ length: 30 }, (_, i) => pathAt(S, i / 29)) })
-  const cand = Array.from({ length: 24 }, (_, i) => { const a = i * Math.PI / 12, x = Math.sin(a) * d, y = -Math.cos(a) * d
-    const label = side === 'below' ? y > 2 : side === 'above' ? y < -2 : side === 'right' ? x > 2 && y > -14 : x < -2 && y > -14
-    return { a, x, y, score: label ? -1 : Math.min(...pts.map(q => Math.hypot(p.x + x - q.x, p.y + y - q.y)), 99) } })
-  const out = []
-  for (const c of cand.filter(c => c.score >= 0).sort((u, v) => v.score - u.score)) { if (out.length >= n) break; if (out.every(o => Math.abs(Math.atan2(Math.sin(o.a - c.a), Math.cos(o.a - c.a))) >= Math.PI / 6)) out.push(c) }
-  return out.map(c => ({ x: c.x, y: c.y }))
+// which team settings differ between two proposals, in plain words (contract A17)
+const TEAMKEYS = [['builder', 'scouts', 'builder helpers'], ['builder', 'review', "builder's review"], ['tester', 'scouts', 'tester helpers'], ['tester', 'review', "tester's review"], ['reviewer', 'scouts', 'reviewer helpers'], [null, 'fixRounds', 'fix rounds'], [null, 'ownerReview', 'your review'], [null, 'size', 'size'], [null, 'teamReason', 'team reason']]
+function teamChanges(a, b) {
+  const T = p => (p && p.team && typeof p.team === 'object' ? p.team : {}), v = (p, l, k) => { const t = T(p); return l ? (t[l] || {})[k] : k === 'teamReason' ? t.teamReason || p.teamReason || '' : t[k] }
+  const parts = TEAMKEYS.filter(([l, k]) => JSON.stringify(v(a, l, k)) !== JSON.stringify(v(b, l, k))).map(x => x[2])
+  return parts.length ? ['team (' + parts.join(', ') + ')'] : []
 }
+// what the approval rail says about the team (contract A17): the size in plain words, then one line per lead
+const SIZE = { small: 'Small: one file or one mechanical change', medium: 'Medium: a few files or steps', large: 'Large: many files or artifacts', research: 'Research: evidence to retrieve or many sources to read' }
+function teamRail(T, reason) {
+  if (!T || typeof T !== 'object') return null
+  const helpers = n => n ? n + (n === 1 ? ' helper' : ' helpers') : 'no helpers'
+  const leads = ['builder', 'tester', 'reviewer'].map(r => { const t = T[r] || {}, n = Math.max(0, Math.floor(+t.scouts) || 0); return { b: name(r), t: helpers(n) + (r === 'reviewer' ? ', then the overall review' : t.review === true ? ', and its own review' : ', no review of its own') } })
+  const f = Math.floor(+T.fixRounds) || 0
+  const lines = [...leads, { b: 'Fixes', t: f ? `up to ${f} ${f === 1 ? 'round' : 'rounds'} after a lead's review finds problems` : 'none after a lead\'s review' }]
+  if (typeof T.ownerReview === 'boolean') lines.push({ b: 'You', t: T.ownerReview ? 'review the result at the end' : 'not asked to review the result' })
+  const why = String(T.teamReason || reason || '').trim().slice(0, 200).replace(/[.\s]+$/, '')
+  return { size: SIZE[T.size] || '', from: T.source === 'proposal' ? 'Team set by this plan' : T.source === 'default' ? 'Team from the size default' : '', why, lines }
+}
+
+// ---------- a lead's helpers on an orbit (contract A15) ----------
+// Each real subagent call is a tiny point (4 to 5 px) on a circle round the lead. Several
+// share the circle evenly spaced, turned to sit as far as they can from the lead's own lines. A working
+// helper moves slowly round it (one turn in 30 s); a finished one rests in its slot; with reduced motion all
+// rest. The layout keeps labels and every other line outside the circle.
+const ORBIT_TURN = 30
+function orbitOf(L, r) {
+  const sc = L.M.scouts[r] || []; if (!sc.length) return null
+  const n = sc.length, R = L.orbitR(r), s = L.satS(r), p = L.pos[r]
+  const pts = L.M.edges.filter(e => e[0] === r || e[1] === r).flatMap(e => { const S = routeEdge(L, e), m = Math.ceil(pathLength(S) / 2); return Array.from({ length: m + 1 }, (_, i) => pathAt(S, i / m)) }).filter(q => Math.abs(Math.hypot(q.x - p.x, q.y - p.y) - R) < 12)
+  let phase = 0, best = -1
+  for (let i = 0; i < 72; i++) {
+    const ph = i / 72 * 2 * Math.PI / n
+    const score = Math.min(99, ...Array.from({ length: n }, (_, k) => { const a = ph + 2 * Math.PI * k / n, x = p.x + R * Math.sin(a), y = p.y - R * Math.cos(a); return Math.min(99, ...pts.map(q => Math.hypot(q.x - x, q.y - y))) }))
+    if (score > best + .01) { best = score; phase = ph }
+  }
+  return { lead: r, R, s, n, phase, sc, clear: best }
+}
+const satAngle = (o, k, sec, still) => o.phase + 2 * Math.PI * k / o.n + (o.sc[k].status === 'working' && !still ? sec * 2 * Math.PI / ORBIT_TURN : 0)
+const satAt = (o, k, sec, still) => { const a = satAngle(o, k, sec, still); return { x: o.R * Math.sin(a), y: -o.R * Math.cos(a) } }
 
 // ---------- the session in plain words (contracts A13 and A14) ----------
 const LOGKIND = { plan: 'Plan', decision: 'Decision', done: 'Done', failed: 'Failed', tried: 'Tried', blocker: 'Blocked', held: 'Waits for you', resume: 'Resumed' }
@@ -340,6 +383,11 @@ function layoutGraph(M, W, stacked, room) {
   // how far the symbol reaches from its centre along the edge direction (x wide, y stacked) and below it
   const reach = r => { const t = ty(r).sym, q = rad(r); return t === 'capsule' ? q * 1.3 : t === 'gate' ? (stacked ? q + 2 : 3.5) : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * 1.1 : q }
   const below = r => { const t = ty(r).sym, q = rad(r); return t === 'capsule' ? q * .75 : t === 'gate' ? q + 2 : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * .65 : q }
+  // a lead with helpers keeps a clear ring for their orbit: just outside its working arc and focus ring
+  const orbitR = r => (M.scouts[r] || []).length ? Math.max(rad(r), below(r)) + 21 : 0
+  const satS = r => 2.3   // a 4 to 5 px point: tiny, but seen in a still
+  const keep = r => Math.max(Math.max(rad(r), below(r)) + 12, orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
+  const labOff = r => Math.max(below(r) + 8, orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
   const symbol = r => { const t = ty(r).sym, q = rad(r); return t === 'hex' ? poly(6, q, Math.PI / 6) : t === 'diamond' ? poly(4, q * 1.2, 0) : t === 'tri' ? poly(3, q * 1.25, -Math.PI / 2) : t === 'oct' ? poly(8, q * 1.05, Math.PI / 8) : t === 'square' ? `M${-q * .88 + 1.2},${-q * .88}h${q * 1.76 - 2.4}a1.2,1.2 0 0 1 1.2,1.2v${q * 1.76 - 2.4}a1.2,1.2 0 0 1 -1.2,1.2h${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 -1.2,-1.2v${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 1.2,-1.2z` : t === 'gate' ? `M-3.5,${-q - 2}h7v${2 * q + 4}h-7z` : t === 'capsule' ? `M${-q * 1.3 + q * .75},${-q * .75}h${2 * q * 1.3 - q * 1.5}a${q * .75},${q * .75} 0 0 1 0,${q * 1.5}h${-(2 * q * 1.3 - q * 1.5)}a${q * .75},${q * .75} 0 0 1 0,${-q * 1.5}z` : `M${q},0A${q},${q} 0 1 1 ${-q},0A${q},${q} 0 1 1 ${q},0z` }
   const STEP = stacked ? 140 : Math.min(240, (W - 200) / Math.max(1, n - 1))
   const hasUpper = Object.values(row).some(v => v < 0), col = r => depth[r]
@@ -377,17 +425,17 @@ function layoutGraph(M, W, stacked, room) {
   const side = r => !stacked ? labSide[r] || 'below' : labSide[r] ? labSide[r] : row[r] < 0 ? 'left' : row[r] > 0 ? 'right' : !spineReturnEnd(r) && passing(r).includes(1) && !passing(r).includes(-1) ? 'left' : 'right'
   const labelWidth = r => !stacked ? Math.min(150, STEP - 16) : row[r] !== 0 ? W * .24 - rad(r) - 16 : cols[depth[r]].length > 1 || passing(r).includes(side(r) === 'right' ? 1 : -1) ? PITCH / 2 - rad(r) - 12 : W / 2 - rad(r) - 16
   // a side-branch label sits 4 px further out, clear of the return arrowheads that enter that branch from below
-  const gap = r => rad(r) + (stacked && row[r] !== 0 ? 14 : 10)
+  const gap = r => Math.max(rad(r) + (stacked && row[r] !== 0 ? 14 : 10), orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
   // a label's text block, estimated from its words (Node has no layout engine; the page checks the real boxes)
   const labBox = (r, at = pos) => {
     const lw = labelWidth(r), wd = roleWord(M, r) || '', wW = 6.7 * wd.length, nW = 8 * roleName(M, r).length
     const lines = Math.max(1, Math.ceil(wW / lw)) + (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length ? 1 : 0)
     const w = Math.min(lw, Math.max(nW, wW)), h = 19 + 17 * lines, p = at[r], sd = side(r)
-    if (sd === 'below') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y + below(r) + 8, y1: p.y + below(r) + 8 + h }
-    if (sd === 'above') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y - below(r) - 8 - h, y1: p.y - below(r) - 8 }
+    if (sd === 'below') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y + labOff(r), y1: p.y + labOff(r) + h }
+    if (sd === 'above') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y - labOff(r) - h, y1: p.y - labOff(r) }
     return sd === 'right' ? { x0: p.x + gap(r), x1: p.x + gap(r) + w, y0: p.y - 10, y1: p.y - 10 + h } : { x0: p.x - gap(r) - w, x1: p.x - gap(r), y0: p.y - 10, y1: p.y - 10 + h }
   }
-  const L = { M, W, stacked, depth, row, cols, pos, R, PITCH, STEP, height, last, T, side, labelWidth, gap, rad, reach, below, symbol, skipSide, lowBack, labBox, forced, above: () => false }
+  const L = { M, W, stacked, depth, row, cols, pos, R, PITCH, STEP, height, last, T, side, labelWidth, gap, rad, reach, below, symbol, skipSide, lowBack, labBox, forced, orbitR, satS, keep, labOff, above: () => false }
   // fit the bows once, shortest first so a longer one goes round the shorter ones; then make room for them
   const bows = M.edges.filter(([a, b]) => skipSide[a + '>' + b] || lowBack[a + '>' + b]).sort((x, y) => (span(x)[1] - span(x)[0]) - (span(y)[1] - span(y)[0]))
   // A label goes on the side of its role where no line runs through it: below (right when stacked) when that
@@ -395,7 +443,7 @@ function layoutGraph(M, W, stacked, room) {
   // relies on its knock-out. Skips and lower returns are fitted round the labels afterwards.
   const lines = M.edges.filter(([a, b]) => !skipSide[a + '>' + b] && !lowBack[a + '>' + b]).map(e => { const S = routeEdge(L, e); return { ends: [e[0], e[1]], Q: Array.from({ length: Math.ceil(pathLength(S) / 3) + 1 }, (_, j, n = Math.ceil(pathLength(S) / 3)) => pathAt(S, j / n)) } })
   const through = r => { const x = labBox(r); return lines.reduce((n, l) => n + l.Q.filter(q => !l.ends.some(o => Math.hypot(q.x - pos[o].x, q.y - pos[o].y) < rad(o) + 4) && q.x > x.x0 - 3 && q.x < x.x1 + 3 && q.y > x.y0 - 3 && q.y < x.y1 + 3).length, 0) }
-  const onDisc = r => { const x = labBox(r); return M.roles.some(o => o !== r && pos[o].x + rad(o) > x.x0 && pos[o].x - rad(o) < x.x1 && pos[o].y + rad(o) > x.y0 && pos[o].y - rad(o) < x.y1) }
+  const onDisc = r => { const x = labBox(r); return M.roles.some(o => o !== r && pos[o].x + keep(o) - 12 > x.x0 && pos[o].x - keep(o) + 12 < x.x1 && pos[o].y + keep(o) - 12 > x.y0 && pos[o].y - keep(o) + 12 < x.y1) }
   for (const r of M.roles) {
     const first = side(r), other = stacked ? (first === 'right' ? 'left' : 'right') : first === 'below' ? 'above' : 'below'
     const n1 = through(r)
@@ -457,7 +505,7 @@ function bowFit(L, e) {
     for (let i = 1; i < m; i++) {
       const q = cubicAt(S, i / m)
       if (near(q, P[a], L.rad(a) + 4) || near(q, P[b], L.rad(b) + 4)) continue
-      if (others.some(r => near(q, P[r], Math.max(L.rad(r), L.below(r)) + 12))) n += 3
+      if (others.some(r => near(q, P[r], L.keep(r)))) n += 3
       if (boxes.some(x => q.x > x.x0 && q.x < x.x1 && q.y > x.y0 && q.y < x.y1)) n++
       if (crowd(q)) n += 2
       if (st && (q.x < 8 || q.x > L.W - 8)) n += 3
@@ -501,7 +549,7 @@ function routeEdge(L, e, at = L.pos) {
   const lo = Math.min(col[a], col[b]), hi = Math.max(col[a], col[b]), passed = L.M.roles.filter(r => col[r] > lo && col[r] < hi && at[r])
   // a passed role that ends a shorter return inside this span keeps that arc's reach too, so the two nest
   const inner = r => Math.max(0, ...L.M.edges.filter(x => x !== e && col[x[0]] >= col[x[1]] && (x[0] === r || x[1] === r) && Math.min(col[x[0]], col[x[1]]) >= lo && Math.max(col[x[0]], col[x[1]]) <= hi).map(x => .75 * (48 + 16 * (Math.max(1, col[x[0]] - col[x[1]]) - 1)) + 10))
-  const g = r => Math.max(L.rad(r), L.below(r)) + 14 + inner(r)
+  const g = r => Math.max(Math.max(L.rad(r), L.below(r)) + 14 + inner(r), L.keep(r) + 2)
   const arc = k => stacked ? (x => [[A, { x, y: A.y }, { x, y: B.y }, B]])(sd < 0 ? Math.min(A.x, B.x) - k : Math.max(A.x, B.x) + k) : (y => [[A, { x: A.x, y }, { x: B.x, y }, B]])(sd < 0 ? Math.min(A.y, B.y) - k : Math.max(A.y, B.y) + k)
   // ... and every forward line inside its span (an arc encloses a fork rather than cutting through it).
   // The size is worked out once on the layout and kept while roles move, so a drag stays cheap.
@@ -609,7 +657,7 @@ function ctrl(s, a, b) {
 }
 const settled = s => s.held < 0 && s.N.every(d => Math.abs(d.x - d.hx) < .2 && Math.abs(d.y - d.hy) < .2 && Math.abs(d.vx) < .3 && Math.abs(d.vy) < .3)
 
-if (typeof module !== 'undefined') module.exports = { model, topology, layoutMode, ambitionRail, sessionView, scoutSpots, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
+if (typeof module !== 'undefined') module.exports = { model, topology, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, satAngle, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
 else (function () {
   const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg'
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
@@ -630,7 +678,7 @@ else (function () {
   // ---------- graph ----------
   // Colour has one rule: blue = planned or still to come, green = has happened, glowing white = now;
   // failed and stopped are plain white. Every state is also a different shape.
-  let pins = {}, breathers = [], sim = null, ups = [], words = [], liveEdge = false, last = 0, t0 = 0, idx = {}, L = null, wordsPlaced = false, moving = false
+  let pins = {}, breathers = [], orbiters = [], satNow = {}, sim = null, ups = [], words = [], liveEdge = false, last = 0, t0 = 0, idx = {}, L = null, wordsPlaced = false, moving = false
   const begun = () => M.records.some(x => x.role === 'planner') || M.status.planner === 'done'
   function drawGraph() {
     const svg = $('graph'), box = $('board'), narrow = stacked(), W = box.clientWidth
@@ -650,7 +698,7 @@ else (function () {
     sprite('light-white', '#ffffff'); for (const t of new Set(Object.values(TYPE).map(t => t.hue))) sprite('light-' + t.slice(1), t)
     const head = (id, cls, open) => { const m = el('marker', { id, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, markerUnits: 'userSpaceOnUse', orient: 'auto' }, defs); el('path', open ? { d: 'M2 1.8 L9 5 L2 8.2', class: 'head open ' + cls } : { d: 'M1 1.5 L10 5 L1 8.5z', class: 'head ' + cls }, m) }
     head('h-plan', 'plan', true)   // only planned returns carry a head; flow runs left to right
-    const gEdge = el('g', { class: 'edges' }, svg), gHalo = el('g', { class: 'halos' }, svg), gHub = el('g', {}, svg), gWord = el('g', { class: 'words' }, svg); breathers = []
+    const gEdge = el('g', { class: 'edges' }, svg), gHalo = el('g', { class: 'halos' }, svg), gHub = el('g', {}, svg), gWord = el('g', { class: 'words' }, svg); breathers = []; orbiters = []
     const drawEdge = (key, roles, state, geo, text, title, back, inner) => {
       // each edge carries its own casing, drawn just before its line: a later (more important) edge cuts a gap
       const g = el('g', { class: 'edge ' + state, 'data-edge': key, 'data-roles': roles }, gEdge), casing = el('path', { class: 'casing' }, g)
@@ -663,7 +711,7 @@ else (function () {
       const chev = back ? el('path', { class: 'chev ' + state }, g) : null
       const ea = key.split('>')[0], pv = !back && M.peer[ea] && peerEdge[ea] === key ? M.peer[ea] : null
       const gate = pv ? el('path', { class: 'peer-gate ' + pv.status }, g) : null
-      if (gate) el('title', {}, g, `Review of ${nm(ea)}'s work: ${pv.status === 'working' ? 'running' : pv.status === 'skipped' ? 'skipped, ' + pv.text : pv.status === 'findings' ? 'found problems' : 'passed'}${pv.fixes ? `; ${pv.fixes} fix ${pv.fixes === 1 ? 'round' : 'rounds'}` : ''}.`)
+      if (gate) el('title', {}, g, `Review of ${nm(ea)}'s work: ${pv.status === 'planned' ? 'planned' : pv.status === 'working' ? 'running' : pv.status === 'skipped' ? 'skipped, ' + pv.text : pv.status === 'findings' ? 'found problems' : 'passed'}${pv.fixes ? `; ${pv.fixes} fix ${pv.fixes === 1 ? 'round' : 'rounds'}` : ''}.`)
       const bead = state === 'live' ? el('circle', { class: 'bead', r: 10, fill: 'url(#light-white)' }, g) : null
       if (bead) liveEdge = true
       if (tag) words.push({ tag, geo, back, key })
@@ -734,8 +782,17 @@ else (function () {
       const lr = E + 9, loupe = el('g', { class: 'ring' }, g)
       el('circle', { r: lr }, loupe); el('path', { d: `M${-lr - 3},0h-6M${lr + 3},0h6M0,${-lr - 3}v-6M0,${lr + 3}v6`, class: 'ticks' }, loupe)
       if (halo && s === 'working') breathers.push({ halo, arc })
-      const sc = M.scouts[r] || []
-      if (sc.length) scoutSpots(L, r, sc.length).forEach((q, k) => { const c = el('g', { class: 'scout ' + sc[k].status, transform: `translate(${q.x} ${q.y})` }, g); el('circle', { r: 2.6 }, c); el('title', {}, c, `Scout ${sc[k].n}${sc[k].model ? ' (' + sc[k].model + ')' : ''}: ${sc[k].status === 'working' ? 'looking' : 'finished'}. ${sc[k].text}`) })
+      const o = orbitOf(L, r)
+      if (o) {
+        el('circle', { r: o.R, class: 'orbit' }, g)
+        o.sc.forEach((x, k) => {
+          const q = satAt(o, k, 0, true), key = 'scout:' + r + ':' + k, st = x.status === 'working' ? 'looking' : x.status === 'failed' ? 'failed' : x.status === 'planned' ? 'planned' : 'finished'
+          const c = el('g', { class: 'scout ' + x.status, tabindex: 0, role: 'button', 'data-scout': key, 'aria-label': `Scout ${x.n} of ${nm(r)}, ${st}. Press Enter for detail.`, transform: `translate(${q.x} ${q.y})` }, g)
+          el('circle', { r: o.s + 5, class: 'hit' }, c); if (x.status === 'working') el('circle', { r: o.s * 2.6, class: 'glow' }, c); el('circle', { r: o.s, class: 'sat' }, c)
+          if (x.status === 'failed') el('path', { d: `M${-o.s},${-o.s} L${o.s},${o.s} M${o.s},${-o.s} L${-o.s},${o.s}`, class: 'cross' }, c)
+          orbiters.push({ c, o, k, key, lead: r })
+        })
+      }
       // outputs and the model are in the reveal's meta line, not on the board
       const lab = el('div', { class: 'lab ' + s + (side === 'right' ? ' side' : side === 'left' ? ' side-left' : side === 'above' ? ' above' : ''), 'data-roles': r, 'data-owner': r }, $('labels'))
       el('b', {}, lab, nm(r)); el('span', {}, lab, word(r))
@@ -743,8 +800,8 @@ else (function () {
       lab.style.width = lw + 'px'
       ups.push((u, C) => {
         const p = C[r]; g.setAttribute('transform', `translate(${p.x} ${p.y})`); if (halo) { halo.setAttribute('cx', p.x); halo.setAttribute('cy', p.y) }
-        if (side === 'below') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y + Ey + 8) + 'px' }
-        else if (side === 'above') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y - Ey - 8) + 'px' }
+        if (side === 'below') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y + L.labOff(r)) + 'px' }
+        else if (side === 'above') { lab.style.left = (p.x - lw / 2) + 'px'; lab.style.top = (p.y - L.labOff(r)) + 'px' }
         else {
           // stacked: the label beside the node (outer side for branches)
           lab.style.left = (side === 'right' ? p.x + L.gap(r) : p.x - L.gap(r) - lw) + 'px'; lab.style.top = (p.y - 10) + 'px'
@@ -762,7 +819,8 @@ else (function () {
     const boxes = []
     document.querySelectorAll('#labels .lab b, #labels .lab span').forEach(t => { const rg = document.createRange(); rg.selectNodeContents(t); const r = rg.getBoundingClientRect(); boxes.push({ x0: r.left - b.left, y0: r.top - b.top, x1: r.right - b.left, y1: r.bottom - b.top }) })
     document.querySelectorAll('#graph .out, #graph .term').forEach(o => { const r = o.getBoundingClientRect(); boxes.push({ x0: r.left - b.left, y0: r.top - b.top, x1: r.right - b.left, y1: r.bottom - b.top }) })
-    for (const r of M.roles) { const q = Math.max(L.rad(r), L.below(r)) + 4; boxes.push({ x0: C[r].x - q, y0: C[r].y - q, x1: C[r].x + q, y1: C[r].y + q }) }
+    // a lead's helpers count as part of it: a word keeps off the whole orbit
+    for (const r of M.roles) { const q = Math.max(L.rad(r), L.below(r), L.orbitR(r) ? L.orbitR(r) + L.satS(r) : 0) + 4; boxes.push({ x0: C[r].x - q, y0: C[r].y - q, x1: C[r].x + q, y1: C[r].y + q }) }
     const placed = []
     // try the outside of the curve first (the side farther from the chord's midpoint), upward on a straight line
     const order = (S, u) => { const a = S[0][0], z = S[S.length - 1][3], mx = (a.x + z.x) / 2, my = (a.y + z.y) / 2, m = pathAt(S, u), c = pathAt(S, u + .01), dx = c.x - m.x, dy = c.y - m.y, l = Math.hypot(dx, dy) || 1, d1 = Math.hypot(m.x - dy / l * 9 - mx, m.y + dx / l * 9 - my), d2 = Math.hypot(m.x + dy / l * 9 - mx, m.y - dx / l * 9 - my); return Math.abs(d1 - d2) < 1 ? (dx / l > 0 ? [-1, 1] : [1, -1]) : d1 > d2 ? [1, -1] : [-1, 1] }
@@ -794,7 +852,9 @@ else (function () {
     const dt = Math.max(0, (now - last) / 1000); last = now
     const still = settled(sim)
     if (!still) { step(sim, dt); moving = true; wordsPlaced = false }
-    const beadOn = (liveEdge || breathers.length) && !reduce.matches
+    const turning = orbiters.some(s => s.o.sc[s.k].status === 'working'), beadOn = (liveEdge || breathers.length || turning) && !reduce.matches
+    const sec = (now - t0) / 1000, C0 = current()
+    for (const s of orbiters) { const q = satAt(s.o, s.k, sec, reduce.matches); s.c.setAttribute('transform', `translate(${q.x} ${q.y})`); satNow[s.key] = { x: C0[s.lead].x + q.x, y: C0[s.lead].y + q.y } }
     update(liveEdge && !reduce.matches ? ((now - t0) / 1600) % 1 : .62)
     for (const b of breathers) { b.halo.setAttribute('opacity', reduce.matches ? .34 : .34 + .08 * Math.sin((now - t0) / 1000 * 2 * Math.PI / 2.6)); if (b.arc) b.arc.setAttribute('transform', reduce.matches ? '' : `rotate(${((now - t0) / 3200 * 360) % 360})`) }
     if (still && moving) { moving = false; placeWords() }
@@ -805,8 +865,12 @@ else (function () {
 
   // ---------- hover reveal: follows the pointer, eased; never covers anything ----------
   let tipFor = null, tipGoal = null, tipAt = null, slot = null, viaKey = false
+  const scoutOf = k => { const [, lead, i] = k.split(':'); return { lead, x: (M.scouts[lead] || [])[+i] } }
+  const scoutWord = x => x.status === 'working' ? 'Looking' : x.status === 'failed' ? 'Failed' : x.status === 'planned' ? (M.outcome ? 'Not run' : 'Planned') : 'Finished'
   function fillTip(r) {
-    const t = $('tip'); t.replaceChildren(); el('b', {}, t, nm(r)); el('span', {}, t, word(r))
+    const t = $('tip'); t.replaceChildren()
+    if (r.startsWith('scout:')) { const { lead, x } = scoutOf(r); if (!x) return; el('b', {}, t, `Scout ${x.n} of ${nm(lead)}`); el('span', {}, t, scoutWord(x)); if (x.model) el('span', { class: 'meta' }, t, x.model); if (x.text) el('span', { class: 'brief' }, t, x.text); if (x.result) el('span', { class: 'brief' }, t, 'Found: ' + x.result); else if (x.took) el('span', { class: 'meta' }, t, `Took ${x.took} s; findings in the run's evidence folder`); return }
+ el('b', {}, t, nm(r)); el('span', {}, t, word(r))
     const brief = M.briefs[r] || (M.latest && M.latest[r]) || '', cap = stacked() ? 80 : 140, n = outputs(r).length
     const meta = [M.models[r], n ? n + (n === 1 ? ' output' : ' outputs') : ''].filter(Boolean).join(' · '); if (meta) el('span', { class: 'meta' }, t, meta)
     if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) M.lessonsUsed.forEach(l => el('span', { class: 'brief' }, t, l.id + ': ' + (l.text.length > 90 ? l.text.slice(0, l.text.lastIndexOf(' ', 90)) + ' …' : l.text)))
@@ -815,7 +879,7 @@ else (function () {
   function tipObstacles() {
     const b = $('board').getBoundingClientRect(), boxes = [], pts = []
     const rel = q => ({ x0: q.left - b.left - 6, y0: q.top - b.top - 6, x1: q.right - b.left + 6, y1: q.bottom - b.top + 6 })
-    document.querySelectorAll('#graph .hub .disc, #graph .scout, #graph .out, #graph .term, .edge-word').forEach(e => boxes.push(rel(e.getBoundingClientRect())))
+    document.querySelectorAll('#graph .hub .disc, #graph .scout .sat, #graph .out, #graph .term, .edge-word').forEach(e => boxes.push(rel(e.getBoundingClientRect())))
     document.querySelectorAll('#labels .lab b, #labels .lab span').forEach(t => { const rg = document.createRange(); rg.selectNodeContents(t); boxes.push(rel(rg.getBoundingClientRect())) })
     document.querySelectorAll('#graph .edge .line').forEach(p => {
       const n = p.getTotalLength(); for (let d = 0; d <= n; d += 5) pts.push(p.getPointAtLength(d))
@@ -827,7 +891,7 @@ else (function () {
   // the nearest clear spot around the pointer (or the role, for keyboard focus and reduced motion);
   // the previous slot is kept while it stays clear, so the reveal glides instead of jumping sides
   function placeTip(r, px, py) {
-    const t = $('tip'), W = $('board').clientWidth, H = L.height, w = t.offsetWidth, h = t.offsetHeight, ob = tipObstacles(), p = pos[r]
+    const t = $('tip'), W = $('board').clientWidth, H = L.height, w = t.offsetWidth, h = t.offsetHeight, ob = tipObstacles(), p = r.startsWith('scout:') ? satNow[r] || pos[r.split(':')[1]] : pos[r]
     const cx = px == null ? p.x : px, cy = py == null ? p.y : py
     const score = c => {
       if (c.x < 0 || c.x + w > W || c.y < 0 || c.y + h > H) return 1e6
@@ -908,10 +972,30 @@ else (function () {
   }
 
   // ---------- occlusion check (debug only): every mark against every other, edges sampled every 2 px ----------
+  // debug only: every 5 degrees of each orbit (where a helper can be mid-turn) against the real label text,
+  // other roles and every line not touching its lead
+  window.__orbits = () => {
+    const out = [], b = $('board').getBoundingClientRect(), C = current()
+    const labs = []; document.querySelectorAll('#labels .lab').forEach(l => l.querySelectorAll('b,span').forEach(t => { const rg = document.createRange(); rg.selectNodeContents(t); const q = rg.getBoundingClientRect(); if (q.width) labs.push({ owner: l.dataset.owner, x0: q.left - b.left, y0: q.top - b.top, x1: q.right - b.left, y1: q.bottom - b.top }) }))
+    const lines = [...document.querySelectorAll('#graph .edge')].map(g => { const p = g.querySelector('.line'), n = p.getTotalLength(), m = p.getScreenCTM(), Q = []; for (let d = 0; d <= n; d += 2) { const q = p.getPointAtLength(d).matrixTransform(m); Q.push({ x: q.x - b.left, y: q.y - b.top }) } return { key: g.dataset.edge, ends: g.dataset.edge.split('>'), Q } })
+    const discs = [...document.querySelectorAll('#graph .hub')].map(h => { const q = h.querySelector('.disc').getBoundingClientRect(); return { r: h.dataset.role, x0: q.left - b.left, y0: q.top - b.top, x1: q.right - b.left, y1: q.bottom - b.top } })
+    for (const s of new Set(orbiters.map(o => o.o))) {
+      const c = C[s.lead], pad = s.s + 1
+      for (let a = 0; a < 360; a += 5) {
+        const x = c.x + s.R * Math.sin(a * Math.PI / 180), y = c.y - s.R * Math.cos(a * Math.PI / 180), inBox = B => x > B.x0 - pad && x < B.x1 + pad && y > B.y0 - pad && y < B.y1 + pad
+        for (const B of labs) if (inBox(B)) out.push(`${s.lead} orbit x ${B.owner} label`)
+        for (const B of discs) if (B.r !== s.lead && inBox(B)) out.push(`${s.lead} orbit x ${B.r}`)
+        for (const l of lines) if (!l.ends.includes(s.lead) && l.Q.some(q => Math.hypot(q.x - x, q.y - y) < pad)) out.push(`${s.lead} orbit x ${l.key}`)
+      }
+    }
+    return [...new Set(out)]
+  }
+  // debug only: helpers in one state are drawn alike (size, fill, stroke, opacity)
+  window.__satLook = () => { const by = {}; document.querySelectorAll('#graph .scout').forEach(s => { const c = s.querySelector('.sat'), st = getComputedStyle(c), k = ['working', 'failed', 'planned'].find(x => s.classList.contains(x)) || 'done'; (by[k] = by[k] || new Set()).add([c.getAttribute('r'), st.fill, st.fillOpacity, st.stroke, st.strokeWidth, st.strokeDasharray, st.opacity].join('|')) }); return Object.fromEntries(Object.entries(by).map(([k, v]) => [k, [...v]])) }
   window.__overlaps = () => {
     const out = [], boxes = [], R = L.R
     const add = (kind, owner, r, pad = 1) => { if (r.width && r.height) boxes.push({ kind, owner, x0: r.left - pad, y0: r.top - pad, x1: r.right + pad, y1: r.bottom + pad }) }
-    document.querySelectorAll('#graph .scout').forEach(sc => add('out', sc.closest('.hub').dataset.role, sc.getBoundingClientRect()))
+    document.querySelectorAll('#graph .scout .sat').forEach(sc => add('sat', sc.closest('.hub').dataset.role, sc.getBoundingClientRect()))
     document.querySelectorAll('#graph .hub').forEach(h => { const r = h.dataset.role; add('node', r, h.querySelector('.disc').getBoundingClientRect(), 3); h.querySelectorAll('.out').forEach(o => add('out', r, o.getBoundingClientRect())) })
     document.querySelectorAll('#graph .term').forEach(t => add('node', t.classList.contains('start') ? 'start' : 'end', t.getBoundingClientRect(), 3))
     document.querySelectorAll('#labels .lab').forEach(l => l.querySelectorAll('b,span').forEach(t => { const rg = document.createRange(); rg.selectNodeContents(t); add('label', l.dataset.owner, rg.getBoundingClientRect()) }))
@@ -934,7 +1018,7 @@ else (function () {
     }
     for (const P of paths) for (const q of P.pts) for (const B of boxes) {
       if (B.kind === 'head' || B.owner === P.key) continue
-      if (B.kind === 'node' && P.ends.includes(B.owner)) continue
+      if ((B.kind === 'node' || B.kind === 'sat') && P.ends.includes(B.owner)) continue   // a helper may pass over its own lead's lines
       // a line through a label is a fault, unless the label had no clear side (lines through both) or the line
       // is a bow with no clear route; there the label's knock-out keeps it readable. Words carry a keyline.
       const f = L.arcK && L.arcK[P.key]
@@ -1007,7 +1091,7 @@ else (function () {
 
   // ---------- focus, hover and detail ----------
   function applyFocus() {
-    const f = hovered || pinned, edge = f && f.includes('>') ? f : null, keep = edge ? edge.split('>') : f ? [f] : null
+    const f0 = hovered || pinned, f = f0 && f0.startsWith('scout:') ? f0.split(':')[1] : f0, edge = f && f.includes('>') ? f : null, keep = edge ? edge.split('>') : f ? [f] : null
     document.querySelectorAll('[data-roles]').forEach(n => {
       if (!keep) { n.classList.remove('dim'); return }
       const roles = n.dataset.roles.split(' ')
@@ -1023,12 +1107,23 @@ else (function () {
     if (r && !pinned) returnFocus = document.activeElement
     pinned = r; d.replaceChildren(); d.hidden = !r; applyFocus(); tip(null)
     if (!r) { if (returnFocus && returnFocus.focus && document.contains(returnFocus)) returnFocus.focus({ preventScroll: true }); returnFocus = null; return }
+    if (r.startsWith('scout:')) {
+      const { lead, x } = scoutOf(r); if (!x) return
+      const head = el('div', { class: 'detail-head' }, d); el('h2', { tabindex: -1 }, head, `Scout ${x.n} of ${nm(lead)}`); const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close detail' }, head, 'Close'); close.addEventListener('click', () => detail(null))
+      el('p', { class: 'status' }, d, scoutWord(x) + (x.model ? ' · ' + x.model : ''))
+      el('p', { class: 'origin' }, d, x.status === 'planned' ? 'A read-only helper the plan gives ' + nm(lead) + '. Its brief is written when ' + nm(lead) + ' plans its work.' : 'A read-only helper ' + nm(lead) + ' sent out.')
+      if (x.text) { el('h3', {}, d, 'Asked to'); el('p', {}, d, x.text) }
+      if (x.result) { el('h3', {}, d, x.status === 'failed' ? 'What went wrong' : 'What it found'); el('p', {}, d, x.result) }
+      if (x.took) el('p', { class: 'muted' }, d, `Took ${x.took} seconds. ${x.result ? '' : "Its findings were saved to the run's evidence folder and handed to " + nm(lead) + '.'}`.trim())
+      if (!quiet) d.querySelector('h2').focus({ preventScroll: true })
+      return
+    }
     const head = el('div', { class: 'detail-head' }, d); const h2 = el('h2', { tabindex: -1 }, head, nm(r)); const close = el('button', { type: 'button', class: 'close', 'aria-label': 'Close detail' }, head, 'Close'); close.addEventListener('click', () => detail(null))
     el('p', { class: 'status' }, d, word(r))
     if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) { el('h3', {}, d, 'Lessons used for this plan'); const ul = el('ul', {}, d); M.lessonsUsed.forEach(l => { const li = el('li', {}, ul); el('b', {}, li, l.id); li.append(' (' + (l.store === 'global' ? 'global notes' : 'project lessons') + '): ' + l.text) }) }
     if (r === 'planner' && M.ownerFix) { el('h3', {}, d, 'Fix for what you sent back'); const f = M.ownerFix; if (f.feedback) el('p', {}, d, 'You said: "' + f.feedback + '"'); if (f.lesson) el('p', {}, d, 'Lesson: ' + f.lesson); if (f.check && f.check.id) el('p', {}, d, 'Proposed check: ' + f.check.id); else if (f.noCheckReason) el('p', {}, d, 'No check possible: ' + f.noCheckReason) }
-    if ((M.scouts[r] || []).length) { el('h3', {}, d, 'Scouts it sent'); const ul = el('ul', {}, d); M.scouts[r].forEach(x => el('li', {}, ul, `Scout ${x.n}${x.model ? ' (' + x.model + ')' : ''}, ${x.status === 'working' ? 'looking' : 'finished'}: ${x.text || 'no brief recorded'}`)) }
-    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Review of its work'); el('p', {}, d, (v.status === 'working' ? 'Running.' : v.status === 'skipped' ? 'Skipped: ' + v.text : v.status === 'findings' ? 'Found problems. ' + v.text : 'Passed.') + (v.fixes ? ` ${v.fixes} fix ${v.fixes === 1 ? 'round' : 'rounds'}.` : '')) }
+    if ((M.scouts[r] || []).length) { el('h3', {}, d, M.scouts[r].some(x => x.status !== 'planned') ? 'Scouts it sent' : 'Helpers it will send'); const ul = el('ul', {}, d); M.scouts[r].forEach(x => el('li', {}, ul, `Scout ${x.n}${x.model ? ' (' + x.model + ')' : ''}, ${x.status === 'working' ? 'looking' : x.status === 'planned' ? 'planned' : x.status === 'failed' ? 'failed' : 'finished'}: ${x.text || 'no brief yet'}`)) }
+    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Review of its work'); el('p', {}, d, (v.status === 'planned' ? 'Planned: a separate review checks its work before it moves on.' : v.status === 'working' ? 'Running.' : v.status === 'skipped' ? 'Skipped: ' + v.text : v.status === 'findings' ? 'Found problems. ' + v.text : 'Passed.') + (v.fixes ? ` ${v.fixes} fix ${v.fixes === 1 ? 'round' : 'rounds'}.` : '')) }
     if (r === 'you' && M.owner && M.owner.proof) { const pf = M.owner.proof; el('h3', {}, d, 'Proof'); if (Array.isArray(pf.criteria) && pf.criteria.length) { const ul = el('ul', {}, d); pf.criteria.forEach(c => el('li', {}, ul, String(c))) } if (Array.isArray(pf.checks) && pf.checks.length) { const ul = el('ul', {}, d); pf.checks.forEach(c => { const li = el('li', {}, ul); el('b', {}, li, c.id || 'check'); li.append(': ' + (c.command || '') + (c.exit === 0 || c.exit === '0' ? ', passed' : ', exited ' + c.exit)) }) } el('p', { class: 'muted' }, d, 'The diff comes second: judge the proof against the criteria first.') }
     if (r === 'you') { el('h3', {}, d, 'Your reviews'); const ul = el('ul', {}, d); if (!M.owners.length) el('li', {}, ul, 'A run that passes waits here for you to accept it or send it back.'); M.owners.forEach(o => { const li = el('li', {}, ul); if (o.utc) el('time', {}, li, hhmm(o.utc)); li.append(o.state === 'waiting' ? 'Revision ' + o.revision + ' passed; waiting for your review.' : o.state === 'accepted' ? 'You accepted revision ' + o.revision + '.' : 'You sent revision ' + o.revision + ' back: "' + o.text + '"' + (o.passed && o.passed.length ? ' It had passed ' + [].concat(o.passed).join(', ') + '.' : '')) }) }
     if (M.models[r]) el('p', { class: 'muted' }, d, `Separate ${r === 'codex-review' ? 'review' : 'worker'} process started by the runner, model ${M.models[r]}.`)
@@ -1053,18 +1148,20 @@ else (function () {
     // the reveal follows the pointer over a role (under reduced motion it sits at the role)
     svg.addEventListener('pointermove', e => {
       if (sim && sim.held >= 0) return
-      const h = e.target.closest('.hub'); if (!h) { hideTip(); return }
+      const sat = e.target.closest('.scout'), h = e.target.closest('.hub'); if (!h) { hideTip(); return }
       const b = $('board').getBoundingClientRect(); viaKey = false
+      if (sat) { if (reduce.matches) showTip(sat.dataset.scout); else showTip(sat.dataset.scout, e.clientX - b.left, e.clientY - b.top); return }
       if (reduce.matches) showTip(h.dataset.role); else showTip(h.dataset.role, e.clientX - b.left, e.clientY - b.top)
     })
     svg.addEventListener('pointerleave', () => hideTip())
-    svg.addEventListener('focusin', e => { const h = e.target.closest('.hub'); if (h) tip(h.dataset.role) })
+    svg.addEventListener('focusin', e => { const sat = e.target.closest('.scout'), h = e.target.closest('.hub'); if (sat) tip(sat.dataset.scout); else if (h) tip(h.dataset.role) })
     svg.addEventListener('focusout', () => tip(null))
     // drag: mouse grabs at once, touch after a 350 ms hold; a short still tap stays a click
     let press = null, holdTimer = 0, dragged = false
     const local = e => { const b = $('board').getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top] }
     svg.addEventListener('pointerdown', e => {
       const h = e.target.closest('.hub'); if (!h || e.button > 0 || !sim) return
+      const sat = e.target.closest('.scout'); if (sat) { press = { id: e.pointerId, sat: sat.dataset.scout, x: e.clientX, y: e.clientY }; dragged = false; return }
       press = { id: e.pointerId, r: h.dataset.role, x: e.clientX, y: e.clientY }; dragged = false
       const start = () => { if (!press) return; grab(sim, idx[press.r]); svg.setPointerCapture(press.id); wake(); if (e.pointerType === 'touch' && navigator.vibrate) navigator.vibrate(8) }
       if (e.pointerType === 'touch') holdTimer = setTimeout(start, 350); else start()
@@ -1072,14 +1169,14 @@ else (function () {
     svg.addEventListener('pointermove', e => {
       if (!press || e.pointerId !== press.id) return
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) { dragged = true; if (sim.held < 0) clearTimeout(holdTimer) }
-      if (sim.held >= 0) { const b = $('board'); dragTo(sim, ...clampIn(...local(e), b.clientWidth, L.height)); wake() }
+      if (sim.held >= 0 && !press.sat) { const b = $('board'); dragTo(sim, ...clampIn(...local(e), b.clientWidth, L.height)); wake() }
     })
     // pointer capture retargets the click, so selection is decided here from the press itself
     let fromPress = false
     const release = e => {
       clearTimeout(holdTimer)
       if (press && sim.held >= 0) { const r = M.roles[sim.held]; letGo(sim); if (dragged) { const d = sim.N[idx[r]]; pins[r] = { dx: d.hx - L.pos[r].x, dy: d.hy - L.pos[r].y } } else sendHome(sim, idx[r], L.pos[r].x + (pins[r] ? pins[r].dx : 0), L.pos[r].y + (pins[r] ? pins[r].dy : 0)); showReset(); wake() }
-      if (press && e.type === 'pointerup' && !dragged) choose(press.r, e.pointerType)
+      if (press && e.type === 'pointerup' && !dragged) choose(press.sat || press.r, e.pointerType)
       fromPress = !!press; press = null
     }
     svg.addEventListener('pointerup', release); svg.addEventListener('pointercancel', release)
@@ -1093,6 +1190,7 @@ else (function () {
       if (!e.target.closest('.hub')) detail(null)
     })
     svg.addEventListener('keydown', e => {
+      const sat = e.target.closest('.scout'); if (sat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); detail(sat.dataset.scout); return }
       const h = e.target.closest('.hub'); if (!h) return
       const i = M.roles.indexOf(h.dataset.role)
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); detail(h.dataset.role) }
@@ -1143,6 +1241,8 @@ else (function () {
         if (o.id) line.append(' ' + o.id)
         if (o.changes.length) { const ul = el('ul', { class: 'changes' }, ap); o.changes.forEach(c => el('li', {}, ul, c)) }
       }
+      const tr = teamRail(M.team, M.latest.teamReason)
+      if (tr) { const sec = el('div', { class: 'team' }, ap); el('h3', {}, sec, 'Team'); if (tr.size) el('p', {}, sec, tr.size + '.'); const ul = el('ul', { class: 'ambition' }, sec); tr.lines.forEach(x => { const li = el('li', {}, ul); el('b', {}, li, x.b); li.append(': ' + x.t) }); if (tr.why || tr.from) el('p', { class: 'muted' }, sec, [tr.from, tr.why].filter(Boolean).join('. ') + '.') }
       if (M.criteria.length) { el('h3', {}, ap, 'What will count as done'); const ol = el('ul', { class: 'criteria' }, ap); M.criteria.forEach(c => el('li', {}, ol, c)) }
       if (M.reason) { el('h3', {}, ap, 'Why this route'); el('p', {}, ap, M.reason) }
       for (const sec of ambitionRail(M.ambition)) { el('h3', {}, ap, sec.h); const ul = el('ul', { class: 'ambition' }, ap); sec.items.forEach(x => { const li = el('li', x.muted ? { class: 'muted' } : {}, ul); el('b', {}, li, x.b); if (x.t) li.append(': ' + x.t) }) }

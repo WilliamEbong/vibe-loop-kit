@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { model, layoutMode, ambitionRail, sessionView, scoutSpots, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled } = require('../viewer/app.js')
+const { model, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled } = require('../viewer/app.js')
 
 const kit = path.join(__dirname, '..')
 const read = rel => fs.readFileSync(path.join(kit, rel), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map(l => JSON.parse(l))
@@ -244,7 +244,7 @@ function marks(M, L) {
   }
   return boxes
 }
-const V2 = ['c-dense', 'e-review-notes', 'a-proposal-rev2', 'b-mid-execution', 'd-stop', 'f-real-pass-skips', 'g-owner-review/sent-back', 'g-owner-review', 'i-live-codex', 'j-team', 'team-learn-test', 'team-large']
+const V2 = ['c-dense', 'e-review-notes', 'a-proposal-rev2', 'b-mid-execution', 'd-stop', 'f-real-pass-skips', 'g-owner-review/sent-back', 'g-owner-review', 'i-live-codex', 'j-team', 'team-learn-test', 'team-large', 'team-plan']
 test('linework v2 1 (text may sit over a line): no edge passes through a role; no marks touch; no edges run together', () => {
   for (const fx of V2) for (const W of [1005, 944, 358]) {
     const M = model(fixture(fx)), L = layoutGraph(M, W, W < 600), boxes = marks(M, L), R = L.R
@@ -518,7 +518,7 @@ test("A11: the runner's real owner-review events (accepted session, and a sessio
   for (const M of [A, B]) for (const W of [1005, 358]) assert.deepEqual(grammar(M, layoutGraph(M, W, W < 600)), [])
 })
 test('A10 (Codex review): a blank first rung keeps its place; rung 2 is never shown as what approval covers; ambition changes are named', () => {
-  const lad = ambitionRail(model([{ ...base, ambition: { ladder: ['﻿', 'Move drafts to a worker', 'Sync across devices'] } }]).ambition).find(s => s.h === 'Ambition ladder').items
+  const lad = ambitionRail(model([{ ...base, ambition: { ladder: ['\uFEFF', 'Move drafts to a worker', 'Sync across devices'] } }]).ambition).find(s => s.h === 'Ambition ladder').items
   assert.deepEqual(lad[0], { b: 'This revision, what approval covers', t: 'No first rung stated' })
   assert.ok(lad.slice(1).every(r => r.b === 'Not approved: a possible next proposal'))
   assert.ok(!lad.some(r => r.b.startsWith('This revision') && /worker/.test(r.t)))
@@ -588,8 +588,134 @@ test('A15: scouts appear under their lead only once started; the review of its w
   assert.deepEqual(M.peer.builder, { fixes: 1, status: 'findings', text: 'Null input not handled.' })
   assert.equal(M.phaseText.builder, 'Fixing what its review found'); assert.ok(M.finalReview)
   assert.equal(model(team.slice(0, 4)).scouts.builder, undefined)   // no scout until its working event
-  const L = layoutGraph(M, 1005, false), spots = scoutSpots(L, 'builder', 2), p = L.pos.builder
-  assert.equal(spots.length, 2); assert.ok(spots.every(q => q.y <= 2), 'not over the label below')   // label sits below on desktop
+  const L = layoutGraph(M, 1005, false), o = orbitOf(L, 'builder')
+  assert.equal(o.n, 2); assert.equal(orbitOf(L, 'tester'), null)   // no orbit for a lead with no helpers
+})
+// ---- helpers on an orbit round their lead ----
+const orbitRuns = ['j-team', 'team-large', 'team-plan']
+const sampleOrbit = (L, o, step) => Array.from({ length: Math.round(360 / step) }, (_, i) => i * step * Math.PI / 180).map(a => ({ x: L.pos[o.lead].x + o.R * Math.sin(a), y: L.pos[o.lead].y - o.R * Math.cos(a) }))
+test('Orbit: one point per helper the plan gives the lead or that ran; tiny next to the lead', () => {
+  for (const fx of orbitRuns) {
+    const ev = fixture(fx), M = model(ev), L = layoutGraph(M, 1005, false)
+    for (const lead of Object.keys(M.scouts)) {
+      const real = new Set(ev.filter(e => e.process === 'subagent' && e.lead === lead && (e.kind === 'working' || e.kind === 'done')).map(e => e.role))
+      const planned = +((ev.filter(e => e.kind === 'proposal').pop().team || {})[lead] || {}).scouts || 0
+      const o = orbitOf(L, lead); assert.equal(o.n, Math.max(planned, real.size), fx + ' ' + lead)
+      // 4 to 5 px across: seen in a still, and clearly smaller than any role
+      assert.ok(o.s * 2 >= 4 && o.s * 2 <= 5, `${fx} ${lead}: helper is ${o.s * 2} px`)
+      assert.ok(o.s < .5 * Math.min(...M.roles.map(r => L.rad(r))), 'smaller than any role')
+      assert.ok(o.R > Math.max(L.rad(lead), L.below(lead)) + 9, 'outside the working arc and focus ring')
+    }
+  }
+  // a plan with no team (before contract A17) draws no orbit
+  const M = model(fixture('a-proposal-rev2')), L = layoutGraph(M, 1005, false)
+  assert.ok(M.roles.every(r => orbitOf(L, r) === null))
+})
+test('Orbit: every point of the circle (so every helper, mid-turn too) stays clear of labels, other roles and other lines; the label keeps outside it', () => {
+  const bad = []
+  for (const fx of orbitRuns) for (const W of [1005, 944, 358]) {
+    const M = model(fixture(fx)), L = layoutGraph(M, W, W < 600)
+    for (const lead of Object.keys(M.scouts)) {
+      const o = orbitOf(L, lead), pad = o.s + 2
+      const lines = M.edges.filter(e => e[0] !== lead && e[1] !== lead).map(e => ({ key: e.join('>'), Q: sampleEdge(routeEdge(L, e), 3) }))
+      for (const q of sampleOrbit(L, o, 5)) {
+        for (const r of M.roles) {
+          const b = L.labBox(r); if (q.x > b.x0 - pad && q.x < b.x1 + pad && q.y > b.y0 - pad && q.y < b.y1 + pad) bad.push(`${fx} @${W}: ${lead}'s orbit x ${r}'s label`)
+          if (r !== lead && Math.hypot(q.x - L.pos[r].x, q.y - L.pos[r].y) < L.rad(r) + pad) bad.push(`${fx} @${W}: ${lead}'s orbit x role ${r}`)
+        }
+        for (const l of lines) if (l.Q.some(p => Math.hypot(p.x - q.x, p.y - q.y) < pad)) bad.push(`${fx} @${W}: ${lead}'s orbit x ${l.key}`)
+      }
+    }
+  }
+  assert.deepEqual([...new Set(bad)], [])
+})
+test('Orbit: state reads from shape, and helpers in one state look alike: working a filled point, finished a ring, failed a cross', () => {
+  const css = fs.readFileSync(path.join(kit, 'viewer', 'style.css'), 'utf8')
+  assert.match(css, /\.hub \.scout\.done \.sat\{fill:none;stroke:/, 'finished is a ring')
+  assert.match(css, /\.hub \.scout\.working \.sat\{fill:/, 'working is filled')
+  assert.match(css, /\.hub \.scout\.failed \.sat\{fill:none\}/, 'failed is a cross')
+  assert.ok(!/\.scout:nth|\.scout\[/.test(css), 'no rule picks out one helper by position')
+  const M = model(fixture('team-large')), L = layoutGraph(M, 1005, false)
+  for (const lead of Object.keys(M.scouts)) assert.equal(new Set(orbitOf(L, lead).sc.map(() => orbitOf(L, lead).s)).size, 1)
+})
+test("Orbit: a resting helper never sits on a line, the lead's own included (every width)", () => {
+  const bad = []
+  for (const fx of orbitRuns) for (const W of [1005, 944, 358]) {
+    const M = model(fixture(fx)), L = layoutGraph(M, W, W < 600)
+    for (const lead of Object.keys(M.scouts)) {
+      const o = orbitOf(L, lead), Q = M.edges.flatMap(e => sampleEdge(routeEdge(L, e), 2))
+      for (let k = 0; k < o.n; k++) { const q = satAt(o, k, 0, true), x = L.pos[lead].x + q.x, y = L.pos[lead].y + q.y; if (Q.some(p => Math.hypot(p.x - x, p.y - y) < o.s + 3)) bad.push(`${fx} @${W}: ${lead} helper ${k + 1}`) }
+    }
+  }
+  assert.deepEqual(bad, [])
+})
+test('Orbit: working helpers turn slowly and smoothly, finished ones rest in their slots, reduced motion rests all; slots share the circle evenly', () => {
+  const M = model(fixture('j-team')), L = layoutGraph(M, 1005, false), o = orbitOf(L, 'builder')
+  const turn = { ...o, sc: o.sc.map(x => ({ ...x, status: 'working' })) }, rest = { ...o, sc: o.sc.map(x => ({ ...x, status: 'done' })) }
+  const a0 = satAt(turn, 0, 0, false), a1 = satAt(turn, 0, 1, false), step = Math.hypot(a1.x - a0.x, a1.y - a0.y)
+  assert.ok(step > 0 && step < o.R * 2 * Math.PI / 20, 'moves, under a twentieth of a turn per second')
+  assert.equal(ORBIT_TURN, 30)
+  for (const t of [0, 7, 13.5]) { assert.deepEqual(satAt(rest, 1, t, false), satAt(rest, 1, 0, false)); assert.deepEqual(satAt(turn, 1, t, true), satAt(turn, 1, 0, true)) }
+  const p = [0, 1].map(k => satAt(rest, k, 0, true)), ang = Math.abs(Math.atan2(p[0].x * p[1].y - p[0].y * p[1].x, p[0].x * p[1].x + p[0].y * p[1].y))
+  assert.ok(Math.abs(ang - Math.PI) < 1e-9, 'two helpers sit opposite')
+  // a failed helper is kept as failed
+  const f = model([...fixture('j-team'), { kind: 'done', role: 'builder-scout-2', lead: 'builder', process: 'subagent', status: 'failed', text: 'Timed out.' }])
+  assert.equal(f.scouts.builder[1].status, 'failed'); assert.equal(f.scouts.builder[1].result, 'Timed out.')
+})
+test('A17: a plan shows its helpers on each lead before they run, and a run replaces each in its own slot', () => {
+  const ev = fixture('team-plan'), M = model(ev)
+  assert.deepEqual(Object.fromEntries(Object.entries(M.scouts).map(([k, v]) => [k, v.map(x => x.n + ':' + x.status)])), { builder: ['1:planned', '2:planned'], tester: ['1:planned'], reviewer: ['1:planned', '2:planned'] })
+  const R = model([...ev, { kind: 'approved', revision: 1, by: 'owner' }, { kind: 'start' }, { kind: 'working', role: 'builder-scout-2', lead: 'builder', process: 'subagent', text: 'Read the registry.' }])
+  assert.deepEqual(R.scouts.builder.map(x => x.n + ':' + x.status), ['1:planned', '2:working'], 'no extra helper, its slot is kept')
+  const none = model([{ ...ev[0], team: { builder: { scouts: 0, review: false }, tester: { scouts: 0, review: false }, reviewer: { scouts: 0 }, size: 'small' } }])
+  assert.deepEqual(none.scouts, {}); assert.deepEqual(none.peer, {})
+  const css = fs.readFileSync(path.join(kit, 'viewer', 'style.css'), 'utf8')
+  assert.match(css, /\.hub \.scout\.planned \.sat\{fill:none;[^}]*stroke-dasharray/, 'planned is a dotted ring, like a planned role')
+})
+test('A17: a lead with its own review shows its gate, planned until that review runs; the reviewer has none', () => {
+  const ev = fixture('team-plan'), M = model(ev)
+  assert.deepEqual(M.peer, { builder: { fixes: 0, status: 'planned', text: '' }, tester: { fixes: 0, status: 'planned', text: '' } })
+  const R = model([...ev, { kind: 'approved', revision: 1, by: 'owner' }, { kind: 'start' }, { kind: 'working', role: 'builder-review', lead: 'builder', process: 'review' }])
+  assert.equal(R.peer.builder.status, 'working'); assert.equal(R.peer.tester.status, 'planned')
+})
+test('A17: investigate-first with a specialist draws its branch; the rail says the size and team in plain words', () => {
+  const M = model(fixture('team-plan'))
+  assert.ok(['planner>investigator:plan', 'investigator>specialist:optional', 'specialist>builder:optional'].every(e => edges(M).includes(e)))
+  const T = teamRail(M.team)
+  assert.equal(T.size, 'Research: evidence to retrieve or many sources to read')
+  assert.deepEqual(T.lines.map(l => l.b + ': ' + l.t), ['Builder: 2 helpers, and its own review', 'Tester: 1 helper, and its own review', 'Reviewer: 2 helpers, then the overall review', "Fixes: up to 2 rounds after a lead's review finds problems", 'You: review the result at the end'])
+  assert.equal(T.why, 'Many registry records and papers to read before linking', 'its full stop comes from the rail'); assert.equal(T.from, 'Team from the size default')
+  assert.equal(teamRail(null), null)
+  assert.equal(teamRail({ builder: { scouts: 0, review: false }, size: 'small', source: 'proposal' }).lines[0].t, 'no helpers, no review of its own')
+  assert.ok(!/[A-Z]{2,}|team\.|scouts/.test(JSON.stringify(T)), 'no code words')
+})
+const teamed = { ...base, team: { builder: { scouts: 1, review: true }, tester: { scouts: 0, review: true }, reviewer: { scouts: 0 }, fixRounds: 1, ownerReview: true, size: 'small', teamReason: '' } }
+test('A17 recheck: a revision that changes only the team says what changed, never "nothing in the plan"', () => {
+  const with2 = t => model([teamed, { ...teamed, revision: 2, team: { ...teamed.team, ...t } }]).revisionChanges
+  assert.deepEqual(with2({ ownerReview: false }), ['team (your review)'])
+  assert.deepEqual(with2({ builder: { scouts: 2, review: false } }), ["team (builder helpers, builder's review)"])
+  assert.deepEqual(with2({ tester: { scouts: 1, review: true }, reviewer: { scouts: 1 } }), ['team (tester helpers, reviewer helpers)'])
+  assert.deepEqual(with2({ fixRounds: 2, size: 'large', teamReason: 'More files.' }), ['team (fix rounds, size, team reason)'])
+  assert.deepEqual(with2({}), [], 'an unchanged team is not a change')
+  assert.deepEqual(teamChanges({ teamReason: 'a' }, { teamReason: 'b' }), ['team (team reason)'], 'a top-level reason counts too')
+})
+test('A17 recheck: a new revision after a run forgets that run\'s helpers and per-agent reviews', () => {
+  const run = [teamed, { kind: 'approved', revision: 1 }, { kind: 'start' },
+    { kind: 'working', role: 'builder-scout-1', lead: 'builder', process: 'subagent', text: 'Look' }, { kind: 'done', role: 'builder-scout-1', lead: 'builder', process: 'subagent', text: 'Completed in 12s.' },
+    { kind: 'working', role: 'builder-review', lead: 'builder', process: 'review' }, { kind: 'done', role: 'builder-review', lead: 'builder', process: 'review', status: 'pass' },
+    { kind: 'end', status: 'PASS', text: 'ok' }]
+  const before = model(run)
+  assert.equal(before.scouts.builder[0].status, 'done'); assert.equal(before.peer.builder.status, 'pass')
+  const fix = model([...run, { ...teamed, revision: 2, team: { ...teamed.team, builder: { scouts: 0, review: false } } }])
+  assert.deepEqual(fix.scouts, {}, 'no helper from the old run'); assert.deepEqual(fix.peer, { tester: { fixes: 0, status: 'planned', text: '' } }, 'only the new plan\'s review')
+  const again = model([...run, { ...teamed, revision: 2 }])
+  assert.deepEqual(again.scouts.builder.map(x => x.status), ['planned'], 'the new plan\'s helper starts planned')
+})
+test('A17 recheck: a helper\'s "Completed in" line is its time, not its findings; a real finding is still shown', () => {
+  const M = model(fixture('team-large')), x = M.scouts.builder[0]
+  assert.equal(x.result, ''); assert.equal(x.took, 1.7)
+  assert.equal(model(fixture('j-team')).scouts.builder[0].result, 'Two callers: checkout and summary.')
+  assert.ok(appSrc.includes("findings in the run's evidence folder") && /Took \$\{x\.took\} seconds/.test(appSrc), 'tip and detail say where the findings are')
 })
 test('A15: learned tests and bans in plain words; caught-by and missed-by; proof leads the review; calls; owner review off has no You', () => {
   const M = model(team), L = M.learned.map(x => x.b + ': ' + x.t)

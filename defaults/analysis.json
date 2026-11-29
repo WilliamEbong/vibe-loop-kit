@@ -23,7 +23,31 @@
       "tester",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "research",
+      "why": "Two filings, periods and segments to align; evidence-heavy, so reviewer helpers re-check cited passages.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "locate the metric and its explanation in the earlier filing; do not cover the later filing",
+          "locate the same in the later filing; do not cover the earlier one"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "check each reported change against both filings' page and period; do not cover segment definitions",
+          "check that segment and period definitions match across the two filings; do not re-check individual changes"
+        ]
+      }
+    }
   },
   {
     "id": "macro-vintage-replay",
@@ -47,7 +71,23 @@
       "tester",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "large",
+      "why": "Many vintages and release calendars; timing leakage is the risk, so tester helpers build cutoff fixtures.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "forecast-baseline-challenge",
@@ -73,7 +113,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "One method vs a benchmark on fixed folds; default medium covers it.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "probability-forecast-audit",
@@ -97,7 +153,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Single forecast set scored against resolutions; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "paper-strategy-friction",
@@ -121,7 +193,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Universe, corporate actions and cost assumptions across many files; hand reconciliation needs helpers.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "investment-thesis-falsifier",
@@ -145,7 +233,27 @@
       "tester",
       "builder"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "research",
+      "why": "Facts must trace to filing pages and periods; reviewer helpers verify each premise.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "trace each stated fact to its filing page and period; do not cover the counter-thesis",
+          "find the strongest disconfirming evidence for the thesis; do not re-trace stated facts"
+        ]
+      }
+    }
   },
   {
     "id": "travel-radar-dry-run",
@@ -170,7 +278,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "Replay of frozen quotes under two score rules; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "citation-retrieval-regression",
@@ -194,7 +318,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Two retrieval configs over many queries and judged passages; separate error tables.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "feed-change-triage",
@@ -218,7 +358,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "Two exports and a fixture; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "portable-sheet-round-trip",
@@ -243,7 +399,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "Format round trip of one artifact; one tester helper to assemble edge-case cells.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "rea-package-asset-diff",
@@ -267,7 +439,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "Two packages and a mapping note; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "clean-room-interaction-parity",
@@ -292,7 +480,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Spec, prototype and parity report; clean-room integrity needs a reviewer lookup.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "image-export-fidelity",
@@ -316,6 +520,22 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "small",
+      "why": "One image through one export; mechanical pixel and metadata comparison.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   }
 ]

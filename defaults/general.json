@@ -1,0 +1,864 @@
+[
+  {
+    "id": "bug-repro-regression",
+    "title": "Bug reproduction and regression test",
+    "when": "Turn a bug report into a minimal reproduction, a failing test, a fix, and proof the test now passes. Use when: A bug is reported with enough detail to try reproducing it.",
+    "skip": "Skip if the cause and fix are obvious from the report and a test already covers the area.",
+    "input": "The bug report, steps, expected and actual behaviour, version, logs; the project with its tests.",
+    "steps": [
+      "Reproduction plan — find the smallest steps and inputs that show the bug.",
+      "Failing test — a test that fails on the current code for the reported reason.",
+      "Fix — the smallest change to the root cause; no unrelated edits.",
+      "Review — the test fails before and passes after; sibling callers of the changed code are covered."
+    ],
+    "owners": [
+      "planner",
+      "tester",
+      "builder",
+      "reviewer"
+    ],
+    "output": "A minimal reproduction note, a regression test, a fix, and test output before and after. The owner reviews: The failing and passing test runs and the diff.",
+    "check": "The new test fails on the original code and passes on the fix; the full suite passes; the diff touches only files related to the cause.",
+    "route": "investigate-first",
+    "workOrder": "test-first",
+    "sources": [
+      "https://www.chiark.greenend.org.uk/~sgtatham/bugs.html",
+      "https://git-scm.com/docs/git-bisect"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Cause is unknown; helpers search history and callers while the tester pins the failure.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "list every caller of the function being changed; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "find the last good version with history or bisect; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count bugs that return in the same area.",
+      "change": "If an area keeps regressing, propose a wider test there.",
+      "stop": "A one-off bug records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The cause is unknown, so an investigator reproduces first, and the failing test must exist before the fix."
+      },
+      {
+        "owner": "planner",
+        "name": "git bisect",
+        "instruction": "Proposed, not run by the host: Find the commit that introduced the bug."
+      }
+    ],
+    "next": [
+      {
+        "to": "incident-review",
+        "when": "The bug caused user-visible harm worth a timeline and causes"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Fix the root cause with the smallest change.",
+        "format": "Diff plus one paragraph on the cause.",
+        "tools": "Code, reproduction, failing test.",
+        "notCover": "Refactors; editing the test."
+      },
+      "tester": {
+        "objective": "Write a test that fails for the reported reason.",
+        "format": "Test file and its failing output on current code. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Reproduction note and code.",
+        "notCover": "Fixing the code."
+      },
+      "reviewer": {
+        "objective": "Prove the fix and its reach.",
+        "format": "Before and after evidence, callers checked, pass or fail.",
+        "tools": "Diff, test output.",
+        "notCover": "New features."
+      }
+    },
+    "allowSpecialist": true
+  },
+  {
+    "id": "dependency-upgrade",
+    "title": "Dependency upgrade with a safety net",
+    "when": "Upgrade one library or tool version, fix what breaks, and show the project still works, with a way back. Use when: A dependency is out of date, has a security fix, or blocks other work.",
+    "skip": "Skip patch releases with no breaking notes when automated updates already handle them.",
+    "input": "Current and target versions, the changelog and migration guide, the project and its tests, lockfile.",
+    "steps": [
+      "Change survey — read the changelog between versions; list breaking changes that touch this project's usage.",
+      "Baseline — record the full test run and any behaviour checks on the current version.",
+      "Upgrade — bump the version and update usages for each breaking change; regenerating the lockfile is a proposed tool the runner or owner runs.",
+      "Comparison — same tests pass, no new warnings ignored, rollback steps written."
+    ],
+    "owners": [
+      "planner",
+      "tester",
+      "builder",
+      "reviewer"
+    ],
+    "output": "The upgrade diff, a list of breaking changes handled, before and after test runs, and rollback steps. The owner reviews: Baseline and after test summaries and the breaking-change checklist.",
+    "check": "Test results after the upgrade match or beat the baseline; every listed breaking change that touches the code is handled; the lockfile changes only for this dependency and its required updates.",
+    "route": "investigate-first",
+    "workOrder": "test-first",
+    "sources": [
+      "https://semver.org/",
+      "https://keepachangelog.com/en/1.1.0/"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Reading changelogs is the hidden work; a helper finds every usage of changed APIs.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "find every usage of APIs named in the breaking changes; do not cover writing the deliverable",
+          "read the migration guide; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count issues found after merging the upgrade.",
+      "change": "If one kind of break slips through, add a check for it.",
+      "stop": "A clean upgrade records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The changelog must be read before touching code, and a baseline must exist to compare against."
+      },
+      {
+        "owner": "planner",
+        "name": "package manager",
+        "instruction": "Proposed, not run by the host: Install the new version."
+      }
+    ],
+    "next": [
+      {
+        "to": "bug-repro-regression",
+        "when": "A specific defect is identified that needs a failing test and a fix"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Upgrade and adapt usages.",
+        "format": "Diff, lockfile, list of breaking changes handled.",
+        "tools": "Changelog, migration guide, code.",
+        "notCover": "Upgrading other dependencies."
+      },
+      "tester": {
+        "objective": "Record baseline and compare.",
+        "format": "Before and after test summaries. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Project tests.",
+        "notCover": "Changing code."
+      },
+      "reviewer": {
+        "objective": "Confirm parity and rollback.",
+        "format": "Pass or fail, rollback steps.",
+        "tools": "Diff and test summaries.",
+        "notCover": "Approving a release."
+      }
+    },
+    "allowSpecialist": true
+  },
+  {
+    "id": "data-migration-rollback",
+    "title": "Data migration with rollback",
+    "when": "Move data to a new schema or system with a dry run, row-level checks and a tested way back. Use when: A table, file format or store must change shape and the data matters.",
+    "skip": "Skip for disposable data that can be regenerated.",
+    "input": "Source and target schemas, a copy or sample of the data, mapping rules, constraints, the window for the change.",
+    "steps": [
+      "Mapping — field-by-field mapping, defaults, dropped fields and their reason.",
+      "Scripts — forward migration and rollback, both idempotent, for the runner to run on a copy.",
+      "Verification — row counts, key uniqueness, checksums of unchanged fields, sample comparisons; rollback restores the original exactly.",
+      "Go or no-go — evidence summary and the run order for the owner."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "Migration and rollback scripts, a dry-run report on a copy, verification results and a run order. The owner reviews: The dry-run report with counts, checksums and a successful rollback.",
+    "check": "On the copy: row counts match the mapping, keys stay unique, unchanged fields checksum equal, and running rollback restores a byte-equal or checksum-equal source.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://martinfowler.com/bliki/ParallelChange.html"
+    ],
+    "team": {
+      "size": "large",
+      "why": "Data loss is the risk; both leads are reviewed and helpers check edge cases in the data.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "find nulls, odd encodings and outliers in the source; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "build checksum and sample comparisons; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 1,
+        "focus": [
+          "re-run rollback on a fresh copy; do not cover rewriting the work"
+        ]
+      }
+    },
+    "feedback": {
+      "measure": "Count post-migration data fixes.",
+      "change": "If a field type keeps causing fixes, add it to the edge-case scan.",
+      "stop": "A clean migration records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Verification must be defined before the scripts so success is not judged by the script that did the work."
+      },
+      {
+        "owner": "planner",
+        "name": "database access",
+        "instruction": "Proposed, not run by the host: Run against live data; owner only, after go."
+      }
+    ],
+    "next": [
+      {
+        "to": "docs-from-code",
+        "when": "The new schema or behaviour needs documenting"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Write forward and rollback scripts.",
+        "format": "Two scripts and a dry-run log.",
+        "tools": "Schemas, mapping, data copy.",
+        "notCover": "Touching the live data."
+      },
+      "tester": {
+        "objective": "Prove the migration and the rollback.",
+        "format": "Count, key, checksum and sample results. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Copy of the data and scripts.",
+        "notCover": "Editing scripts."
+      },
+      "reviewer": {
+        "objective": "Give a go or no-go with run order.",
+        "format": "Evidence summary and steps.",
+        "tools": "Scripts and test results.",
+        "notCover": "Running against live data."
+      }
+    }
+  },
+  {
+    "id": "docs-from-code",
+    "title": "Documentation from the code",
+    "when": "Write or refresh user and developer docs from what the code actually does, with every example run. Use when: Docs are missing or stale, or before handing a project to someone new.",
+    "skip": "Skip if docs are generated and current.",
+    "input": "The code, existing docs, intended readers, any style guide.",
+    "steps": [
+      "Reader map — who reads what: a tutorial, how-to, reference or explanation, following a docs framework.",
+      "Drafts — docs for each planned page, with examples taken from or tested against the code.",
+      "Example checks — turn every code example and command into a check the runner executes against the shown output; every referenced option exists.",
+      "Reader review — a newcomer can follow the getting-started page end to end."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "Doc pages, a list of examples with their run results, and a list of code behaviour the docs could not explain. The owner reviews: The example run table and the walkthrough notes.",
+    "check": "Every code example runs and matches its shown output; every option or function named in the docs exists in the code.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://diataxis.fr/"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Reading code is broad; helpers survey modules while the tester runs every example.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "summarise public functions and options per module; do not cover writing the deliverable",
+          "collect existing examples and tests; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count reader questions the docs did not answer.",
+      "change": "If a topic keeps coming up, add a page for it.",
+      "stop": "No reader feedback, no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Examples can only be tested after they are written."
+      }
+    ],
+    "next": [
+      {
+        "to": "onboarding-checklist",
+        "when": "Docs are ready to support a newcomer checklist"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Write docs that match the code.",
+        "format": "Markdown pages per the reader map.",
+        "tools": "Code, existing docs, style guide.",
+        "notCover": "Changing code behaviour."
+      },
+      "tester": {
+        "objective": "Run every example.",
+        "format": "Example, command, expected, actual, pass or fail.",
+        "tools": "Docs and code.",
+        "notCover": "Rewriting prose."
+      },
+      "reviewer": {
+        "objective": "Follow the docs as a newcomer.",
+        "format": "Where you got stuck, then pass or fail.",
+        "tools": "Docs only.",
+        "notCover": "Code review."
+      }
+    }
+  },
+  {
+    "id": "meeting-notes-to-actions",
+    "title": "Meeting notes into tracked actions",
+    "when": "Turn meeting notes or a transcript into decisions and actions with an owner and a due date, and list what is unclear. Use when: After a meeting where decisions or tasks were agreed.",
+    "skip": "Skip for meetings with no decisions or tasks.",
+    "input": "Notes or transcript, attendee list, existing task list if any.",
+    "steps": [
+      "Extraction — decisions, actions (what, who, when) and open questions, each with the line it came from.",
+      "Trace check — every action cites a line in the notes; no owner is assigned who did not agree; missing owners or dates are marked unclear.",
+      "Clean list — merge duplicates, match to existing tasks, draft a follow-up summary for the owner to send."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A decisions list, an action table (action, owner, due, source line, status) and a draft follow-up summary marked not sent. The owner reviews: The action table with source lines and the unclear-items list.",
+    "check": "Every action and decision cites a source line; no action has an invented owner or date; unclear items are listed separately.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Action_item"
+    ],
+    "team": {
+      "size": "small",
+      "why": "One document; the main risk is invented owners, so the tester and builder review are on.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count actions the owner corrected.",
+      "change": "If owners are often wrong, require explicit agreement words in the notes.",
+      "stop": "A single clean meeting records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The trace check needs the extracted list first."
+      },
+      {
+        "owner": "planner",
+        "name": "task tracker import",
+        "instruction": "Proposed, not run by the host: Create approved tasks in a tracker; owner only."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Extract decisions, actions and questions.",
+        "format": "Tables with source line references.",
+        "tools": "Notes, attendees.",
+        "notCover": "Assigning owners nobody agreed to. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Trace every item to the notes.",
+        "format": "Untraced or invented items.",
+        "tools": "Tables and notes.",
+        "notCover": "Rewording items. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Produce the clean list and draft summary.",
+        "format": "Action table and summary marked not sent.",
+        "tools": "Tables, existing tasks.",
+        "notCover": "Sending the summary or creating tasks in a tool. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "contract-clause-review",
+    "title": "Contract or policy clause review",
+    "when": "List the clauses in a contract or policy that matter for a stated concern, compare them with your checklist, and flag questions for a qualified reviewer. Use when: Before signing or renewing an agreement, or when a policy change may affect you.",
+    "skip": "Skip if a lawyer is already reviewing the document for the same concern.",
+    "input": "The document, your checklist or concerns (for example renewal, termination, liability, data use, payment terms), any previous version.",
+    "steps": [
+      "Clause map — find each clause relevant to the checklist with its section number and exact wording.",
+      "Coverage and diff — every checklist item has a clause or is marked not found; changes from the previous version are listed.",
+      "Question list — plain summary of each clause and questions for a qualified reviewer; no legal advice."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A clause table (checklist item, section, quoted text, plain summary), a change list against the previous version, and questions for a lawyer. The owner reviews: The clause table with exact quotes and the question list.",
+    "check": "Every checklist item has a section reference or is marked not found; every quoted clause matches the document text exactly; the output states it is not legal advice.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Indemnity",
+      "https://en.wikipedia.org/wiki/Contract"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Long documents; exact quoting matters more than speed, so both leads are reviewed.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "find definitions that change clause meaning; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count questions the lawyer said were missed.",
+      "change": "If misses recur, add the item to the default checklist.",
+      "stop": "Without lawyer feedback, record no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Clauses must be located before coverage and change checks. Legal questions go to a qualified reviewer outside the run."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Map clauses to the checklist.",
+        "format": "Table with section number and exact text.",
+        "tools": "Document and checklist.",
+        "notCover": "Legal advice; negotiating."
+      },
+      "tester": {
+        "objective": "Prove coverage and exact quotes, and diff versions.",
+        "format": "Missing items, mismatched quotes, change list.",
+        "tools": "Table, document, previous version.",
+        "notCover": "Interpreting clauses."
+      },
+      "reviewer": {
+        "objective": "Summarise plainly and list questions.",
+        "format": "Summary per clause and a question list.",
+        "tools": "Table and change list.",
+        "notCover": "Telling the owner whether to sign."
+      }
+    }
+  },
+  {
+    "id": "budget-variance",
+    "title": "Budget versus actual variance review",
+    "when": "Compare actual spending and income with the budget, explain the biggest differences, and propose next-period changes. Use when: At month or quarter end, or when spending looks off track.",
+    "skip": "Skip if all lines are within the agreed tolerance.",
+    "input": "Budget by line and period, actuals export by line, known one-off events, commitments not yet invoiced.",
+    "steps": [
+      "Variance table — budget, actual, difference and percent per line; timing versus real differences separated using commitments.",
+      "Reconciliation — totals match the ledger export; every line mapped; lines above tolerance listed.",
+      "Explanation — cause for each large variance, and proposed reforecast or budget changes for the owner."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A variance table, a reconciliation note, explanations for large variances and a proposed reforecast. The owner reviews: The reconciled variance table with explanations.",
+    "check": "Actual totals equal the export total; every export line maps to a budget line or is listed unmapped; every variance above tolerance has an explanation or is marked unknown.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Variance_analysis_(accounting)"
+    ],
+    "team": {
+      "size": "small",
+      "why": "Tabular and well defined; one helper chases causes for the largest lines.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "look up invoices and commitments behind the largest variances; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Next period, check whether the reforecast was closer than the budget.",
+      "change": "If one line is always off, propose a different budgeting basis for it.",
+      "stop": "A single period records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Mapping and reconciliation are independent of computing variances once both inputs exist."
+      },
+      {
+        "owner": "planner",
+        "name": "accounting export",
+        "instruction": "Proposed, not run by the host: Pull actuals for the period."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Compute variances and separate timing.",
+        "format": "Table per line.",
+        "tools": "Budget, actuals, commitments.",
+        "notCover": "Changing the budget. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Reconcile to the ledger and map lines.",
+        "format": "Reconciliation and unmapped list. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Table and export.",
+        "notCover": "Explaining causes. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Explain and propose a reforecast.",
+        "format": "Explanations and proposal.",
+        "tools": "Table, reconciliation.",
+        "notCover": "Approving spend. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "customer-feedback-synthesis",
+    "title": "Customer feedback synthesis",
+    "when": "Group a pile of reviews, survey answers or support tickets into themes with counts and quotes, so the owner sees what matters most. Use when: Feedback has piled up from several sources and you need to decide what to fix or build next.",
+    "skip": "Skip with fewer than about 30 items; read them directly.",
+    "input": "Exported feedback with source, date and any rating; personal details removed; a list of known issues.",
+    "steps": [
+      "Codebook — starting themes and rules for assigning an item to a theme.",
+      "Coding — assign every item to one or more themes; add new themes when needed with a definition.",
+      "Agreement — a second blind coding of a sample; report agreement and fix unclear theme definitions.",
+      "Summary — themes ranked by count and severity, with representative quotes and links to known issues."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A theme table (theme, definition, count, share, example quotes) and a ranked summary. The owner reviews: The theme table with counts, agreement figure and quotes.",
+    "check": "Every item is coded; theme counts add up to coded items; sample agreement is reported; each quote is verbatim from an item.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Thematic_analysis"
+    ],
+    "team": {
+      "size": "large",
+      "why": "Hundreds of short items; helpers split the coding and the tester re-codes a blind sample.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 3,
+        "review": true,
+        "focus": [
+          "code reviews; do not cover writing the deliverable",
+          "code survey answers; do not cover writing the deliverable",
+          "code support tickets; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "blind-code a random sample; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Next cycle, check whether top themes shrank after fixes.",
+      "change": "If agreement is low for a theme, split or redefine it.",
+      "stop": "A one-off synthesis records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The planner fixes the codebook before coding; the tester then blind-codes a sample of the coded items, which needs the coding to exist."
+      },
+      {
+        "owner": "planner",
+        "name": "review export",
+        "instruction": "Proposed, not run by the host: Download reviews and tickets."
+      }
+    ],
+    "next": [
+      {
+        "to": "bug-repro-regression",
+        "when": "A specific defect is identified that needs a failing test and a fix"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Code every item to themes.",
+        "format": "Item id, themes, new theme definitions.",
+        "tools": "Feedback export and codebook.",
+        "notCover": "Ranking themes; contacting customers."
+      },
+      "tester": {
+        "objective": "Measure coding agreement on a sample.",
+        "format": "Agreement figure and unclear themes.",
+        "tools": "Sample and codebook.",
+        "notCover": "Recoding everything."
+      },
+      "reviewer": {
+        "objective": "Rank themes with evidence.",
+        "format": "Ranked themes with counts and quotes.",
+        "tools": "Coded data and agreement.",
+        "notCover": "Promising fixes."
+      }
+    }
+  },
+  {
+    "id": "incident-review",
+    "title": "Incident review without blame",
+    "when": "Rebuild the timeline of something that went wrong, find the contributing causes, and propose fixes with owners. Use when: After an outage, data mistake, missed delivery or any incident worth not repeating.",
+    "skip": "Skip for trivial incidents with an obvious one-line fix already applied.",
+    "input": "Logs, alerts, messages and notes from the incident, the impact, people involved (as roles).",
+    "steps": [
+      "Timeline — what happened when, from evidence, with times and sources.",
+      "Evidence check — every timeline entry cites a log, message or note; gaps are marked.",
+      "Causes and fixes — contributing causes (not people), proposed fixes with suggested owners and how to know they worked."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A timeline with sources, a contributing-causes list and proposed fixes, written without blame. The owner reviews: The sourced timeline and the fix list with checks.",
+    "check": "Every timeline entry has a source; gaps are marked; every proposed fix names a measurable check; no individual is named as a cause.",
+    "route": "investigate-first",
+    "workOrder": "build-first",
+    "sources": [
+      "https://sre.google/sre-book/postmortem-culture/"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Evidence from many places; helpers gather logs and messages.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "collect logs and alerts; do not cover writing the deliverable",
+          "collect messages and notes; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Track whether a similar incident recurs.",
+      "change": "If it does, check whether the fix was done and propose a stronger one.",
+      "stop": "A one-off incident records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Evidence is scattered, so an investigator gathers it before the timeline is written."
+      },
+      {
+        "owner": "planner",
+        "name": "log search",
+        "instruction": "Proposed, not run by the host: Query logs for the incident window."
+      }
+    ],
+    "next": [
+      {
+        "to": "bug-repro-regression",
+        "when": "A specific defect is identified that needs a failing test and a fix"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Rebuild the timeline from evidence.",
+        "format": "Time, event, source.",
+        "tools": "Logs, alerts, messages, notes.",
+        "notCover": "Assigning blame."
+      },
+      "tester": {
+        "objective": "Check each entry has a source.",
+        "format": "Unsourced entries and gaps.",
+        "tools": "Timeline and evidence.",
+        "notCover": "Finding causes."
+      },
+      "reviewer": {
+        "objective": "Name causes and propose fixes.",
+        "format": "Causes, fixes, suggested owners, checks.",
+        "tools": "Timeline and gaps.",
+        "notCover": "Naming individuals as causes."
+      }
+    },
+    "allowSpecialist": true
+  },
+  {
+    "id": "onboarding-checklist",
+    "title": "Onboarding checklist from how things really work",
+    "when": "Build a first-week checklist for a new team member or contributor from the real setup steps, tools and contacts, tested on a clean setup. Use when: Someone new is joining, or the last newcomer struggled.",
+    "skip": "Skip if a current checklist was used successfully recently.",
+    "input": "Existing setup docs, tool list, access requests needed (named by role), and a setup log the owner records while following the current setup steps on a clean machine or account (commands, outputs, errors). Workers cannot run a machine.",
+    "steps": [
+      "Checklist draft — ordered steps for day 1, week 1 and month 1, each with the doc or command it needs.",
+      "Log check — compare every checklist step with the owner-supplied setup log; mark steps the log shows failing and steps it does not cover.",
+      "Gap list — steps that need someone else's access or knowledge, marked with the role to ask."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "An ordered checklist, a dry-run log and a list of steps that depend on others. The owner reviews: The checklist and the clean-setup dry-run log.",
+    "check": "Every setup step was followed on a clean setup and passed, or its failure is logged; every step that needs access names the role that grants it.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Onboarding"
+    ],
+    "team": {
+      "size": "small",
+      "why": "One checklist; the dry run is the real test, so the tester's work is reviewed.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "collect setup steps from existing docs and scripts; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Ask the next newcomer which steps failed.",
+      "change": "Fix the steps that failed.",
+      "stop": "Without a newcomer, record no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The dry run follows the drafted checklist."
+      },
+      {
+        "owner": "planner",
+        "name": "access request",
+        "instruction": "Proposed, not run by the host: Request accounts or permissions; owner only."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Write the ordered checklist.",
+        "format": "Checklist with links or commands per step.",
+        "tools": "Setup docs, tool list.",
+        "notCover": "Granting access."
+      },
+      "tester": {
+        "objective": "Check the checklist against the setup log from the owner.",
+        "format": "Step, log evidence, pass, fail or not covered.",
+        "tools": "Checklist and the supplied setup log.",
+        "notCover": "Rewriting the checklist; running any setup."
+      },
+      "reviewer": {
+        "objective": "List dependencies on others.",
+        "format": "Step, role to ask, why.",
+        "tools": "Checklist and dry-run log.",
+        "notCover": "Requesting access yourself."
+      }
+    }
+  }
+]

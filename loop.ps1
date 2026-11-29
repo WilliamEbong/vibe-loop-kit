@@ -202,8 +202,17 @@ try {
         # Contract A15: per-agent scouts and reviews, fix rounds, a call cap and owner review, bound by a TEAM plan line.
         $cfgTeam = (FileText $checks) | ConvertFrom-Json
         $ownerDefault = if ($cfgTeam.PSObject.Properties['ownerReview']) { [bool]$cfgTeam.ownerReview } else { $true }
-        $team = [ordered]@{builder=[ordered]@{scouts=0;review=$false};tester=[ordered]@{scouts=0;review=$false};reviewer=[ordered]@{scouts=0};fixRounds=0;maxCalls=0;ownerReview=$ownerDefault}
-        $whole = { param($v,$lo,$hi) ($v -is [int] -or $v -is [long]) -and $v -ge $lo -and $v -le $hi }
+        # Contract A17: every plan runs as a team; keys the proposal leaves out come from its size's row.
+        $size = if ($p.PSObject.Properties['size']) { $p.size } elseif ($p.graph -eq 'investigate-first') { 'medium' } else { 'small' }
+        if ($size -isnot [string] -or $size -cnotin 'small','medium','large','research') { throw 'size must be small, medium, large or research.' }
+        $row = @{small=0,0,0,1;medium=1,1,0,1;large=2,2,1,2;research=2,1,2,2}[$size]
+        $team = [ordered]@{builder=[ordered]@{scouts=$row[0];review=$true};tester=[ordered]@{scouts=$row[1];review=$true};reviewer=[ordered]@{scouts=$row[2]};fixRounds=$row[3];maxCalls=0;ownerReview=$ownerDefault}
+        $teamReason = ''
+        if ($p.PSObject.Properties['teamReason']) {
+            $teamReason = $p.teamReason
+            if ($teamReason -isnot [string] -or $teamReason.Length -gt 200 -or $teamReason -match '[\r\n]' -or ($teamReason -and !(LessonText $teamReason ''))) { throw 'teamReason must be one line of safe text, at most 200 characters.' }
+        }
+        $whole ={ param($v,$lo,$hi) ($v -is [int] -or $v -is [long]) -and $v -ge $lo -and $v -le $hi }
         if ($p.PSObject.Properties['ownerReview']) {
             if ($p.ownerReview -isnot [bool]) { throw 'ownerReview must be true or false.' }
             $team.ownerReview = $p.ownerReview
@@ -237,6 +246,8 @@ try {
                 $team.maxCalls = [int]$t.maxCalls
             }
         }
+        $team.size = $size; $team.teamReason = $teamReason
+        $team.source = if ($p.PSObject.Properties['team']) { 'proposal' } else { 'default' }
         # The fewest model calls this plan can make: each lead's call, its plan call and scouts, its review, and the final review.
         $minimum = 1
         foreach ($lead in 'builder','tester','reviewer') {

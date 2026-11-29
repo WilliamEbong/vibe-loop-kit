@@ -59,4 +59,24 @@ assert.ok(tools.proposedTools.length > 0 && tools.followUps.length > 0);
 const r0 = catalog.resourcesFor(hic.id)[0];
 const noTool = { ...withLesson, [r0.owner]: withLesson[r0.owner].replace(r0.name + ': ', '') };
 assert.equal(describe(noTool, catalog).proposedTools.length, tools.proposedTools.length - 1);
-console.log('PASS: origin is default, customised or scratch; work-order and removed-duty changes are named for ' + catalog.entries.length + ' defaults.');
+// Team changes against the draft are named (contract A17).
+{
+  const recipe = catalog.entries.find(p => p.team.builder.scouts >= 1);
+  const plan = { ...catalog.draft(recipe, 'Team task'), defaultId: recipe.id };
+  assert.equal(describe(plan, catalog).origin, 'default');
+  const more = describe({ ...plan, team: { ...plan.team, builder: { ...plan.team.builder, scouts: plan.team.builder.scouts + 1 } } }, catalog);
+  assert.ok(more.changes.includes('Team: builder helpers ' + plan.team.builder.scouts + ' → ' + (plan.team.builder.scouts + 1)), more.changes.join('; '));
+  const off = describe({ ...plan, team: { ...plan.team, tester: { ...plan.team.tester, review: false } } }, catalog);
+  assert.ok(off.changes.includes('Team: tester review on → off'));
+  const resized = describe({ ...plan, size: plan.size === 'large' ? 'small' : 'large' }, catalog);
+  assert.ok(resized.changes.some(c => c.startsWith('Size: ')));
+  const { team, ...noTeam } = plan;
+  assert.ok(describe(noTeam, catalog).changes.includes('Team: left to the size default'));
+  assert.ok(describe({ ...plan, teamReason: 'A different reason' }, catalog).changes.includes('Team reason edited'));
+  assert.ok(describe({ ...plan, team: { ...plan.team, maxCalls: 12 } }, catalog).changes.includes('Team: call cap 12'));
+  assert.ok(describe({ ...plan, ownerReview: false }, catalog).changes.includes('Owner review: off'));
+  // Tool briefs a recipe declares itself are reported as proposed, like the shared ones.
+  const own = catalog.entries.find(p => Array.isArray(p.resources) && p.resources.length);
+  if (own) assert.ok(describe({ ...catalog.draft(own, 'Own tools'), defaultId: own.id }, catalog).proposedTools.length >= own.resources.length, own.id);
+}
+console.log('PASS: origin is default, customised or scratch; work-order, removed-duty and team changes are named for ' + catalog.entries.length + ' defaults.');

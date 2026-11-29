@@ -162,3 +162,21 @@ Binding: loop.ps1 writes the normalised object (empty object when absent) as a t
 - Owner review off (`ownerReview:false`): the run ends at PASS with `end.ownerReview:"off"`; `SendBack` is still accepted on that finished run and starts the same fix path.
 
 **A16. Demo replay and viewer lifetime (live; writers demo.ps1 and server.cjs; viewer app.js).** `demo.ps1` writes `session.json` with `demo: true` and, first in every replay, `{"kind":"demo","text":"Demo: a replay of a recorded run. No AI is running and nothing is being changed."}`. The served title becomes "Vibe Loop · Demo replay, no AI running", and the viewer shows the text as a persistent header label. The demo plays once and writes `done` (`-Loop` repeats). Server lifetime: while a run is in progress the viewer stays; otherwise any viewer, however started, exits once no page has asked for anything for 5 minutes (from its start if none ever came; `VIBE_LOOP_VIEWER_IDLE_MS` in tests). Liveness probes from start.ps1 carry `X-Vibe-Loop-Probe: 1` and do not count as visits. Exits are immediate (open connections are closed). `cleanup.ps1` finds every kit viewer by its command line, keeps those with a run in progress or a page polling in the last 2 minutes, stops the rest, and removes `vibe-graph-*` folders untouched for 7 days (`-All`, `-Days`, `-Folder`, `-WhatIf`).
+
+## Team shape as the standard (2026-11-28)
+
+**A17. Default team (live; writer loop.ps1, viewer app.js, catalog defaults/catalog.cjs).** Every plan runs as a team unless it says otherwise: each lead that produces work (builder, tester) has its own Codex review, helpers are sized to the task, the final overall review runs, and owner review follows the project default. Proposal keys, all optional:
+- `size`: `small` (one file or one mechanical change), `medium` (a few files or steps), `large` (many files or artifacts), `research` (evidence retrieval or many sources to read).
+- `teamReason`: one line, at most 200 characters, why the team differs from the size's default.
+- `team`: as A15. Any key left out is filled from the size table below, no longer from zeros.
+
+| size | builder helpers | tester helpers | reviewer helpers | builder / tester review | fixRounds |
+|---|---|---|---|---|---|
+| small | 0 | 0 | 0 | on / on | 1 |
+| medium | 1 | 1 | 0 | on / on | 1 |
+| large | 2 | 2 | 1 | on / on | 2 |
+| research | 2 | 1 | 2 | on / on | 2 |
+
+Size when absent: `medium` for investigate-first, `small` for standard. Caps stay as A15 (helpers 0 to 5, fixRounds 0 to 2). The normalised team, plus `size` and `teamReason`, goes into the `TEAM:` plan line (bound by `planHash`) and onto the `proposal` event as `team` {…, `size`, `source`: `default`|`proposal`}; `source` is `default` when the proposal named no `team`. Catalog drafts write `size`, `team` and `teamReason` from the recipe, and fold any helper focus lines into the lead's brief ("Helper focus: …; do not cover …"). `plan-origin.cjs` reports team changes against the draft ("Team: builder helpers 1 → 2", "Team: tester review on → off", "Size: medium → large").
+
+Event shape (identical to the `TEAM:` plan line, fixed key order): `{"builder":{"scouts":0,"review":true},"tester":{"scouts":0,"review":true},"reviewer":{"scouts":0},"fixRounds":1,"maxCalls":0,"ownerReview":true,"size":"small","teamReason":"","source":"default"}`. `maxCalls` 0 means no cap; `teamReason` is always present (`""` when none). A direct run with no approved plan still uses the zero team.

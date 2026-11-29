@@ -1063,7 +1063,7 @@ try {
     $ambition = $control.AMBITION
     $ownerFix = $control.OWNERFIX
     $plan = @($plan -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(AMBITION|OWNERFIX|MODE|TEAM)\s*:' }) -join [Environment]::NewLine
-    # Contract A15: the approved team sizes; absent means no scouts, no per-agent reviews, no fix rounds, no call cap.
+    # Contract A15/A17: the approved team sizes (loop.ps1 fills them from the size table); a direct run has no scouts, per-agent reviews, fix rounds or call cap.
     # Only an approved plan can size the team; a direct run's planner cannot authorise its own scouts or reviews.
     $team = if ($ApprovedPlan) { $control.TEAM } else { $null }
     if ($ApprovedPlan) {

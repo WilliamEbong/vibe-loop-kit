@@ -24,7 +24,23 @@
       "tester",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "large",
+      "why": "Footage, transcript, EDL and MP4; range checks against the source need helpers.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "caption-repair",
@@ -49,7 +65,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "Single caption track repair against a locked cut.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "spoken-audio-conform",
@@ -76,7 +108,23 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "One master conformed to numeric targets; measurement is mechanical.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "social-clip-adaptations",
@@ -103,7 +151,23 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Several destination clips with captions and previews; quotes must keep qualifiers.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "retention-edit-hypothesis",
@@ -127,7 +191,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "One export and one experiment brief; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "visual-reference-direction",
@@ -152,7 +232,27 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "Builder consults several reference collections; tester checks review states.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "search collection set A for references; do not cover other collections",
+          "search the remaining collections; do not repeat set A"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "asset-attribution-ledger",
@@ -177,7 +277,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "Licence terms must match source records; one reviewer helper verifies terms.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "course-objective-alignment",
@@ -202,7 +318,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Objectives mapped to assessments across several artifacts; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "course-learner-path",
@@ -228,7 +360,23 @@
       "planner",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Replay paths in one export; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "essay-source-counterreading",
@@ -252,7 +400,27 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "research",
+      "why": "Quotes and claims need locators in source editions; reviewer helpers check citations.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "verify quotation locators; do not cover factual claims",
+          "verify material factual claims; do not cover quotations"
+        ]
+      }
+    }
   },
   {
     "id": "lorekeeper-continuity",
@@ -278,7 +446,23 @@
       "tester",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "large",
+      "why": "Many scenes and timeline records; each contradiction needs two cited passages.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "video-to-vault-intake",
@@ -305,7 +489,23 @@
       "tester",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "large",
+      "why": "Many recordings to notes with a duplicate manifest; idempotence testing needs fixtures.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "knowledge-conflict-reconcile",
@@ -329,7 +529,23 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "medium",
+      "why": "One note against related wiki entries; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "visual-essay-shot-plan",
@@ -357,7 +573,23 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Script, ledger, references and animatic; claim-to-evidence mapping across many parts.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "course-research-refresh",
@@ -381,6 +613,26 @@
       "builder",
       "reviewer"
     ],
-    "workOrder": "parallel"
+    "workOrder": "parallel",
+    "team": {
+      "size": "research",
+      "why": "Prior and current primary sources vs claim map; evidence retrieval and disposition checks.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "check each claim against the current primary source; do not cover the prior edition",
+          "list what changed between the prior and current sources; do not re-check unchanged claims"
+        ]
+      }
+    }
   }
 ]

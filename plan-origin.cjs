@@ -19,6 +19,23 @@ function describe(proposal, catalog) {
   for (const key of ['graph', 'workOrder', 'allowSpecialist']) {
     if (start[key] !== proposal[key]) changes.push(labels[key] + ': ' + show(key, start[key]) + ' → ' + show(key, proposal[key]));
   }
+  // Team shape (contract A17): size, helpers and reviews per lead, fix rounds, reason.
+  if (start.team) {
+    if (start.size !== proposal.size) changes.push('Size: ' + start.size + ' → ' + (proposal.size ?? 'not stated'));
+    const team = proposal.team;
+    if (!team || typeof team !== 'object') changes.push('Team: left to the size default');
+    else {
+      for (const lead of ['builder', 'tester', 'reviewer']) {
+        const was = start.team[lead], now = team[lead] ?? {};
+        if ((now.scouts ?? null) !== was.scouts) changes.push('Team: ' + lead + ' helpers ' + was.scouts + ' → ' + (now.scouts ?? 'size default'));
+        if (lead !== 'reviewer' && (now.review ?? null) !== was.review) changes.push('Team: ' + lead + ' review ' + (was.review ? 'on' : 'off') + ' → ' + (now.review === undefined ? 'size default' : now.review ? 'on' : 'off'));
+      }
+      if ((team.fixRounds ?? null) !== start.team.fixRounds) changes.push('Team: fix rounds ' + start.team.fixRounds + ' → ' + (team.fixRounds ?? 'size default'));
+      if (team.maxCalls) changes.push('Team: call cap ' + team.maxCalls);
+    }
+    if (String(start.teamReason ?? '').trim() !== String(proposal.teamReason ?? '').trim()) changes.push('Team reason edited');
+    if (proposal.ownerReview === false) changes.push('Owner review: off');
+  }
   const responsibilities = [];
   recipe.steps.forEach((step, i) => {
     const owner = recipe.owners[i];
@@ -38,7 +55,8 @@ function describe(proposal, catalog) {
   // Tool and skill briefs and playbook follow-ups are proposals only: workers get scoped text and the runner
   // executes only confirmed checks, and a follow-up needs its own proposal and approval.
   const fieldOf = owner => owner === 'planner' ? 'criteria' : owner;
-  const resources = catalog.resourcesFor ? catalog.resourcesFor(id) : [];
+  // Shared tool briefs plus any the recipe declares itself.
+  const resources = [...(catalog.resourcesFor ? catalog.resourcesFor(id) : []), ...(Array.isArray(recipe.resources) ? recipe.resources : [])];
   const proposedTools = resources.filter(r => String(proposal[fieldOf(r.owner)] ?? '').includes(r.name + ': ')).map(r => ({ name: r.name, owner: r.owner }));
   const followUps = (catalog.nextStages ? catalog.nextStages(id) : []).map(s => ({ next: s.next, when: s.when }));
   return { origin: changes.length ? 'customised' : 'default', defaultId: id, changes, responsibilities, proposedTools, followUps };

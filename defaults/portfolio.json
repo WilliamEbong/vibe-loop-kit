@@ -21,7 +21,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Two codebooks over sampled passages; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "answer-citation-audit",
@@ -45,7 +61,27 @@
       "tester",
       "builder",
       "builder"
-    ]
+    ],
+    "team": {
+      "size": "research",
+      "why": "Every citation and claim traced to passages; reviewer helpers check contradictory passages.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "resolve cited IDs and support for each claim; do not cover contradictions",
+          "find the strongest contradictory passage; do not re-check citation IDs"
+        ]
+      }
+    }
   },
   {
     "id": "course-objective-transfer",
@@ -69,7 +105,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Assessment, rationales and item map; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "job-evidence-match",
@@ -93,7 +145,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Posting vs evidence into one draft and ledger; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "fare-anomaly-audit",
@@ -117,7 +185,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Timezone and fee edge cases; tester helpers build boundary fixtures.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "project-log-disclosure",
@@ -135,13 +219,29 @@
     "route": "standard",
     "workOrder": "test-first",
     "sources": [
-      "https://github.com/WilliamEbong/pepc-project-log"
+      "https://csrc.nist.gov/pubs/sp/800/188/final"
     ],
     "owners": [
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "One export with sentinel tests; one tester helper inspects nested paths.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "vault-orphan-reconcile",
@@ -165,7 +265,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Note export with aliases and backlinks; reversible merge map, default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "skill-transfer-probe",
@@ -183,13 +299,29 @@
     "route": "standard",
     "workOrder": "test-first",
     "sources": [
-      "https://github.com/WilliamEbong/skills-upgrade-system"
+      "https://nap.nationalacademies.org/catalog/9853"
     ],
     "owners": [
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "One exercise and rubric; learner attempt may be absent.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "goal-hierarchy-audit",
@@ -213,7 +345,23 @@
       "builder",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "small",
+      "why": "One goal tree, cycle and orphan checks.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "video-note-fidelity",
@@ -237,6 +385,22 @@
       "builder",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Clip, transcript, frames and note checked per modality; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   }
 ]

@@ -1,0 +1,723 @@
+[
+  {
+    "id": "stock-count-reconciliation",
+    "title": "Stock count reconciliation against records",
+    "when": "Compare a physical count with system stock records, explain each difference and propose adjustments for the owner to approve. Use when: After a cycle count or full count, or when stock records are suspected to be wrong.",
+    "skip": "Skip if counts match records within the agreed tolerance.",
+    "input": "Count sheets (SKU, location, counted quantity, counter, time), system stock export at count time, recent receipts, sales and transfers.",
+    "steps": [
+      "Freeze — fix the count time and the record snapshot so in-flight movements are known.",
+      "Variance table — SKU and location, counted, recorded, difference, value at cost; likely cause from timing, receipts or transfers.",
+      "Reconciliation — totals of the variance table equal counted minus recorded; every large variance has a cause or a recount request.",
+      "Adjustment proposal — which differences to adjust, which to recount, with value impact."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A variance table with causes, a recount list and a proposed adjustment list with total value impact, all for owner approval. The owner reviews: The variance table, the reconciliation lines and the adjustment proposal with its value impact.",
+    "check": "Sum of variances equals total counted minus total recorded; every variance over the tolerance has a cause or is on the recount list; no adjustment is applied.",
+    "route": "investigate-first",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Cycle_count",
+      "https://en.wikipedia.org/wiki/Stock_keeping_unit"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Many rows and movement records; one helper traces receipts and transfers for large variances.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "trace receipts, sales and transfers around the count time for large variances; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Next count, measure how many proposed adjustments recurred.",
+      "change": "If one cause dominates, propose a process fix at its source.",
+      "stop": "A one-off count records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The investigator fixes the snapshot first; the tester then reconciles the finished variance table."
+      },
+      {
+        "owner": "planner",
+        "name": "inventory system export",
+        "instruction": "Proposed, not run by the host: Export stock records at count time."
+      },
+      {
+        "owner": "planner",
+        "name": "stock adjustment posting",
+        "instruction": "Proposed, not run by the host: Post approved adjustments; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "sku-data-cleanup",
+        "when": "Variances trace back to duplicate or inconsistent product records"
+      },
+      {
+        "to": "reorder-point-proposal",
+        "when": "Stock levels or demand assumptions need resetting"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Build the variance table with causes.",
+        "format": "CSV: sku, location, counted, recorded, diff, value, cause.",
+        "tools": "Count sheets, stock export, movement records.",
+        "notCover": "Changing stock records. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove the variance table reconciles.",
+        "format": "Reconciliation lines and a list of unexplained large variances.",
+        "tools": "Variance table and inputs.",
+        "notCover": "Deciding adjustments. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Propose adjustments and recounts.",
+        "format": "Two lists with value impact and reason.",
+        "tools": "Variance table, tester report.",
+        "notCover": "Posting adjustments to any system. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "reorder-point-proposal",
+    "title": "Reorder points and quantities from sales history",
+    "when": "Propose reorder points, safety stock and order quantities per SKU from sales history and supplier lead times. Use when: Stockouts or excess stock are recurring, or lead times or demand have changed.",
+    "skip": "Skip SKUs with too little history; set them by hand.",
+    "input": "Daily or weekly sales by SKU for at least a year where possible, current stock, supplier lead times and their spread, order costs, holding cost rate, minimum order quantities, and the current reorder point and order quantity per SKU (needed for the current-versus-proposed backtest).",
+    "steps": [
+      "Method choice — state the demand model, service level and minimum history per SKU before computing.",
+      "Computation — demand rate, variability, safety stock, reorder point and order quantity per SKU, rounded to pack and minimum order sizes.",
+      "Backtest — replay last period: would the proposed points have avoided past stockouts, and how much extra stock would they hold.",
+      "Proposal review — flag SKUs with seasonality, promotions or new products where the formula should not be trusted."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A per-SKU table: current and proposed reorder point, safety stock, order quantity, backtest stockouts and average stock, with flags. The owner reviews: The per-SKU proposal with the backtest columns and the flag list.",
+    "check": "Every proposed value is reproducible from the stated formula and inputs; the backtest reports stockouts and average stock for current and proposed settings; SKUs below the history minimum are excluded and listed.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Reorder_point",
+      "https://en.wikipedia.org/wiki/Safety_stock",
+      "https://en.wikipedia.org/wiki/Economic_order_quantity"
+    ],
+    "team": {
+      "size": "large",
+      "why": "Many SKUs and a backtest; helpers handle seasonality and lead-time data.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "estimate lead time and its spread per supplier; do not cover writing the deliverable",
+          "detect seasonality and promotions in sales history; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "replay the last period day by day; do not cover editing the work under test"
+        ]
+      },
+      "reviewer": {
+        "scouts": 1,
+        "focus": [
+          "spot-check the highest-value SKUs; do not cover rewriting the work"
+        ]
+      }
+    },
+    "feedback": {
+      "measure": "After a cycle, compare actual stockouts and stock levels with the backtest.",
+      "change": "If error is systematic for a supplier, adjust its lead-time assumption.",
+      "stop": "Without a full cycle of data, record no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The formula and the backtest are independent once the method is fixed, so build and test run together."
+      },
+      {
+        "owner": "planner",
+        "name": "inventory system update",
+        "instruction": "Proposed, not run by the host: Load approved reorder settings; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "supplier-quote-comparison",
+        "when": "Proposed orders need pricing from more than one supplier"
+      },
+      {
+        "to": "purchase-order-draft",
+        "when": "The owner has chosen the supplier and quantities"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Compute reorder settings per SKU.",
+        "format": "CSV with inputs, formula outputs and rounding.",
+        "tools": "Sales history, lead times, costs, minimum orders.",
+        "notCover": "Placing orders; changing system settings. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Backtest current versus proposed settings.",
+        "format": "Per SKU: stockout days and average stock, both settings. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Sales history and both settings.",
+        "notCover": "Choosing the method. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Say where to trust the proposal and where not.",
+        "format": "Flag list with reasons, then a recommendation.",
+        "tools": "Proposal and backtest.",
+        "notCover": "Approving changes in the inventory system. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "supplier-quote-comparison",
+    "title": "Supplier quote comparison",
+    "when": "Put several supplier quotes on the same footing (unit cost, landed cost, lead time, terms) so the owner can choose. Use when: You have two or more quotes for the same items and they differ in units, terms or extras.",
+    "skip": "Skip if one supplier is required by contract.",
+    "input": "Quotes as received, the item specification, quantities, delivery address, currency rates on a stated date, your payment terms preference.",
+    "steps": [
+      "Normalise — convert each quote to the same unit, currency and quantity; add freight, duties, fees and minimums to a landed cost.",
+      "Spec match — each quoted item matches the specification or the gap is listed; arithmetic re-done independently.",
+      "Comparison — rank on landed cost with lead time, terms, validity date and risks beside it; no hidden assumption."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A comparison table (supplier, unit, landed cost, lead time, terms, validity, spec gaps) and a short recommendation with reasons. The owner reviews: The normalised comparison table and the tester's recomputation.",
+    "check": "Every number traces to a quote line or a stated assumption; landed costs recomputed by the tester match within rounding; spec gaps are listed per supplier.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Request_for_quotation",
+      "https://en.wikipedia.org/wiki/Incoterms"
+    ],
+    "team": {
+      "size": "small",
+      "why": "A few documents; arithmetic is double-checked independently rather than with helpers.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "After delivery, compare actual landed cost with the comparison.",
+      "change": "If freight or duties are underestimated twice, add a default allowance.",
+      "stop": "A one-off purchase records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Quotes must be normalised before they can be checked against the spec."
+      },
+      {
+        "owner": "planner",
+        "name": "currency rate lookup",
+        "instruction": "Proposed, not run by the host: Fetch rates for the stated date."
+      }
+    ],
+    "next": [
+      {
+        "to": "purchase-order-draft",
+        "when": "The owner has chosen the supplier and quantities"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Normalise quotes to landed cost.",
+        "format": "Table with every conversion and assumption shown.",
+        "tools": "Quotes, spec, quantities, currency rates.",
+        "notCover": "Contacting suppliers; accepting a quote. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Recompute costs and check spec match.",
+        "format": "Differences and spec gaps per supplier.",
+        "tools": "Quotes, spec, builder table.",
+        "notCover": "Choosing a supplier. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Recommend with reasons.",
+        "format": "Ranked list, risks, recommendation.",
+        "tools": "Comparison and tester report.",
+        "notCover": "Negotiating or ordering. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "purchase-order-draft",
+    "title": "Purchase order draft for approval",
+    "when": "Prepare a complete purchase order from an approved choice of supplier and items, ready for the owner to review and send. Use when: A supplier and items have been chosen and the order needs writing up correctly.",
+    "skip": "Skip if the supplier's portal builds the order for you.",
+    "input": "Chosen quote, approved quantities, delivery address and dates, payment terms, tax details, PO numbering rule, budget limit.",
+    "steps": [
+      "PO draft — header, lines (SKU, description, quantity, unit price, tax, total), delivery and terms, all from the chosen quote.",
+      "PO checks — line totals and grand total add up; prices match the quote; quantities match the approval; total within the budget limit; PO number follows the rule.",
+      "Approval pack — a one-page summary for the owner with anything that differs from the quote or approval."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A purchase order document marked DRAFT – NOT SENT and a one-page approval summary. The owner reviews: The draft PO and the tester's check list with the budget result.",
+    "check": "Every line price equals the quote price; totals add up; total is at or under the budget limit or the excess is flagged; the document says draft and is not sent.",
+    "route": "standard",
+    "workOrder": "build-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Purchase_order"
+    ],
+    "team": {
+      "size": "small",
+      "why": "One document with exact rules; correctness beats breadth, so reviews are on and helpers are off.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count POs the owner corrected before sending.",
+      "change": "If one field is often corrected, add it to the tester checks.",
+      "stop": "A clean PO records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Checks run against the finished draft; the job is short and well defined."
+      },
+      {
+        "owner": "planner",
+        "name": "PO sender",
+        "instruction": "Proposed, not run by the host: Email or submit the PO to the supplier; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "receiving-three-way-match",
+        "when": "The goods and the invoice have arrived"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Write the purchase order draft.",
+        "format": "PO document with header, lines, totals, marked DRAFT – NOT SENT.",
+        "tools": "Chosen quote, approval, terms.",
+        "notCover": "Sending the order; changing prices or quantities. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove totals, prices and limits.",
+        "format": "Check list with pass or fail per rule.",
+        "tools": "PO draft, quote, approval, budget.",
+        "notCover": "Editing the PO. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Prepare the owner's approval summary.",
+        "format": "One page: what, how much, when, differences.",
+        "tools": "PO, tester report.",
+        "notCover": "Approving or sending. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "receiving-three-way-match",
+    "title": "Receiving check against PO and invoice",
+    "when": "Match what was ordered, what arrived and what was invoiced, line by line, and list what to dispute before paying. Use when: Goods have arrived and an invoice is in, before payment is approved.",
+    "skip": "Skip for prepaid or very small orders under your match threshold.",
+    "input": "The purchase order, receiving note or delivery count, supplier invoice, agreed price and quantity tolerances.",
+    "steps": [
+      "Line match — pair PO, receipt and invoice lines by SKU; record quantity and price for each.",
+      "Tolerance check — quantity received versus ordered versus invoiced, invoice price versus PO price, tax and totals; flag each mismatch beyond tolerance.",
+      "Dispute list — what to pay, what to hold and the message points for the supplier, for the owner to send."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A match table (SKU, ordered, received, invoiced, PO price, invoice price, status) and a pay or hold proposal with dispute points. The owner reviews: The match table and the pay or hold proposal.",
+    "check": "Every invoice line is matched or flagged unmatched; every mismatch beyond tolerance is listed with its amount; the proposal pays nothing itself.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Purchase_order",
+      "https://en.wikipedia.org/wiki/Invoice"
+    ],
+    "team": {
+      "size": "small",
+      "why": "Line-level matching on a few documents; the tester is the main safeguard.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count disputes later confirmed by the supplier.",
+      "change": "If one supplier keeps mismatching, propose tighter receiving checks for them.",
+      "stop": "A clean match records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "The matching rules are fixed in advance, so matching and the tolerance test can be built together."
+      },
+      {
+        "owner": "planner",
+        "name": "accounts payable posting",
+        "instruction": "Proposed, not run by the host: Release approved payment; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "stock-count-reconciliation",
+        "when": "Receipts or cleaned records should be checked against a physical count"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Pair PO, receipt and invoice lines.",
+        "format": "Match table by SKU.",
+        "tools": "PO, receiving note, invoice.",
+        "notCover": "Approving payment. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Apply tolerances and flag mismatches.",
+        "format": "Mismatch list with amounts. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Match table and tolerances.",
+        "notCover": "Deciding disputes. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Propose pay or hold with dispute points.",
+        "format": "Pay amount, hold amount, dispute points per line.",
+        "tools": "Match table and mismatch list.",
+        "notCover": "Contacting the supplier; making payments. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "slow-stock-review",
+    "title": "Dead stock and overstock review",
+    "when": "Find stock that is not selling or is far above need, estimate the cost of holding it, and propose what to do with each item. Use when: Storage is tight, cash is tied up, or before a stocktake or season change.",
+    "skip": "Skip if stock turns are healthy across the range.",
+    "input": "Current stock by SKU with cost, sales history, last sale date, expiry or season data, supplier return terms.",
+    "steps": [
+      "Thresholds — fix what counts as dead (no sale in N days) and overstock (more than N weeks of cover).",
+      "Classification — each SKU into dead, overstock, healthy; value at cost; holding cost estimate; return or clearance options.",
+      "Checks — classification matches thresholds exactly; values add up to stock value; recent arrivals not mislabelled as dead.",
+      "Action proposal — return, bundle, discount, donate, write off or keep, per SKU, with cash and margin effect."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A classified SKU table and an action proposal with expected cash released and margin effect, for owner decision. The owner reviews: The classified table and the action proposal with its cash effect.",
+    "check": "Every SKU is classified by the stated thresholds; class values sum to total stock value; items received inside the threshold window are not marked dead.",
+    "route": "standard",
+    "workOrder": "test-first",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Inventory_turnover",
+      "https://en.wikipedia.org/wiki/ABC_analysis"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Many SKUs; one helper looks up return terms and clearance options.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "look up supplier return terms and clearance options; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "After a cycle, check how much proposed stock cleared.",
+      "change": "If actions fail for a category, change its default action.",
+      "stop": "A one-off review records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Thresholds are decided first and the tests encode them, so classification cannot drift."
+      },
+      {
+        "owner": "planner",
+        "name": "price change upload",
+        "instruction": "Proposed, not run by the host: Apply approved clearance prices; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "price-change-impact",
+        "when": "A clearance or price change is proposed"
+      },
+      {
+        "to": "reorder-point-proposal",
+        "when": "Stock levels or demand assumptions need resetting"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Classify stock and estimate holding cost.",
+        "format": "CSV: sku, class, qty, value, weeks of cover, last sale, options.",
+        "tools": "Stock, sales, terms.",
+        "notCover": "Changing prices or returning goods. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove classification follows the thresholds.",
+        "format": "Misclassified rows and value reconciliation. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Table, thresholds, receipts.",
+        "notCover": "Proposing actions. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Propose an action per SKU.",
+        "format": "Action list with cash and margin effect.",
+        "tools": "Classified table.",
+        "notCover": "Executing any action. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "price-change-impact",
+    "title": "Price change impact estimate",
+    "when": "Estimate what a proposed price change does to revenue, margin and units, with the assumptions shown, before the owner decides. Use when: A supplier cost changes, a competitor moves, or you plan a price change on a group of products.",
+    "skip": "Skip for one item with negligible sales.",
+    "input": "Current prices, unit costs, sales history, the proposed new prices or cost changes, any past price-change results.",
+    "steps": [
+      "Scenarios — fix low, central and high demand responses before computing.",
+      "Model — per product and in total: units, revenue and margin under each scenario versus no change.",
+      "Checks — no-change scenario reproduces current figures; margins use updated costs; totals add up.",
+      "Decision note — break-even demand change, which products carry the risk, and what to watch after the change."
+    ],
+    "owners": [
+      "planner",
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "A scenario table per product and in total, the break-even demand change, and a decision note. The owner reviews: The scenario table and the break-even figures.",
+    "check": "The no-change scenario equals current revenue and margin; every scenario shows its demand assumption; break-even is computed per product.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Price_elasticity_of_demand",
+      "https://en.wikipedia.org/wiki/Contribution_margin"
+    ],
+    "team": {
+      "size": "small",
+      "why": "A spreadsheet-sized model; the risk is a hidden assumption, so the reviewer has a helper to test it.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 0,
+        "review": true
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1,
+        "focus": [
+          "look for past price changes to test the demand assumption; do not cover rewriting the work"
+        ]
+      }
+    },
+    "feedback": {
+      "measure": "After the change, compare actual units with the central scenario.",
+      "change": "If error is one-sided, shift the default demand response.",
+      "stop": "Without post-change data, record no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Scenarios are fixed in advance, so model and checks are independent."
+      },
+      {
+        "owner": "planner",
+        "name": "price list update",
+        "instruction": "Proposed, not run by the host: Load approved prices; owner only."
+      }
+    ],
+    "next": [],
+    "briefs": {
+      "builder": {
+        "objective": "Model the scenarios.",
+        "format": "Table per product and total, assumptions listed.",
+        "tools": "Prices, costs, sales, proposed changes.",
+        "notCover": "Changing prices anywhere. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "tester": {
+        "objective": "Prove the model reproduces today and adds up.",
+        "format": "Check lines. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Model and inputs.",
+        "notCover": "Choosing scenarios. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      },
+      "reviewer": {
+        "objective": "Write the decision note.",
+        "format": "Break-even, risks, what to watch.",
+        "tools": "Model and checks.",
+        "notCover": "Making the decision. This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+      }
+    },
+    "handsOff": "This workflow only drafts, compares and proposes for the owner to decide. It never publishes a post, sends a message or reply, spends money or places an order; those are stop conditions for the run."
+  },
+  {
+    "id": "sku-data-cleanup",
+    "title": "Product and SKU data cleanup",
+    "when": "Find and propose fixes for duplicate, inconsistent or incomplete product records (names, units, barcodes, categories). Use when: Reports disagree, duplicates appear, or before importing products into a new system.",
+    "skip": "Skip if the product list is small and already clean.",
+    "input": "Product master export (SKU, name, unit, barcode, category, supplier codes), any naming and unit rules.",
+    "steps": [
+      "Issue finding — duplicates by barcode and near-identical names, bad check digits, missing fields, mixed units, orphan categories.",
+      "Fix rules — proposed merges keep sales history references; barcode check digits verified; no two SKUs end up with one barcode.",
+      "Change list — a merge and fix list for the owner, grouped by risk, with a rollback note."
+    ],
+    "owners": [
+      "builder",
+      "tester",
+      "reviewer"
+    ],
+    "output": "An issue list and a proposed change file (old value, new value, reason) with a rollback copy of the original rows. The owner reviews: The change file grouped by risk and the validation results.",
+    "check": "Every proposed change has a reason; every barcode in the result passes its check digit; no barcode is shared by two SKUs; the original rows are saved unchanged.",
+    "route": "standard",
+    "workOrder": "parallel",
+    "sources": [
+      "https://en.wikipedia.org/wiki/Global_Trade_Item_Number",
+      "https://en.wikipedia.org/wiki/Stock_keeping_unit"
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Large flat files; one helper chases near-duplicate names while the builder handles rule checks.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 1,
+        "review": true,
+        "focus": [
+          "find near-duplicate product names; do not cover writing the deliverable"
+        ]
+      },
+      "tester": {
+        "scouts": 0,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    },
+    "feedback": {
+      "measure": "Count new duplicates appearing after the cleanup.",
+      "change": "If one entry path creates them, propose a validation rule there.",
+      "stop": "A one-off cleanup records no lesson."
+    },
+    "resources": [
+      {
+        "owner": "planner",
+        "name": "route reason",
+        "instruction": "Rules for clean data are known, so finding issues and writing the rule tests can happen together."
+      },
+      {
+        "owner": "planner",
+        "name": "product master import",
+        "instruction": "Proposed, not run by the host: Apply approved changes; owner only."
+      }
+    ],
+    "next": [
+      {
+        "to": "stock-count-reconciliation",
+        "when": "Receipts or cleaned records should be checked against a physical count"
+      }
+    ],
+    "briefs": {
+      "builder": {
+        "objective": "Find data issues and propose fixes.",
+        "format": "Issue list and change file with reasons.",
+        "tools": "Product export and rules.",
+        "notCover": "Writing changes into any system."
+      },
+      "tester": {
+        "objective": "Prove fixes keep the data valid.",
+        "format": "Rule violations in the proposed result. Write these as checks or fixtures the runner executes on the builder's output; report results only from that run.",
+        "tools": "Change file, export.",
+        "notCover": "Deciding merges."
+      },
+      "reviewer": {
+        "objective": "Group changes by risk for the owner.",
+        "format": "Change list grouped low, medium, high risk, with rollback note.",
+        "tools": "Change file and tests.",
+        "notCover": "Applying changes."
+      }
+    }
+  }
+]

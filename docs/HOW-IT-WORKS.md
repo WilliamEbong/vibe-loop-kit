@@ -15,17 +15,27 @@ Workers receive the text of the files in their scope and return proposed edits. 
 
 ## Team shape
 
-A plan can give each lead agent a small team:
+Every plan runs as a team. The builder and tester each lead their part, and each has its output checked by its own Codex review before it is handed on. These per-agent reviews are on by default; the planner may turn one off, but must say why. Then come the checks, the final review and your review (on by default).
+
+The planner states a size, and the controller fills in any team setting the plan leaves out:
+
+| Size | When | Helpers (builder / tester / reviewer) | Fix rounds |
+|---|---|---|---|
+| small | one file or one mechanical change | 0 / 0 / 0 | 0 |
+| medium | a few files or steps | 1 / 1 / 0 | 0 |
+| large | many files or artifacts | 2 / 2 / 1 | 2 |
+| research | evidence retrieval or many sources | 2 / 1 / 2 | 2 |
+
+With no size given, an investigate-first plan is medium and any other plan is small. The planner can change the team, within 0 to 5 helpers per lead and 0 to 2 fix rounds, but it must give the reason in one line (`teamReason`). The window shows the team, the reason and any change from a catalog default.
 
 | Setting | Range | What it does |
 |---|---|---|
 | `builder.scouts`, `tester.scouts`, `reviewer.scouts` | 0 to 5 | Read-only helper calls that look things up for that agent |
-| `builder.review`, `tester.review` | true or false | An independent review of that agent's own output before it is handed on |
 | `fixRounds` | 0 to 2 | How many times a finding can go back to the agent that owns it |
 | `maxCalls` | 0 or more | A cap on model calls for the run (0 means no extra cap) |
 | `ownerReview` | true or false | Whether a passing run waits for your review (default true) |
 
-The reviewer's own review is the final Codex review. A small fix normally uses no scouts and no per-agent reviews.
+The reviewer's own review is the final Codex review.
 
 ## Choosing a route
 

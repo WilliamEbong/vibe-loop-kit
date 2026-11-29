@@ -44,7 +44,7 @@ bind('asset-attribution-ledger',
   planner('Visual Atlas', 'Request the used-item export with ID, creator, original item URL, licence version and review state. Preserve per-item evidence for derivative crops.'));
 
 bind('video-to-vault-intake video-note-fidelity',
-  planner('video-to-notes', 'Use William’s local feeder on approved inputs to supply source hashes, timecoded speech and frame descriptions within the stated processing cap.'),
+  planner('video-to-notes', 'Use the owner’s local feeder on approved inputs to supply source hashes, timecoded speech and frame descriptions within the stated processing cap.'),
   reviewer('Frame and speech evidence', 'Compare an ambiguous spoken claim and a visible fact with identified timecodes from the actual recording. Preserve the distinction between the two channels.'));
 
 bind('knowledge-conflict-reconcile vault-orphan-reconcile video-to-vault-intake',

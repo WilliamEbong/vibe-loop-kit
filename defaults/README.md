@@ -2,26 +2,30 @@
 
 Ask either host: **“Use Vibe Loop to check whether our two public health indicators are comparable. Show me the starting graph.”** The planner can find a default, inspect it, tailor it to the supplied files and confirmed checks, and show it in the existing approval viewer. Ask for a revision in the same chat. For a novel task say **“Start from scratch.”**
 
-[Browse all 50 defaults and ten conditional playbooks](CATALOG.md).
+[Browse all the defaults and conditional playbooks](CATALOG.md).
 
 ## Start with these
 
 | Work | Try this default | Useful decision it produces |
 |---|---|---|
-| A first research conversation with your sister | `health-indicator-crosswalk` | Can the two series actually be compared across age ranges, denominators, definitions and dates? |
+| Comparing two public health indicators | `health-indicator-crosswalk` | Can the two series actually be compared across age ranges, denominators, definitions and dates? |
 | Human expression analysis | `human-expression-design-audit` | Is the requested contrast estimable given the sample sheet and batches? Stop before fitting a confounded contrast. |
 | Biomedical evidence synthesis | `study-family-linkage` | Which abstracts and follow-up papers are the same underlying study and would otherwise be counted twice? |
 | Financial prediction | `forecast-baseline-challenge` | Does a frozen candidate beat a cheap baseline at the forecast horizons you actually care about? |
 | Historical macro data | `macro-vintage-replay` | Does the signal survive when it sees only the information published at the decision time? |
 | Interviews and social clips | `interview-paper-cut`, then `social-clip-adaptations` if needed | Can you make a shorter edit that still represents what the speaker meant? |
-| REA / Craft Anything style work | `rea-package-asset-diff` or `clean-room-interaction-parity` | Which owned assets changed, or which observable interaction must an independent implementation reproduce? |
-| Qualia | `codebook-drift` | Did the definition change, or did the sample change? Compare the same passages under both frozen codebooks. |
-| CourseForge | `course-learner-path` | Can the learner reach the required end states, including alternate and keyboard-only paths? |
-| Visual Atlas | `asset-attribution-ledger` | Which local assets have sufficient evidence for the proposed use and which need a decision? |
+| Reverse engineering and compatible rebuilds | `rea-package-asset-diff` or `clean-room-interaction-parity` | Which owned assets changed, or which observable interaction must an independent implementation reproduce? |
+| Qualitative coding | `codebook-drift` | Did the definition change, or did the sample change? Compare the same passages under both frozen codebooks. |
+| Online courses | `course-learner-path` | Can the learner reach the required end states, including alternate and keyboard-only paths? |
+| Image and asset libraries | `asset-attribution-ledger` | Which local assets have sufficient evidence for the proposed use and which need a decision? |
 
-**Example with your sister.** Start with an indicator crosswalk for two published tables. If a denominator is missing, keep the affected comparison on hold. If both definitions match and age structure differs, consider a separate age-standardization plan; keep rates crude where the strata or weights are unavailable. An unchanged signed-off crosswalk can be reused. This links two jobs by a finding without automatically paying for two runs.
+**Example: two public health tables.** Start with an indicator crosswalk. If a denominator is missing, keep the affected comparison on hold. If both definitions match and age structure differs, consider a separate age-standardization plan; keep rates crude where the strata or weights are unavailable. An unchanged signed-off crosswalk can be reused. This links two jobs by a finding without automatically paying for two runs.
 
-**Example with investing.** A strong backtest on revised macro data earns a vintage replay before any model tuning. If the advantage disappears with the correct release dates, record that and stop. If it persists, compare against a frozen baseline out of sample. Add transaction-friction analysis only for a question about a tradable strategy.
+**Example: a trading signal.** A strong backtest on revised macro data earns a vintage replay before any model tuning. If the advantage disappears with the correct release dates, record that and stop. If it persists, compare against a frozen baseline out of sample. Add transaction-friction analysis only for a question about a tradable strategy.
+
+## Teams
+
+Every default runs as a team. The builder and tester each have their own Codex review, and each lead gets as many read-only helpers as the work needs: none for a mechanical conversion such as `caption-repair`, one each for most multi-step jobs, and two for evidence-heavy work such as `answer-citation-audit`, whose reviewer helpers have separate jobs (one resolves the citations, the other looks for contradicting passages). The team and the reason for it are part of the draft; `node defaults/catalog.cjs show ID` lists them and CATALOG.md shows them for every default. The planner can change the team for a particular task and says why in one line; the viewer then reports the change against the default.
 
 ## Browse and make a working copy
 
@@ -46,9 +50,9 @@ The recipe's steps describe responsibilities. The owners list maps them to the r
 
 ## Why these defaults
 
-Local roots included Qualia, VisualAtlas, answer-engine, the REA project, video-shotcraft, video-use, CourseForge development folders, the second-brain template and the job-search harness. The authenticated WilliamEbong GitHub inventory additionally surfaced Travel Radar, the PEP-C project log, cf-author, Lorekeeper, skills-upgrade-system and video-to-notes. Selection used relevant README descriptions and public methodology, rather than assuming every repository name represented a working capability. Bio/med, family public-health collaboration and investing were explicit future interests. Pack names organize discovery; they do not restrict how a planner can combine ideas.
+The defaults come from recurring jobs in research, data, media, course and knowledge projects, chosen from their public descriptions and methods rather than from repository names alone. Pack names organize discovery; they do not restrict how a planner can combine ideas.
 
-Each record links to sources. Project links explain where the workflow fits; standards and methodological documentation explain checks. The proposed graphs are our design. Some project links require your GitHub account. Examples: [PRISMA-S](https://www.prisma-statement.org/prisma-search), [Statistics Canada table symbols](https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol), [ALFRED vintage data](https://fred.stlouisfed.org/docs/api/fred/alfred.html), [W3C caption guidance](https://www.w3.org/WAI/media/av/captions/), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html), [clean-room tool project](https://github.com/storytold/craft-anything), [Anthropic's workflow patterns](https://www.anthropic.com/research/building-effective-agents).
+Each record links to sources. Project links explain where the workflow fits; standards and methodological documentation explain checks. The proposed graphs are our design. Examples: [PRISMA-S](https://www.prisma-statement.org/prisma-search), [Statistics Canada table symbols](https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol), [ALFRED vintage data](https://fred.stlouisfed.org/docs/api/fred/alfred.html), [W3C caption guidance](https://www.w3.org/WAI/media/av/captions/), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html), [clean-room tool project](https://github.com/storytold/craft-anything), [Anthropic's workflow patterns](https://www.anthropic.com/research/building-effective-agents).
 
 The cheapest route is often the skip condition. Search and draft generation are deterministic and local. No model session, scheduler, subscription, external message, order, trade or publication is started by the catalog.
 

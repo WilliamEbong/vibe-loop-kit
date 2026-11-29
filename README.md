@@ -33,7 +33,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 ![Mid-run: the tester has finished, and the builder is "Fixing what its review found". A dashed arc labelled "if checks fail" loops back from the checks to the builder.](docs/images/2-fix-loop.png)
 
-**3. Bigger jobs get bigger teams.** For a larger change the plan can let the builder and tester work side by side, each with helpers and a review of its own, before the shared checks and reviews.
+**3. Bigger jobs get bigger teams.** For a larger change the builder and tester work side by side, each with its own helpers and its own review, before the shared checks and reviews.
 
 ![A run where the builder and tester worked in parallel and joined at the checks, followed by the reviewer, the overall review and "You". The side panel shows that it passed, what needs the owner, and what was learned.](docs/images/3-team-and-proof.png)
 
@@ -49,7 +49,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 **An orchestrator starts separate agents.** The chat you talk to plans the work, but it doesn't write the code. A PowerShell runner starts each role (builder, tester, reviewer and, when needed, an investigator and a specialist) as its own process with its own brief. Agents don't share a conversation, so one agent's assumptions can't leak into another agent's judgement. The runner, not the agents, applies the edits and runs your checks.
 
-**Each agent is a lead with its own helpers and its own review.** For a bigger task the plan can give the builder, the tester and the reviewer up to five cheap, read-only helper agents each ("scouts") that look things up for them. The builder and tester can also have their own output reviewed independently before it is handed on. A small fix uses none of this. The plan sets how many helpers each agent gets, how many fix rounds are allowed and a cap on model calls, and the window shows all of it.
+**Each agent is a lead with its own helpers and its own review.** Every plan runs as a team. The builder and the tester each lead their own part, and by default each has its output checked by an independent Codex review before it is handed on. Where the work needs it, a lead also gets cheap, read-only helper agents ("scouts") that look things up for it. The planner sizes the team to the job: a small change gets no helpers, a medium one gets one each for the builder and tester, and a large or research-heavy one gets more, including helpers for the reviewer and up to two fix rounds. The planner can adjust the team, but it has to say why in one line, and the window shows the team and the reason.
 
 **One overall review at the end.** After your checks pass, a reviewer reads the changes against the check results. Then a separate Codex review reads the whole change and flags any claim the evidence doesn't support. The reviewer has to cite check results; "looks good to me" isn't enough.
 
@@ -196,20 +196,21 @@ Add `-WhatIf` to list what it would do without doing it.
 
 **It uses a lot of tokens, on purpose.** Separate agents, separate reviews and a fix loop cost more than a single chat, because you are paying in tokens for the supervision you would otherwise do yourself. Use it for changes you care about, and a normal chat for small tweaks.
 
-The plan sets the size of the team, so the cost grows with the job. These are the kit's own counts of model calls and prompt text by task size:
+The plan sets the size of the team, so the cost grows with the job. These are the kit's own counts for one passing round:
 
-| Task | Files | Model calls | Prompt text sent |
+| Team size | Model calls | Prompt text, compared with no team | Rough tokens |
 |---|---|---|---|
-| Small | 1 | 4 | about 29,000 characters |
-| Medium | 5 | 7 | about 62,000 characters |
-| Large | 20 | 15 | about 319,000 characters |
+| No team | 4 | 1× | about 60,000 |
+| Small | 6 | 1.1× | about 90,000 |
+| Medium | 10 | 2.1× | about 150,000 |
+| Large or research | 14 | 3.2× | about 210,000 |
 
-Checks and bans cost no model calls.
+The token figures allow about 15,000 tokens per call, so they are upper estimates; helper calls are smaller. Checks and bans cost no model calls. For a cheap task the planner can shrink the team, and it says why.
 
 **Limits:**
 
 - **Windows only.** Everything runs through Windows PowerShell 5.1.
-- **Starting plans.** The kit ships a catalog of about 50 ready-made starting plans in `defaults/`. The planner can use one as it is, adapt it, or plan from scratch, and the window says which. See `defaults/README.md`.
+- **Starting plans.** The kit ships a catalog of 76 ready-made starting plans in seven packs in `defaults/`. The planner can use one as it is, adapt it, or plan from scratch, and the window says which. See `defaults/README.md`.
 - **Plan approval is per chat, not per person.** Starting a plan checks the session, project, host and displayed revision, but it can't tell which chat sent the request. Keep the session in the chat where you planned it.
 - **The older entry points don't do all of this.** `codex\run.ps1` on its own (the direct runner) and the native Claude workflow start work immediately and don't write the event stream, so the window can't follow them. The native workflow also skips the Codex review and doesn't read or file global notes. Both are kept only for existing scripts. Use the skill.
 

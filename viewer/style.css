@@ -109,7 +109,15 @@ body.stack .state{display:inline}
 .hub.stopped .disc,.hub.failed .disc{stroke-width:1.2}
 .hub .stopmark{fill:#fff}
 /* a lead's scouts: small points in its hue, hollow while looking, filled when done */
-.hub .scout circle{fill:#000;stroke:var(--c);stroke-width:.9}.hub .scout.working circle{fill:#fff;stroke:#fff}.hub .scout.done circle{fill:var(--c);stroke:none}
+/* a lead's helpers: tiny points on a hairline orbit, in the lead's hue made lighter; working = bright and moving, finished = dimmer at rest, failed = a tiny cross */
+.hub .orbit{fill:none;stroke:var(--c);stroke-opacity:.3;stroke-width:.6}
+.hub .scout{outline:none}.hub .scout .hit{fill:transparent;stroke:none}
+.hub .scout .sat{fill:color-mix(in srgb,var(--c) 55%,#fff);stroke:none}
+.hub .scout.working .sat{fill:color-mix(in srgb,var(--c) 25%,#fff)}
+.hub .scout.done .sat{fill:none;stroke:color-mix(in srgb,var(--c) 55%,#fff);stroke-width:1.1}   /* finished: a ring, the same size as a working point */.hub .scout .glow{fill:color-mix(in srgb,var(--c) 40%,#fff);fill-opacity:.22;stroke:none}
+.hub .scout.planned .sat{fill:none;stroke:color-mix(in srgb,var(--c) 55%,#fff);stroke-width:.9;stroke-dasharray:1.2 1.2;stroke-opacity:.75}   /* planned: a dotted ring, like a planned role's outline */
+.hub .scout.failed .sat{fill:none}.hub .scout .cross{stroke:#fff;stroke-width:.9;stroke-linecap:round}
+.hub .scout:focus-visible .sat,.hub .scout:hover .sat{stroke:#fff;stroke-width:1.1}
 /* the review of a lead's work: a short gate across its outgoing line */
 .peer-gate{fill:none;stroke:var(--line);stroke-width:2;stroke-linecap:round;stroke-opacity:.55}.peer-gate.working,.peer-gate.findings{stroke:#fff;stroke-opacity:1}.peer-gate.pass{stroke:#4ade80;stroke-opacity:.9}.peer-gate.skipped{stroke-dasharray:1 2.5;stroke-opacity:.6}
 .hub.t-gate .disc{fill:var(--c);fill-opacity:.2}   /* the checks gate has presence; after the state rules on purpose */

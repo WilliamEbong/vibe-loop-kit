@@ -22,7 +22,31 @@
       "planner",
       "builder",
       "tester"
-    ]
+    ],
+    "team": {
+      "size": "research",
+      "why": "Dated queries across databases; dedup counts must reconcile.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true,
+        "focus": [
+          "rerun queries on database set A; do not cover other databases",
+          "rerun on the remaining databases; do not repeat set A"
+        ]
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "re-run each dated query's counts against its export; do not cover deduplication",
+          "check the deduplicated ledger keeps every source record; do not re-run queries"
+        ]
+      }
+    }
   },
   {
     "id": "study-family-linkage",
@@ -46,7 +70,27 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "research",
+      "why": "Many reports linked by registry IDs; overlap needs evidence checks.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "confirm registry IDs and shared cohorts for each proposed link; do not cover unlinked reports",
+          "look for reports that should have been linked but were not; do not re-check accepted links"
+        ]
+      }
+    }
   },
   {
     "id": "estimate-extraction-audit",
@@ -71,7 +115,27 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "research",
+      "why": "Estimates extracted from many papers; locators and crude vs adjusted checked.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "match each extracted estimate to its page, table and model; do not cover adjustment sets",
+          "check crude versus adjusted labels and each adjustment set; do not re-locate estimates"
+        ]
+      }
+    }
   },
   {
     "id": "cohort-flow-reconciliation",
@@ -97,7 +161,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Aggregate counts and overlapping exclusions; arithmetic check, default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "health-indicator-crosswalk",
@@ -122,7 +202,23 @@
       "planner",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Many tables, codebooks and geography vintages; row-level comparability fixtures.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "suppression-aware-table-refresh",
@@ -146,7 +242,23 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Two extracts and a revision ledger; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "age-standardization-audit",
@@ -173,7 +285,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Counts, populations and weights; independent recompute, default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "human-gene-identifier-audit",
@@ -197,7 +325,23 @@
       "builder",
       "builder",
       "tester"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "One gene table against a dated HGNC map; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "human-expression-design-audit",
@@ -224,7 +368,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "Confounding and duplicate-sample fixtures; tester helpers assemble them.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "human-expression-results-qc",
@@ -249,7 +409,23 @@
       "tester",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "medium",
+      "why": "One results table with diagnostics; default medium.",
+      "fixRounds": 1,
+      "builder": {
+        "scouts": 1,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 0
+      }
+    }
   },
   {
     "id": "observational-brief-review",
@@ -274,7 +450,23 @@
       "builder",
       "builder",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "large",
+      "why": "Brief, evidence table and subgroups; each headline must reproduce from a row.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 2,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 1
+      }
+    }
   },
   {
     "id": "research-gap-triage",
@@ -302,6 +494,26 @@
       "builder",
       "tester",
       "reviewer"
-    ]
+    ],
+    "team": {
+      "size": "research",
+      "why": "Many search results and dataset dictionaries; reviewer helpers verify fit and gaps.",
+      "fixRounds": 2,
+      "builder": {
+        "scouts": 2,
+        "review": true
+      },
+      "tester": {
+        "scouts": 1,
+        "review": true
+      },
+      "reviewer": {
+        "scouts": 2,
+        "focus": [
+          "verify that each claimed gap has no existing study in the results; do not cover dataset feasibility",
+          "check each candidate dataset dictionary for the needed variables; do not re-search the literature"
+        ]
+      }
+    }
   }
 ]
