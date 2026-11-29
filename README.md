@@ -37,7 +37,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 ![A run where the builder and tester worked side by side and joined at the project tests, followed by the reviewer, the second review and "You". The side panel says everything that ran passed, says that the review of the tester's work was skipped, and gives the sentences to say next.](docs/images/3-team-and-proof.png)
 
-**4. You review the proof and accept or send it back.** Passing checks isn't the end. The orchestrator first compares the result with what you actually asked for: the task, the plan's points and any words you sent back. If something is missing, it fixes the gap in a new revision, up to the project's round limit, and after that it hands the run to you with the gap shown. Only then does the run wait for you, and the side panel tells you what to say. You can accept or send it back at any point. Say "show me what changed" to see the change and its proof (which checks ran and what they returned), then say "accept" to close the run, or say in plain words what is wrong. A send-back is recorded word for word, and the fix runs as a new revision, through all the checks and reviews again. The long arc labelled "you sent it back" in this image is one of those.
+**4. You review the proof and accept or send it back.** Once every check and review has passed, the orchestrator compares the result with what you actually asked for, and fixes any gap in a new revision before it hands the run to you. The run then waits for you, and the side panel tells you what to say. Say "show me what changed" to see the change and its proof (which checks ran and what they returned), then say "accept" to close the run, or say in plain words what is wrong. A send-back is recorded word for word, and the fix runs as a new revision, through all the checks and reviews again. The long arc labelled "you sent it back" in this image is one of those.
 
 ![A run that the owner sent back. A long arc labelled "you sent it back" runs from "You" to the planner, and the side panel says "You sent it back. Next, the Planner plans a fix."](docs/images/4-sent-back.png)
 
@@ -60,7 +60,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 - Anything that would run a new command, apply to every project, or change how runs are planned waits for your OK.
 - You can undo anything the kit adopted on its own.
 
-**Learning is kept per project and globally.** Lessons about your project's code live in that project's `.vibe-loop\lessons.md`. Facts about a tool or host that are true anywhere ("this CLI cannot open X") are kept as global notes in your user folder and read by every project. A proposed lesson does nothing until you approve it. An agent that hits a real obstacle, such as a fact about a tool or an input it was missing, can report it, and up to three per run are saved as proposed notes for you to approve. They are never adopted on their own. The kit refuses a global note that names your project or contains anything that looks like a secret, an email address, a link or a file path.
+**Learning is kept per project and globally.** Lessons about your project's code live in that project's `.vibe-loop\lessons.md`. Facts about a tool or host that are true anywhere ("this CLI cannot open X") are kept as global notes in your user folder and read by every project. A proposed lesson does nothing until you approve it. Agents can also report an obstacle they hit, such as a fact about a tool, and it is saved as a proposed note, never as a rule. The kit refuses a global note that names your project or contains anything that looks like a secret, an email address, a link or a file path.
 
 **It runs on its own until it's done or genuinely blocked.** The orchestrator makes the routine decisions itself, logs each one with how to undo it, and saves everything else for one list at the end. It stops early only for:
 
@@ -72,7 +72,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 Even then it finishes everything that doesn't depend on the blocker, writes a handoff note, and asks all its questions at once.
 
-**You don't have to watch it.** The orchestrator starts the run in the background, so a run that lasts longer than the chat's command time limit still ends with the orchestrator reporting by itself. Claude Code wakes it when the run ends and also checks in every 10 minutes as a backup; Codex keeps asking the kit for the run's status until it ends. The runner records activity every 30 seconds. An agent that goes quiet for 6 minutes (`stallMinutes` in `checks.json`) is restarted once, and if it goes quiet again the run stops with a plain reason. A Codex review that goes quiet twice is skipped and labelled as skipped. Windows shows a notification when the run is waiting for your review, finishes, stops, or is blocked; set `VIBE_LOOP_NOTIFY=off` to turn notifications off.
+**You don't have to watch it.** The run starts in the background, and the chat reports back by itself when it ends or needs you. An agent that goes silent is shown as gone quiet and restarted once, and if it goes quiet again the run stops with a plain reason. Windows shows a notification when a run ends or needs you; set `VIBE_LOOP_NOTIFY=off` to turn notifications off. Details are in [How it works](docs/HOW-IT-WORKS.md#while-it-runs).
 
 ## Why this design
 
@@ -185,7 +185,7 @@ Just talk to the chat. It runs the commands for you.
 | Send work back | Say what's wrong in your own words, for example "the title is cut off on a phone". The fix runs as a new revision through every check and review. |
 | Approve a lesson or held item | "approve L-007" for a project lesson, "approve G-003" for a global note. To turn on a proposed ban, set it to `on` in `.vibe-loop\bans.json`. To adopt a proposed check, add it to `checks` in `.vibe-loop\checks.json`. |
 | Undo something the kit adopted on its own | "Undo T-001", using the ID the window showed. The chat runs `loop.ps1 -Action Undo -Item T-001`. |
-| Pick up after an interrupted chat | Ask for "the Vibe Loop status". The chat runs `loop.ps1 -Action Status`, which gives one plain state (planning, running, stalled, dead, intent, waiting, finished or stopped), how long since the last activity, and the next step. The plan, a readable session log and a handoff note are saved in the project's `.vibe-loop\sessions` folder, so a new chat continues where the old one stopped. |
+| Pick up after an interrupted chat | Ask for "the Vibe Loop status". It tells you what the run is doing now, how long since the last activity, and the next step. The plan, a readable session log and a handoff note are saved in the project's `.vibe-loop\sessions` folder, so a new chat continues where the old one stopped. |
 
 **Tidying up.** Each window's server stops by itself 5 minutes after no page is showing it, unless a run is still in progress. To stop any leftover servers that no page is using and delete session folders older than a week:
 
@@ -210,7 +210,7 @@ The plan sets the size of the team, so the cost grows with the job. These are th
 
 The token figures allow about 15,000 tokens per call, so they are upper estimates; helper calls are smaller. Checks and bans cost no model calls. For a cheap task the planner can shrink the team, and it says why.
 
-Every run also records its own numbers in `.vibe-loop\measurements.jsonl`: its size, helpers, fix rounds, what each check and review caught, model calls, tokens and outcome. The planner reads the recent ones before it chooses a team size. To see the last ten, ask the chat for them; it runs `loop.ps1 -Action Measurements`.
+Each run records how it went (team, fix rounds, what was caught, calls and tokens) in `.vibe-loop\measurements.jsonl`, and the planner sizes the next team from the recent runs.
 
 **Limits:**
 
