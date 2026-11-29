@@ -156,10 +156,42 @@ public static class VibeJob {
             throw new System.ComponentModel.Win32Exception();
         return info.ActiveProcesses == 0;
     }
+    // Total CPU time of every process the job has held: a change means the agent's process tree is doing something.
+    public static long CpuTime(IntPtr job) {
+        Accounting info;
+        if (!QueryInformationJobObject(job, 1, out info, Marshal.SizeOf(typeof(Accounting)), IntPtr.Zero)) return -1;
+        return info.UserTime + info.KernelTime;
+    }
     [DllImport("kernel32.dll")]
     public static extern bool TerminateJobObject(IntPtr job, uint code);
     [DllImport("kernel32.dll")]
     public static extern bool CloseHandle(IntPtr handle);
+}
+// Reads a child's output on its own thread, like ReadToEndAsync, and records when bytes last arrived.
+public class VibePump {
+    readonly System.IO.Stream stream;
+    readonly System.Text.Decoder decoder;
+    readonly System.Text.StringBuilder text = new System.Text.StringBuilder();
+    readonly System.Threading.Thread thread;
+    volatile bool done;
+    public long LastTicks;
+    public VibePump(System.IO.Stream s, System.Text.Encoding e) {
+        stream = s; decoder = e.GetDecoder();
+        thread = new System.Threading.Thread(Run); thread.IsBackground = true; thread.Start();
+    }
+    void Run() {
+        byte[] bytes = new byte[8192]; char[] chars = new char[16384];
+        try {
+            int n;
+            while ((n = stream.Read(bytes, 0, bytes.Length)) > 0) {
+                int c = decoder.GetChars(bytes, 0, n, chars, 0);
+                lock (text) text.Append(chars, 0, c);
+                System.Threading.Interlocked.Exchange(ref LastTicks, DateTime.UtcNow.Ticks);
+            }
+        } catch { } finally { done = true; }
+    }
+    public bool IsCompleted { get { return done; } }
+    public string Result { get { thread.Join(); lock (text) return text.ToString(); } }
 }
 "@
 }
@@ -203,17 +235,75 @@ function Launch($exe,$argv,$inputText,$label) {
         [void][VibeJob]::CloseHandle($job)
         throw
     }
-    $w = @{job=$job;p=$proc;label=$label;until=[DateTime]::UtcNow.AddMinutes($cfg.minutesPerCall)}
+    $w = @{job=$job;p=$proc;label=$label;until=[DateTime]::UtcNow.AddMinutes($cfg.minutesPerCall);exe=$exe;argv=$argv;input=$inputText;activity=[DateTime]::UtcNow;cpu=[long]-1;stalls=0}
     [void]$workers.Add($w)
-    $w.out = $proc.StandardOutput.ReadToEndAsync()
-    $w.err = $proc.StandardError.ReadToEndAsync()
+    $w.out = New-Object VibePump($proc.StandardOutput.BaseStream,(New-Object Text.UTF8Encoding($false)))
+    $w.err = New-Object VibePump($proc.StandardError.BaseStream,(New-Object Text.UTF8Encoding($false)))
     $data = $utf8.GetBytes([string]$inputText)
     $w.pipe = $proc.StandardInput.BaseStream.WriteAsync($data,0,$data.Length)
     return $w
 }
+# Contract A20: the heartbeat in the live directory, written through a temporary file and a rename.
+function Heartbeat([switch]$Force) {
+    if (!$eventsPath) { return }
+    $now = [DateTime]::UtcNow
+    if (!$Force -and $script:heartbeatAt -and ($now - $script:heartbeatAt).TotalSeconds -lt $heartbeatSeconds) { return }
+    $script:heartbeatAt = $now
+    $busy = @($workers | Where-Object { $_.stallable })
+    # Measure-Object cannot take the maximum of DateTime values in Windows PowerShell 5.1; compare them directly.
+    $last = $now
+    if ($busy.Count) { $last = [DateTime]::MinValue; foreach ($b in $busy) { if ([DateTime]$b.activity -gt $last) { $last = [DateTime]$b.activity } } }
+    $file = Join-Path (Split-Path $eventsPath) 'heartbeat.json'
+    $tmp = "$file.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        if ([IO.File]::Exists($file) -and ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint)) { return }
+        [IO.File]::WriteAllText($tmp,([ordered]@{utc=$now.ToString('o');pid=$PID;round=[int]$state.round;agent=(@($busy | ForEach-Object { $_.label }) -join ', ');lastActivityUtc=([DateTime]$last).ToString('o')} | ConvertTo-Json -Compress),$utf8)
+        if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp,$file,[NullString]::Value) } else { [IO.File]::Move($tmp,$file) }
+    } catch { }
+}
+function AgentName($label) {
+    $name = $label -replace '-[0-9a-f]{6}$',''
+    if ($name -eq 'codex-review') { return 'Codex review' }
+    $name = $name -replace '-',' '
+    return $name.Substring(0,1).ToUpper() + $name.Substring(1)
+}
+# A model call with no output and no CPU time for stallMinutes is ended and started once more; a second stall stops the run.
+function Restall($active) {
+    $name = AgentName $active.label
+    $review = $active.tags -and $active.tags.process -eq 'review'
+    if ($active.stalls -ge 1) {
+        $said = if ($review) { "The $name went quiet again, so it is skipped." } else { "The $name went quiet again, so the run stopped." }
+        Live stalled $active.label $said -extra @{attempt=2}
+        throw $(if ($review) { "the $name went quiet twice" } else { "The $name went quiet twice, so the run stopped." })
+    }
+    CountCall $active.label $active.model $active.input.Length
+    Live stalled $active.label "The $name has gone quiet. Trying once more." -extra @{attempt=1}
+    RunLog tried "$($active.label) went quiet for $stallMinutes minutes; started it once more."
+    [void][VibeJob]::TerminateJobObject($active.job,1)
+    $active.p.WaitForExit()
+    $o = [array]::IndexOf(@($active.argv),'-o')
+    if ($o -ge 0 -and [IO.File]::Exists($active.argv[$o + 1])) { [IO.File]::Delete($active.argv[$o + 1]) }
+    $old = @{job=$active.job;p=$active.p}
+    $fresh = Launch $active.exe $active.argv $active.input $active.label
+    [void]$workers.Remove($fresh)
+    foreach ($key in 'job','p','until','out','err','pipe','activity','cpu') { $active[$key] = $fresh[$key] }
+    [void][VibeJob]::CloseHandle($old.job); $old.p.Dispose()
+    $active.stalls = 1
+    $active.pipeError = $null
+    Live working $active.label "Started once more after going quiet." -extra $(if ($active.tags) { $active.tags } else { @{} })
+}
 function Collect($w) {
     while ($true) {
         TimeLeft
+        foreach ($active in @($workers)) {
+            if (!$active.stallable) { continue }
+            $cpu = [VibeJob]::CpuTime($active.job)
+            if ($cpu -ne $active.cpu) { $active.cpu = $cpu; $active.activity = [DateTime]::UtcNow }
+            $bytes = [Math]::Max([long]$active.out.LastTicks,[long]$active.err.LastTicks)
+            if ($bytes -gt $active.activity.Ticks) { $active.activity = New-Object DateTime($bytes,[DateTimeKind]::Utc) }
+            if (![VibeJob]::IsEmpty($active.job) -and ([DateTime]::UtcNow - $active.activity).TotalMinutes -ge $stallMinutes) { Restall $active }
+        }
+        Heartbeat
         foreach ($active in $workers) {
             if ($active.pipe -and $active.pipe.IsCompleted) {
                 # A worker that exits before reading its whole prompt ends the pipe; say so after its exit code, not as a raw error.
@@ -249,7 +339,7 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
     $out = Join-Path $workerTemp "$($state.round)-$file.txt"
     $model = ''
     if ($Engine -eq 'claude') {
-        $argv = @('--print','--output-format','json','--restricted','--tools','','--strict-mcp-config','--disable-slash-commands','--no-session-persistence')
+        $argv = @('--print','--output-format','stream-json','--verbose','--restricted','--tools','','--strict-mcp-config','--disable-slash-commands','--no-session-persistence')
         # Contract A9: the role header names its model (opus lead roles, sonnet for bounded read-only roles).
         # Scouts are bounded read-only calls and share the investigator's model.
         $header = [IO.File]::ReadAllText("$kit\claude\headers\$(if ($role -eq 'scout') { 'investigator' } else { $role }).yml")
@@ -293,6 +383,7 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
         throw
     }
     $w.round = $state.round
+    $w.stallable = $true
     $w.started = [DateTime]::UtcNow
     $w.before = $before
     $w.file = $out
@@ -303,8 +394,13 @@ function Role($role,$packet,$brief='',$label=$role,$extra=@{},$file=$label) {
 }
 # The claude engine prints one JSON result: the answer is .result; models, tokens and cost are recorded with it.
 function ClaudeResult($stdout) {
-    try { $j = $stdout | ConvertFrom-Json } catch { return @{error='printed no Claude JSON result'} }
-    if ($j -is [array]) { $j = @($j | Where-Object { $_.type -eq 'result' }) | Select-Object -Last 1 }
+    # stream-json prints one event per line; a single JSON object or array is accepted too.
+    $j = $null
+    try { $j = $stdout | ConvertFrom-Json } catch {
+        $j = @(foreach ($line in ("$stdout" -split '\r?\n')) { if ($line.Trim()) { try { $line | ConvertFrom-Json } catch { } } })
+    }
+    if ($j -is [array]) { $j = @($j | Where-Object { $_ -and $_.type -eq 'result' }) | Select-Object -Last 1 }
+    if (!$j) { return @{error='printed no Claude JSON result'} }
     if (!$j -or !$j.PSObject.Properties['result']) { return @{error='printed no Claude JSON result'} }
     if ($j.is_error) { return @{error="reported an error: $(@(([string]$j.result).Trim() -split '\r?\n')[0])"} }
     $u = $j.usage
@@ -329,15 +425,31 @@ function Answer($w) {
         throw "Worker $($w.label) exited $($result.exit). $line"
     }
     if ($w.pipeError) { throw "Worker $($w.label) stopped reading its prompt before the end ($($w.pipeError)); its answer was not used." }
+    if ($Engine -ne 'claude' -and "$($result.stderr)" -match '(?i)tokens used\W*([\d,]+)') { $state.codexTokens = [long]$state.codexTokens + [long]($Matches[1] -replace ',','') }
     if ($Engine -eq 'claude') {
         if ($claude.error) { throw "Worker $($w.label) $($claude.error); its answer was not used." }
         [IO.File]::WriteAllText($w.file,$claude.text,$utf8)
         foreach ($k in $claude.usage.Keys) { $w.tags[$k] = $claude.usage[$k] }
+        $state.tokensIn = [long]$state.tokensIn + $claude.usage.tokensIn; $state.tokensOut = [long]$state.tokensOut + $claude.usage.tokensOut
     }
     $archive = Join-Path $evidence ([IO.Path]::GetFileName($w.file))
     [IO.File]::Copy($w.file,$archive)
     foreach ($active in $workers) { $active.before[$archive] = (Get-FileHash -LiteralPath $archive).Hash }
     $value = [IO.File]::ReadAllText($w.file).Trim()
+    # Contract A22: working agents may end with OBSTACLE lines (a tool or environment problem they hit). The reviewer and
+    # planner may not; nobody's lesson-like lines are filed from a working agent's output.
+    if ($w.label -match '^(builder|tester|investigator|specialist)' -or $w.label -match '-scout-\d+$') {
+        $all = @($value -split '\r?\n')
+        $end = $all.Count
+        while ($end -gt 0 -and ($all[$end - 1] -cmatch '^\s*OBSTACLE:\s*\S' -or !$all[$end - 1].Trim())) { $end-- }
+        foreach ($line in @($all | Select-Object -Skip $end)) {
+            if ($line -cmatch '^\s*OBSTACLE:\s*(.+)$') {
+                $fact = LessonText $Matches[1].Trim() '' 200
+                if ($fact -and $fact -notin @($script:obstacles | ForEach-Object { $_.text })) { $script:obstacles += [ordered]@{text=$fact;role=($w.label -replace '-(fix|scout)\S*$','')} }
+            }
+        }
+        $value = (@($all | Select-Object -First $end) -join "`n").Trim()
+    }
     if (!$value -or $value -match '(?m)^BLOCKED:') { throw "$($w.label) needs a decision. $value" }
     $seconds = [math]::Round(([DateTime]::UtcNow - $w.started).TotalSeconds,1)
     Live done $w.label "Completed in ${seconds}s." -extra $w.tags
@@ -381,6 +493,7 @@ function SnapshotFiles($bases,[switch]$EntireProject) {
     foreach ($base in $bases) { Plain $base; $queue.Enqueue($base) }
     while ($queue.Count) {
         TimeLeft
+        Heartbeat
         $path = $queue.Dequeue()
         if ($EntireProject) {
             if ($path -eq $lockPath -or $path -eq $sessionsRoot) { continue }
@@ -517,14 +630,17 @@ function CodexCall($label,$prompt,$extra=@{}) {
     Live working $label $(if ($label -eq 'codex-review') { 'Independent review of the passing change.' } else { "Independent review of the $($tags.lead)'s output." }) -extra $tags
     $reason = ''; $result = $null
     $log = @{round=$state.round;label=([IO.Path]::GetFileNameWithoutExtension($out) -replace '^\d+-','')}
-    try { $result = Collect (Launch $cli.exe $argv $prompt $label) }
+    try { $cw = Launch $cli.exe $argv $prompt $label; $cw.stallable = $true; $cw.tags = $tags; $result = Collect $cw }
     catch {
-        $reason = "codex review could not finish: $($_.Exception.Message)"
+        $why = $_.Exception.Message
         foreach ($w in @($workers | Where-Object { $_.label -eq $label })) { [void]$workers.Remove($w); CloseWorker $w }
+        if ($why -match '^(Call budget reached|Total time limit reached)' -or $why -match 'went quiet twice, so the run stopped' -or
+            ($why -match '^Time limit reached in (.+)\.$' -and $Matches[1] -ne $label)) { throw }
+        $reason = "codex review could not finish: $why"
     }
     if ($result) {
         # codex prints "tokens used" and the count; keep it with the process log and on the done event.
-        if ("$($result.stdout)`n$($result.stderr)" -match '(?i)tokens used\W*([\d,]+)') { $tags.tokens = [long]($Matches[1] -replace ',','') ; $result.usage = [ordered]@{tokens=$tags.tokens} }
+        if ("$($result.stdout)`n$($result.stderr)" -match '(?i)tokens used\W*([\d,]+)') { $tags.tokens = [long]($Matches[1] -replace ',','') ; $result.usage = [ordered]@{tokens=$tags.tokens}; $state.codexTokens = [long]$state.codexTokens + $tags.tokens }
     }
     # Check integrity on every path, a timeout included, after the process tree has ended; then keep the process log.
     $now = SnapshotFiles @($root) -EntireProject
@@ -634,6 +750,7 @@ function AddGap($category,$finding,$passed,$caughtBy) {
     $rows = @($body -split '\r?\n' | Where-Object { $_ -match '^\|\s*R-\d+\s*\|' })
     $next = [int](1 + (@($rows | ForEach-Object { [int]([regex]::Match($_,'R-(\d+)').Groups[1].Value) }) + 0 | Measure-Object -Maximum).Maximum)
     $category = LessonText $category 'uncategorised' 60
+    $state.caught = @($state.caught | Where-Object { $_ }) + "$caughtBy"
     $said = LessonText $finding 'A problem the earlier gates passed.'
     $gates = (@($passed) | ForEach-Object { LessonText $_ '' 40 }) -join ', '
     $id = 'R-{0:D3}' -f $next
@@ -944,7 +1061,28 @@ function Notes([string[]]$argv) {
         return @{exit=$p.ExitCode;stdout=$out.Result.Trim();stderr=$err.Result.Trim()}
     } finally { $p.Dispose() }
 }
+# Contract A22: obstacle reports are proposed notes for the owner, at most 3 a run, never adopted, never filed twice.
+function FileObstacles {
+    $existingNotes = "$(if ([IO.File]::Exists($memory)) { [IO.File]::ReadAllText($memory) })`n$((Notes @('read')).stdout)"
+    foreach ($o in @($script:obstacles | Where-Object { $_ } | Select-Object -First 3)) {
+        if ($existingNotes.Contains("| $($o.text) |")) { $state.report += [Environment]::NewLine + "Obstacle reported by the $($o.role) is already a note: $($o.text)"; continue }
+        $c = Notes @('classify','--text',$o.text,'--project',$root)
+        if ($c.exit -eq 0) {
+            $filed = Notes @('propose','--text',$o.text,'--applies','Tool or environment','--evidence',"Reported by the $($o.role), run $([DateTime]::UtcNow.ToString('yyyy-MM-dd'))",'--project',$root)
+            if ($filed.exit -eq 0 -and $filed.stdout -match '^G-\d+$') {
+                $known = (Notes @('read')).stdout -match "(?m)^\|\s*$($filed.stdout)\s*\|\s*approved\s*\|"
+                Live note '' $o.text -extra @{scope='global';id=$filed.stdout;state=$(if ($known) { 'approved' } else { 'proposed' });source='agent';needsOwner=!$known}
+                $state.report += [Environment]::NewLine + $(if ($known) { "Obstacle reported by the $($o.role), already a global note ($($filed.stdout)). $($o.text)" } else { "Obstacle reported by the $($o.role), held for you as global note $($filed.stdout). $($o.text)" })
+                continue
+            }
+            if ($filed.exit -eq 3) { $state.report += [Environment]::NewLine + "Obstacle reported by the $($o.role) was not saved: $($filed.stderr)"; continue }
+        }
+        $state.report += [Environment]::NewLine + "Obstacle reported by the $($o.role): " + (AppendLesson proposed 'Tool or environment' $o.text "Reported by the $($o.role) (run $runId)." 'Environment changes' 'agent')
+    }
+    $script:obstacles = @()
+}
 function ReportProposals {
+    FileObstacles
     if (!$proposals.Count) { return }
     while ($proposals.Count) {
         $idea = $proposals[0]
@@ -1079,6 +1217,13 @@ try {
             throw "Set $field to a positive number in checks.json. maxRounds must be a whole number."
         }
     }
+    $stallMinutes = 6
+    if ($cfg.PSObject.Properties['stallMinutes']) {
+        $stallMinutes = $cfg.stallMinutes
+        if (($stallMinutes -isnot [int] -and $stallMinutes -isnot [long] -and $stallMinutes -isnot [double] -and $stallMinutes -isnot [decimal]) -or $stallMinutes -le 0 -or
+            ($stallMinutes -is [double] -and ([double]::IsInfinity($stallMinutes) -or [double]::IsNaN($stallMinutes)))) { throw 'Set stallMinutes to a positive number in checks.json.' }
+    }
+    $heartbeatSeconds = if ($env:VIBE_HEARTBEAT_SECONDS) { [double]$env:VIBE_HEARTBEAT_SECONDS } else { 30 }
     try {
         [void]$started.AddMinutes($cfg.minutesPerCall)
         $deadline = $started.AddMinutes($cfg.minutesTotal)
@@ -1132,12 +1277,14 @@ try {
     } else {
         $global = Notes @('read')
         $globalNotes = if ($global.exit -eq 0 -and $global.stdout) { "Global notes (true in any project): $($global.stdout)" } else { 'Global notes: none.' }
-        $plan = Answer (Role planner "Read the eligible lessons first. $globalNotes After the numbered plan append one ROUTE: line containing compact JSON with graph (standard or investigate-first), reason (the evidence or uncertainty behind your choice), and builder, tester, reviewer (text briefs). Prefer standard when the evidence already identifies the relevant boundary. Confirmed scope and checks: $settings" 'Choose a route and assign briefs against the confirmed checks.')
+        $recentRuns = @(MeasurementSummary $root '' '' 5)
+        $sizing = if ($recentRuns.Count) { " Recent runs in this project (data for sizing, not rules): $($recentRuns -join ' | ')." } else { '' }
+        $plan = Answer (Role planner "Read the eligible lessons first. $globalNotes$sizing After the numbered plan append one ROUTE: line containing compact JSON with graph (standard or investigate-first), reason (the evidence or uncertainty behind your choice), and builder, tester, reviewer (text briefs). Prefer standard when the evidence already identifies the relevant boundary. Confirmed scope and checks: $settings" 'Choose a route and assign briefs against the confirmed checks.')
     }
     # Contract A10: the AMBITION line serves the approval binding and the reviewer only; workers never see it.
     # Contract A11: so does the OWNERFIX line (what to learn from a send-back).
     $control = @{}
-    foreach ($name in 'AMBITION','OWNERFIX','MODE','TEAM') {
+    foreach ($name in 'AMBITION','OWNERFIX','INTENTFIX','MODE','TEAM') {
         $found = @($plan -split '\r?\n' | Where-Object { $_ -match "^\s*$name\s*:" })
         if ($found.Count -gt 1) { throw "The plan has more than one $name line." }
         $value = if ($found.Count) { ($found[0] -replace "^\s*$name\s*:\s*",'').Trim() } else { $null }
@@ -1146,7 +1293,8 @@ try {
     }
     $ambition = $control.AMBITION
     $ownerFix = $control.OWNERFIX
-    $plan = @($plan -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(AMBITION|OWNERFIX|MODE|TEAM)\s*:' }) -join [Environment]::NewLine
+    $intentFix = $control.INTENTFIX
+    $plan = @($plan -split '\r?\n' | Where-Object { $_ -notmatch '^\s*(AMBITION|OWNERFIX|INTENTFIX|MODE|TEAM)\s*:' }) -join [Environment]::NewLine
     # Contract A15/A17: the approved team sizes (loop.ps1 fills them from the size table); a direct run has no scouts, per-agent reviews, fix rounds or call cap.
     # Only an approved plan can size the team; a direct run's planner cannot authorise its own scouts or reviews.
     $team = if ($ApprovedPlan) { $control.TEAM } else { $null }
@@ -1157,7 +1305,7 @@ try {
     }
     if (!$team) { $team = '{"builder":{"scouts":0,"review":false},"tester":{"scouts":0,"review":false},"reviewer":{"scouts":0},"fixRounds":0,"maxCalls":0,"ownerReview":true}' | ConvertFrom-Json }
     $state.team = $team
-    $script:learnTests = @(); $script:banIdeas = @(); $script:lastPreFix = @{}
+    $script:learnTests = @(); $script:banIdeas = @(); $script:lastPreFix = @{}; $script:obstacles = @()
     $state.learnedCount = 0
     $state.scoutsUsed = @{}; $state.fixUsed = @{}
     if ($ApprovedPlan) {
@@ -1183,6 +1331,9 @@ try {
         $plannedFix = if ($ownerFix) { $ownerFix | ConvertTo-Json -Compress -Depth 5 } else { '' }
         $shownFix = if ($approvedProposal.PSObject.Properties['ownerFix']) { $approvedProposal.ownerFix | ConvertTo-Json -Compress -Depth 5 } else { '' }
         if ($plannedFix -cne $shownFix) { throw "The approved plan's ownerFix differs from the displayed proposal. Publish a fresh proposal." }
+        $plannedIntent = if ($intentFix) { $intentFix | ConvertTo-Json -Compress } else { '' }
+        $shownIntent = if ($approvedProposal.PSObject.Properties['intentFix']) { $approvedProposal.intentFix | ConvertTo-Json -Compress } else { '' }
+        if ($plannedIntent -cne $shownIntent) { throw "The approved plan's intentFix differs from the displayed proposal. Publish a fresh proposal." }
         # Execute only the graph the owner saw: every displayed route field and the criteria must match the plan.
         $criteria = (@($plan -split '\r?\n' | Where-Object { $_ -notmatch '^\s*ROUTE\s*:' }) -join "`n").Trim()
         foreach ($field in 'graph','workOrder','allowSpecialist','reason','builder','tester','reviewer','text') {
@@ -1206,6 +1357,11 @@ try {
     if ($ApprovedPlan -and $ownerFix) {
         FileOwnerLearning $ownerFix
         $ownerWords = " The owner rejected the previous revision, which passed $(@($ownerFix.passed) -join ', '). The owner said: $($ownerFix.feedback) Fix what the owner describes."
+    }
+    # Contract A21: a fix after a not-met intent check names the gap; the orchestrator's catch is a review gap for later reviews.
+    if ($ApprovedPlan -and $intentFix) {
+        AddGap 'intent' $intentFix.gap $(if ($intentFix.passed) { @($intentFix.passed) } else { @('checks','reviewer') }) 'orchestrator'
+        $ownerWords += " Revision $($intentFix.revision) passed its checks and reviews, but the orchestrator found it does not do what the owner asked: $($intentFix.gap) Fix that gap."
     }
     $gapNote = GapNote
     # Contract A15, checks first: a correction should end as an enforceable test, written by the tester (never the builder).
@@ -1549,13 +1705,8 @@ try {
     if ($state.learned) { $state.report += [Environment]::NewLine + "Learned in this run: " + (@($state.learned) -join " ") }
     # Contract A12/A15: owner review is optional per plan. On, the run waits; off, PASS is final and a send-back still works.
     if ($ApprovedPlan) {
-        if ($team.ownerReview) {
-            $state.ownerReview = "waiting"
-            $state.report += [Environment]::NewLine + "Passed, waiting for your review: accept it, or say what is wrong."
-        } else {
-            $state.ownerReview = "off"
-            $state.report += [Environment]::NewLine + "Owner review is off for this run. You can still send it back."
-        }
+        $state.ownerReview = if ($team.ownerReview) { 'waiting' } else { 'off' }
+        $state.report += [Environment]::NewLine + "Passed. The orchestrator now checks the result against the request" + $(if ($team.ownerReview) { '; then it waits for your review: accept it, or say what is wrong.' } else { '. Owner review is off for this run; you can still send it back.' })
     }
     Node LESSON $lesson
     Write-Output $state.report
@@ -1602,16 +1753,38 @@ try {
         $endExtra = if ($state.codexReview) { @{codexReview=$state.codexReview} } else { @{} }
         $endExtra.calls = [int]$state.callCount
         $endExtra.promptChars = [long]$state.promptChars
-        if ($terminal -eq "PASS" -and $state.ownerReview -eq 'waiting') {
-            Live owner "" "Passed, waiting for your review." -extra @{state="waiting";revision=[int]$state.approvedRevision;proof=$state.proof}
-            $endExtra.ownerReview = "waiting"
-        } elseif ($terminal -eq "PASS" -and $state.ownerReview -eq 'off') { $endExtra.ownerReview = "off" }
+        if ($terminal -eq "PASS" -and $state.ownerReview) {
+            # Contract A21: the orchestrator checks the result against the request before the owner sees it.
+            Live intent "" "Passed. Checking the result against the request." -extra @{state="waiting";revision=[int]$state.approvedRevision;proof=$state.proof;ownerReview=($state.ownerReview -eq 'waiting')}
+            $endExtra.ownerReview = $state.ownerReview
+            $endExtra.intent = "waiting"
+        }
         Live end '' $summary '' '' '' $terminal $endExtra
         $eventWriter.Dispose()
+        if ($terminal -eq 'PASS' -and !$ApprovedPlan) { VibeNotify $kit (Split-Path $eventsPath) "finished/0" 'Vibe Loop: finished' 'The run passed.' }
+        if ($terminal -ne 'PASS') {
+            $title = if ($terminal -eq 'SETUP NEEDED') { 'Vibe Loop: setup needed' } else { 'Vibe Loop: the run stopped' }
+            VibeNotify $kit (Split-Path $eventsPath) "$terminal/$([int]$state.approvedRevision)$(if ($terminal -eq 'SETUP NEEDED') { '/' + [guid]::NewGuid().ToString('N') })" $title (($summary -split '\r?\n')[0])
+        }
     }
     if ($workerTemp) {
         foreach ($file in [IO.Directory]::GetFiles($workerTemp)) { [IO.File]::Delete($file) }
         [IO.Directory]::Delete($workerTemp)
+    }
+    # Contract A23: what this run measured, for sizing later runs (data, not a lesson; never blocks the run's result).
+    if ($lock -and $runId) {
+        try {
+            $sid = if ($eventsPath -and [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($eventsPath)) -match '^vibe-graph-([a-f0-9]{32})$') { $Matches[1] } else { '' }
+            $fixes = [ordered]@{}; foreach ($k in @(if ($state.fixUsed) { $state.fixUsed.Keys })) { $lead = ($k -split '/')[0]; $fixes[$lead] = [int]$fixes[$lead] + [int]$state.fixUsed[$k] }
+            $caught = [ordered]@{}; foreach ($g in @($state.caught | Where-Object { $_ })) { $caught[$g] = [int]$caught[$g] + 1 }
+            foreach ($f in @($state.proofRounds | Where-Object { $_ } | ForEach-Object { $_.failures })) { if ("$f" -match '^(check|ban)/') { $gate = if ($Matches[1] -eq 'ban') { 'bans' } else { 'checks' }; $caught[$gate] = [int]$caught[$gate] + 1 } }
+            AddMeasurement $root ([ordered]@{kind='run';at=[DateTime]::UtcNow.ToString('o');session=$sid;revision=[int]$state.approvedRevision;runId=$runId;
+                graph="$($state.routing.graph)";size="$($team.size)";teamReason="$($team.teamReason)";teamSource="$($team.source)";
+                helpers=@($state.scouts | Where-Object { $_ } | ForEach-Object { [ordered]@{lead=$_.lead;approved=$_.approved;asked=$_.asked;ran=$_.ran} });
+                fixRounds=$fixes;caught=$caught;rounds=[int]$state.round;calls=[int]$state.callCount;promptChars=[long]$state.promptChars;
+                tokensIn=[long]$state.tokensIn;tokensOut=[long]$state.tokensOut;codexTokens=[long]$state.codexTokens;
+                outcome=$(if ($state.node -eq 'LESSON') { 'PASS' } elseif ($state.node -eq 'SETUP NEEDED') { 'SETUP NEEDED' } else { 'STOP' })})
+        } catch { }
     }
     if ($lock) { $lock.Dispose() }
 }

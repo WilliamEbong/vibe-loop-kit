@@ -59,6 +59,9 @@ class Worker {
         } else if (prompt.StartsWith("Implement the plan")) {
             string text = (fixing || mode == "revised") ? "# revised fixture" : (mode == "ban-hit" ? "# hack for now" : "# fixture");
             reply = "{\"edits\":[{\"path\":\"src/settings.py\",\"text\":\"" + text + "\"}]}";
+            // Contract A22: obstacle facts are filed for the owner; a working agent's lesson-like lines never are.
+            // Only trailing OBSTACLE lines count (contract A22): the one before PROPOSAL is ignored.
+            if (mode == "obstacle") reply += "\nOBSTACLE: The tar tool is missing.\nPROPOSAL: Always validate the cart before totals.\nLESSON: Prefer small functions in this project.\nOBSTACLE: The python command is not available on this machine.\nOBSTACLE: The python command is not available on this machine.\nOBSTACLE: Could not read the spreadsheet file type.\nOBSTACLE: The make tool is missing.\nOBSTACLE: The zip tool is missing.";
         } else if (prompt.StartsWith("Design tests")) {
             if (prompt.Contains("Also write one new regression test"))
                 reply = "{\"edits\":[{\"path\":\"test/learned.check.js\",\"text\":\"if(!require('fs').readFileSync('src/settings.py','utf8').includes('revised'))process.exit(1)\"}]}";
@@ -180,6 +183,32 @@ class Worker {
     $r = TeamRun (NewProject 'round2-fix' 1) 'round2-fix' (Team 0 $true 0 $false 0 1) 0
     if (($r.record.agentReviews | Where-Object lead -eq 'builder' | ForEach-Object { "$($_.round):$($_.status)" }) -join ',' -ne '1:findings,1:pass,2:findings,2:pass') { throw "Per-round fix budget wrong: $(($r.record.agentReviews | ForEach-Object { "$($_.round):$($_.status)" }) -join ',')" }
 
+    # Contract A22: up to 3 obstacle facts from a working agent are proposed notes, deduplicated; its PROPOSAL and LESSON lines are not filed.
+    $p = NewProject 'obstacle' 1
+    $r = TeamRun $p 'obstacle' $null 0
+    $notesBody = if ([IO.File]::Exists("$fixture\home\notes.md")) { [IO.File]::ReadAllText("$fixture\home\notes.md") } else { '' }
+    $lessonsBody = [IO.File]::ReadAllText("$p\.vibe-loop\lessons.md")
+    $all = $notesBody + $lessonsBody
+    $obstacleNotes = @($r.events | Where-Object { $_.kind -eq 'note' -and $_.source -eq 'agent' })
+    if ($obstacleNotes.Count -ne 3 -or @($obstacleNotes | Where-Object { $_.state -ne 'proposed' -or !$_.needsOwner }).Count -or
+        ([regex]::Matches($all,'python command is not available')).Count -ne 1 -or $all -notmatch 'spreadsheet file type' -or $all -notmatch 'make tool is missing' -or $all -match 'zip tool|tar tool') { throw "Obstacles not filed as 3 proposed notes: $($obstacleNotes | ConvertTo-Json -Compress)" }
+    if ($all -match 'validate the cart|Prefer small functions') { throw 'A working agent filed a lesson about code' }
+    if ((Get-Content "$p\src\settings.py" -Raw) -notmatch '# fixture') { throw 'Obstacle lines broke the builder answer' }
+    # Contract A23: every run leaves one measurement; the summary action reads them back for sizing.
+    $p = NewProject 'measured' 1
+    [void](TeamRun $p 'agent-revise' (Team 0 $true 0 $false 0 1) 0)
+    [void](TeamRun $p 'agent-stuck' (Team 0 $true 0 $false 0 1) 1)
+    $m = @([IO.File]::ReadAllLines("$p\.vibe-loop\measurements.jsonl") | ForEach-Object { $_ | ConvertFrom-Json })
+    if ($m.Count -ne 2 -or $m[0].kind -ne 'run' -or $m[0].outcome -ne 'PASS' -or $m[0].fixRounds.builder -ne 1 -or $m[0].caught.'builder-review' -ne 1 -or $m[0].calls -lt 4 -or $m[1].outcome -ne 'STOP') { throw "Measurements wrong: $($m | ConvertTo-Json -Compress -Depth 5)" }
+    $summary = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\loop.ps1" -Action Measurements -Project $p | Out-String
+    if ($summary -notmatch 'newest first' -or $summary -notmatch '(?s)unsized standard: STOP in 1 round\(s\).*unsized standard: PASS in 1 round\(s\), \d+ calls; fix rounds builder 1; caught by builder-review 1') { throw "Measurement summary wrong: $summary" }
+    # The summary keeps helper counts (no slash, which the screen would read as a path).
+    [IO.File]::AppendAllText("$p\.vibe-loop\measurements.jsonl",'{"kind":"run","at":"2026-01-02T00:00:00","size":"medium","graph":"standard","outcome":"PASS","rounds":1,"calls":9,"helpers":[{"lead":"builder","approved":2,"asked":1,"ran":1}]}' + "`n")
+    if ((& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\loop.ps1" -Action Measurements -Project $p -Size medium | Out-String) -notmatch 'medium standard: PASS in 1 round\(s\), 9 calls; helpers builder ran 1 of 2') { throw 'Measurement summary lost the helper counts' }
+    foreach ($i in 1..201) { [IO.File]::AppendAllText("$p\.vibe-loop\measurements.jsonl",'{"kind":"run","at":"2026-01-01T00:00:00","size":"small","graph":"standard","outcome":"PASS","rounds":1,"calls":4}' + "`n") }
+    [void](TeamRun $p 'pass' $null 0)
+    if (!(Test-Path "$p\.vibe-loop\measurements-1.jsonl") -or @([IO.File]::ReadAllLines("$p\.vibe-loop\measurements.jsonl")).Count -ne 1) { throw 'Measurements did not rotate at 200 lines' }
+
     # 3. Still failing after the approved fix rounds is a STOP.
     $r = TeamRun (NewProject 'agent-stuck' 1) 'agent-stuck' (Team 0 $true 0 $false 0 1) 1
     if ($r.out -notmatch "own review still finds problems after 1 fix round") { throw 'Per-agent cap not enforced' }
@@ -224,8 +253,8 @@ class Worker {
     if ((& $confirmedOf $p) -ne $confirmed) { throw 'Learning changed the confirmed checks' }
     if ([IO.File]::ReadAllText("$p\.vibe-loop\lessons.md") -notmatch 'enforced by test T-001') { throw 'Lesson does not name what enforces it' }
     if (!@(Get-ChildItem $env:VIBE_TEAM_LOG | Where-Object { [IO.File]::ReadAllText($_.FullName) -match 'proof=True' }).Count -or ![IO.File]::Exists("$p\$($r.record.proofFile)")) { throw 'Proof bundle missing from the review' }
-    $waiting = $r.events | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'waiting' }
-    if (!$waiting.proof -or $waiting.proof.checks[0].id -ne 'suite') { throw 'Owner review does not lead with the proof' }
+    $waiting = $r.events | Where-Object { $_.kind -eq 'intent' -and $_.state -eq 'waiting' }
+    if (!$waiting.proof -or $waiting.proof.checks[0].id -ne 'suite') { throw 'The intent check does not lead with the proof' }
     # Quarantine: the learned test's check fails, then passes on an immediate rerun.
     $env:VIBE_FLAKY = '1'
     $r = TeamRun $p 'revised' $null 0

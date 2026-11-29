@@ -934,8 +934,73 @@ test('Plain round 5: no word for planned or not yet started; headings never repe
   const plan = plain(model(plainFx.plan)); assert.deepEqual([...new Set(Object.entries(plan.nodes).filter(([r]) => r !== 'planner').map(([, w]) => w))], [''])
   const work = plain(model(plainFx.working)); assert.equal(work.nodes.reviewer, ''); assert.equal(work.heading, 'Right now')
   assert.equal(plain(model(plainFx.stopped)).nodes.reviewer, "Didn't run")
-  assert.match(appSrc, /M\.outcome\.status === 'PASS' \? \(\['waiting', 'failed'\]\.includes\(M\.status\.you\) \? 'Passed' : 'Done'\)/)
+  assert.match(appSrc, /M\.outcome\.status === 'PASS' \? \(\['waiting', 'failed'\]\.includes\(M\.status\.you\) \|\| \(M\.intent && M\.intent\.state !== 'met'\) \? 'Passed' : 'Done'\)/)
   assert.match(appSrc, /if \(word\(r\)\) el\('span', \{\}, lab, word\(r\)\)/, 'no empty word line under a name')
+})
+test('No stall (A20): last activity while live; a stall on the agent and in the panel; a dead run has its own state', () => {
+  const live = model(fixture('n-stall-live')), L = plain(live)
+  assert.equal(L.chip, 'Working'); assert.equal(L.now, 'The Builder has gone quiet. Trying once more.'); assert.equal(L.nodes.builder, 'Gone quiet')
+  assert.equal(L.activity, 'Last activity just now.'); assert.ok(atRest(L).includes(L.activity), 'the age is read at rest')
+  assert.ok(!L.happened.some(x => /heartbeat/i.test(x.t)), 'the heartbeat is never a line in What happened')
+  const old = fixture('n-stall-live').map(e => e.kind === 'heartbeat' ? { ...e, ageSeconds: 200 } : e)
+  assert.equal(plain(model(old)).activity, 'Last activity 3 min ago.')
+  // the retried agent finishing ends the stall
+  const over = plain(model([...fixture('n-stall-live'), { kind: 'done', role: 'builder', text: 'Completed in 20s.', utc: '2026-11-27T01:09:00.000Z' }]))
+  assert.notEqual(over.nodes.builder, 'Gone quiet'); assert.doesNotMatch(over.now, /gone quiet/)
+  const stop = model(fixture('n-stall-stop')), S = plain(stop)
+  assert.equal(S.now, 'The Builder went quiet again, so the run stopped.'); assert.equal(S.nodes.builder, 'Went quiet'); assert.ok(blamed(stop, 'builder'))
+  assert.equal(S.activity, '', 'no age once the run has ended')
+  for (const fx of ['n-dead', 'n-dead-exit']) {
+    const D = plain(model(fixture(fx)))
+    assert.equal(D.chip, 'Not responding', fx); assert.equal(D.now, 'The run stopped responding.', fx); assert.deepEqual(D.say, ['"Why did it stop?"'], fx)
+    assert.equal(D.nodes.builder, 'Stopped', fx + ': nothing reads as working'); assert.equal(D.activity, '', fx)
+  }
+  // an agent quiet for 5 min with a fresh heartbeat is alive (a stall is the runner's call), not dead
+  const quiet = fixture('n-dead').map(e => e.kind === 'heartbeat' ? { ...e, beatAgeSeconds: 20 } : e)
+  assert.equal(model(quiet).state, 'Running'); assert.equal(plain(model(quiet)).activity, 'Last activity 5 min ago.')
+})
+test('Intent check (A21): checking, met, not met with its fix, held; an agent obstacle is a suggestion', () => {
+  const run = fixture('live-smoke-demo').slice(0, 50), u = '2026-11-28T01:02:06Z'
+  const end = { kind: 'end', status: 'PASS', text: 'PASS. All checks and the review passed in 1 round(s).', ownerReview: 'waiting', intent: 'waiting', utc: u }
+  const wait = [...run, { kind: 'intent', state: 'waiting', revision: 2, ownerReview: true, text: 'Passed. Checking the result against the request.', utc: u }, end]
+  const C = plain(model(wait))
+  assert.equal(model(wait).state, 'Checking the result'); assert.equal(C.chip, 'Checking'); assert.match(C.now, /checking that it does what you asked/)
+  assert.equal(C.nodes.you, 'After the check'); assert.deepEqual(C.say, [], 'nothing to say while it checks')
+  assert.match(appSrc, /\['waiting', 'failed'\]\.includes\(M\.status\.you\) \|\| \(M\.intent && M\.intent\.state !== 'met'\) \? 'Passed'/, 'the end reads Passed until the check is met')
+  const met = [...wait, { kind: 'intent', state: 'met', revision: 2, by: 'orchestrator', text: 'Checked against the request: this is what was asked.' }, { kind: 'owner', state: 'waiting', revision: 2, text: 'Passed, waiting for your review.' }]
+  const Mt = plain(model(met)); assert.equal(Mt.chip, 'Needs you'); assert.match(Mt.now, /^Everything passed, and it does what you asked\./); assert.equal(Mt.nodes.you, 'Your turn')
+  const noOwner = plain(model([...wait.slice(0, -1), { ...end, ownerReview: '' }, { kind: 'intent', state: 'met', revision: 2 }].map(e => e.kind === 'intent' && e.state === 'waiting' ? { ...e, ownerReview: false } : e)))
+  assert.equal(noOwner.chip, 'Done')
+  const gap = 'The total is right, but the receipt still shows the old price.'
+  const notMet = [...wait, { kind: 'intent', state: 'not-met', revision: 2, by: 'orchestrator', text: gap }]
+  const N = plain(model(notMet)); assert.equal(N.chip, 'Fixing'); assert.equal(N.why, 'Missing: ' + gap); assert.equal(N.nodes.you, 'After the fix')
+  const fix = [...notMet, { ...run.find(e => e.kind === 'proposal'), revision: 3, intentFix: { gap, revision: 2 } }]
+  const F = plain(model(fix)); assert.equal(F.why, 'This round fixes what was missing: ' + gap); assert.ok(!model(fix).intent, 'a new round starts clean')
+  const held = [...wait, { kind: 'intent', state: 'held', revision: 2, text: gap }, { kind: 'owner', state: 'waiting', revision: 2, text: 'Passed its checks, but a gap remains: ' + gap }]
+  const H = plain(model(held)); assert.equal(H.chip, 'Needs you'); assert.match(H.why, /still doesn't fully do what you asked: The total is right/)
+  for (const [st, ev] of Object.entries({ wait, met, notMet, fix, held })) { const Q = plain(model(ev)); for (const x of atRest(Q)) assert.equal(offending(x), '', st + ': ' + x); const own = Q.happened.filter(h => /asked|request|gap is left/.test(h.t)); assert.ok(own.length && own.every(h => !offending(h.t)), st + ': ' + own.map(h => h.t).join(' | ')) }
+  const ob = plain(model([...met, { kind: 'note', source: 'agent', state: 'proposed', id: 'L-104', text: 'The test runner needs a display to open the browser.' }]))
+  assert.ok(ob.learned.some(l => /^An agent ran into an obstacle: The test runner needs a display/.test(l.t) && /approve L-104/.test(l.say)))
+  const caught = plain(model([...fix, { kind: 'gap', caughtBy: 'orchestrator', passed: ['checks', 'reviewer', 'codex-review'], text: gap }]))
+  assert.ok(caught.learned.some(l => /caught by the check against your request/.test(l.t)), JSON.stringify(caught.learned))
+})
+test('Codex no-stall review: a helper or review that goes quiet is said under its lead; a skipped review is never "reviews passed"; a bad stall limit is setup', () => {
+  const run = fixture('n-stall-live').filter(e => e.kind !== 'stalled' && e.kind !== 'heartbeat'), u = '2026-11-27T01:08:00.000Z'
+  const scout = [...run, { kind: 'working', role: 'builder-scout-1', lead: 'builder', process: 'subagent', text: 'Find the storage handler.', utc: u }, { kind: 'stalled', role: 'builder-scout-1', attempt: 1, text: 'The Builder scout 1 has gone quiet. Trying once more.', utc: u }]
+  const S = model(scout), P = plain(S)
+  assert.equal(P.now, 'A helper for the Builder has gone quiet. Trying once more.'); assert.equal(P.nodes.builder, 'Working', 'the lead is still at work')
+  assert.ok(P.happened.some(h => h.t === P.now)); assert.match(appSrc, /const scoutWord = x => M\.stall && M\.stall\.id === x\.id/, 'the helper itself reads Gone quiet')
+  const back = model([...scout, { kind: 'working', role: 'builder-scout-1', lead: 'builder', process: 'subagent', text: 'Find the storage handler.' }, { kind: 'done', role: 'builder-scout-1', lead: 'builder', process: 'subagent', text: 'Completed in 30s.' }])
+  assert.equal(back.stall, null, 'the helper finishing ends the stall')
+  const rv = [...run, { kind: 'stalled', role: 'tester-review-a1b2c3', attempt: 2, text: 'The Tester review went quiet again, so it is skipped.', utc: u }]
+  assert.equal(plain(model(rv)).now, "The review of the Tester's work went quiet again, so it was skipped.")
+  assert.equal(plain(model([...run, { kind: 'stalled', role: 'mystery', attempt: 1 }])).now, plain(model(run)).now, 'an unknown label is ignored')
+  assert.equal(plainStop('STOP. The Builder scout 1 went quiet twice, so the run stopped.').what, 'A helper for the Builder went quiet again, so the run stopped.')
+  // a pass whose second review was skipped, now waiting on the intent check
+  const skip = [...fixture('f-real-pass-skips').filter(e => e.kind !== 'end'), { kind: 'intent', state: 'waiting', revision: 1, ownerReview: false, text: 'Passed. Checking the result against the request.' }, { ...fixture('f-real-pass-skips').find(e => e.kind === 'end'), intent: 'waiting' }]
+  const K = plain(model(skip)); assert.equal(K.chip, 'Checking'); assert.ok(K.extra.length, 'the skip is said')
+  assert.match(K.now, /^Everything that ran passed\. Now checking/); assert.doesNotMatch(K.now, /reviews passed/)
+  const set = plainSetup('Set stallMinutes to a positive number in checks.json.'); assert.ok(!set.generic); assert.match(set.why, /limits/)
 })
 test('Fable: the agent the panel blames for a stop is the one marked as the problem in the graph; an interrupted agent reads Stopped', () => {
   const ev = fixture('live-claude-attempt1'), M = model(ev), P = plain(M)

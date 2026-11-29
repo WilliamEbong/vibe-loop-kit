@@ -45,8 +45,22 @@ function readEvents() {
   lines.pop();
   // Skip a line that is not JSON rather than hiding every event from the viewer.
   const events = lines.filter(Boolean).flatMap(line => { try { const event = JSON.parse(line); return event && typeof event === 'object' && !Array.isArray(event) ? [event] : []; } catch { return []; } });
-  if (fs.existsSync(donePath) && !events.some(event => event.kind === 'end')) {
+  // Only the current run counts: an end recorded before the latest approval belongs to an earlier revision.
+  const approvedAt = events.map(event => event.kind).lastIndexOf('approved');
+  const ended = () => events.slice(approvedAt + 1).some(event => event.kind === 'end');
+  if (fs.existsSync(donePath) && !ended()) {
     events.push({ kind: 'end', status: 'STOP', text: 'Runner exited before recording its final status.' });
+  }
+  // Contract A20: while the current run has no end, the runner's heartbeat is served as one synthetic event (never logged).
+  if (!ended()) {
+    try {
+      const beat = JSON.parse(fs.readFileSync(path.join(directory, 'heartbeat.json'), 'utf8').replace(/^\uFEFF/, '').trim());
+      const last = Date.parse(beat.lastActivityUtc || beat.utc);
+      if (beat && typeof beat === 'object' && Number.isFinite(last)) {
+        events.push({ kind: 'heartbeat', utc: String(beat.utc || ''), agent: String(beat.agent || ''), lastActivityUtc: new Date(last).toISOString(),
+          ageSeconds: Math.max(0, Math.round((Date.now() - last) / 1000)), beatAgeSeconds: Math.max(0, Math.round((Date.now() - (Date.parse(beat.utc) || last)) / 1000)) });
+      }
+    } catch { /* no heartbeat yet, or a write in progress */ }
   }
   return events;
 }

@@ -83,6 +83,8 @@ Write-Host "Live viewer: $url"
 $exitCode = 1
 $running = Join-Path $sessionDir 'running'
 try {
+    # A later revision runs in the same session folder: the previous run's done marker must not mark this one ended.
+    [IO.File]::Delete($done)
     [IO.File]::WriteAllText($running, [string]$PID)
     & (Join-Path $PSScriptRoot 'codex/run.ps1') -Project $projectPath -Task $Task -Engine $Engine -ApprovedPlan $ApprovedPlan -LiveEvents $events
     $exitCode = $LASTEXITCODE

@@ -1,6 +1,6 @@
 # Shared text screening for run.ps1 (lessons) and loop.ps1 (owner feedback, owner lessons, proposed checks).
 # Rules match notes.cjs: no secrets, credentials, email addresses, links, drive or relative paths, control characters.
-$VibeControl = '[\x00-\x1f\x7f\p{Cf}\p{Zl}\p{Zp}]'
+$VibeControl = '[\x00-\x1f\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]'
 $VibeCredential = @(
     'password|secret|token|api[-_ ]?key|\bkey\s*[:=]|private[-_ ]?key|\bpass(?:wd)?\s*[:=]'
     'sk-|gh[pousr]_|github_pat_|AKIA|ASIA|xox[baprs]-|AIza|Bearer\s'
@@ -68,4 +68,55 @@ function AddLogLine([string]$folder,[string]$kind,[string]$text) {
     }
     [IO.File]::AppendAllText($log,"- $([DateTime]::Now.ToString('yyyy-MM-dd HH:mm')) [$kind] $clean" + [Environment]::NewLine,(New-Object Text.UTF8Encoding($false)))
     return $clean
+}
+
+# Contract A23: one JSON line per run in .vibe-loop/measurements.jsonl, rotating to measurements-1.jsonl at 200 lines.
+function AddMeasurement([string]$projectPath,$record) {
+    $file = Join-Path $projectPath '.vibe-loop\measurements.jsonl'
+    if ([IO.File]::Exists($file) -and @([IO.File]::ReadAllLines($file)).Count -ge 200) {
+        $old = Join-Path $projectPath '.vibe-loop\measurements-1.jsonl'
+        if ([IO.File]::Exists($old)) { [IO.File]::Delete($old) }
+        [IO.File]::Move($file,$old)
+    }
+    $body = if ([IO.File]::Exists($file)) { [IO.File]::ReadAllText($file) } else { '' }
+    $tmp = "$file.$([guid]::NewGuid().ToString('N')).tmp"
+    [IO.File]::WriteAllText($tmp,$body + ($record | ConvertTo-Json -Compress -Depth 6) + [Environment]::NewLine,(New-Object Text.UTF8Encoding($false)))
+    if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp,$file,[NullString]::Value) } else { [IO.File]::Move($tmp,$file) }
+}
+# The latest runs of the same size and graph, one line each, newest first; a later send-back is shown on its run.
+function MeasurementSummary([string]$projectPath,[string]$size,[string]$graph,[int]$max=10) {
+    $lines = @()
+    foreach ($name in 'measurements-1.jsonl','measurements.jsonl') {
+        $file = Join-Path $projectPath ".vibe-loop\$name"
+        if ([IO.File]::Exists($file)) { $lines += @([IO.File]::ReadAllLines($file) | Where-Object { $_.Trim() }) }
+    }
+    $backs = Join-Path $projectPath '.vibe-loop\sessions\sent-back.jsonl'
+    if ([IO.File]::Exists($backs)) { $lines += @([IO.File]::ReadAllLines($backs) | Where-Object { $_.Trim() }) }
+    $records = @(foreach ($line in $lines) { try { $line | ConvertFrom-Json } catch { } })
+    $sent = @{}
+    foreach ($r in @($records | Where-Object { $_.kind -eq 'sent-back' })) { $sent["$($r.session)/$($r.revision)"] = $true }
+    $runs = @($records | Where-Object { $_.kind -eq 'run' -and (!$size -or $_.size -eq $size) -and (!$graph -or $_.graph -eq $graph) })
+    [array]::Reverse($runs)
+    $out = foreach ($r in @($runs | Select-Object -First $max)) { try {
+        $helpers = (@($r.helpers) | ForEach-Object { "$($_.lead) ran $($_.ran) of $($_.approved)" }) -join ', '
+        $caught = (@($r.caught.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
+        $fixes = (@($r.fixRounds.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
+        "$($r.at.Substring(0,10)) $(if ($r.size) { $r.size } else { 'unsized' }) $($r.graph): $($r.outcome) in $($r.rounds) round(s), $($r.calls) calls" +
+            $(if ($helpers) { "; helpers $helpers" } else { '' }) + $(if ($fixes) { "; fix rounds $fixes" } else { '' }) +
+            $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
+    } catch { } }
+    $out = @($out | ForEach-Object { LessonText $_ '' 300 } | Where-Object { $_ })
+    return @($out)
+}
+
+# Contract A20: one notification per state per revision, through the host-side notify.ps1 (absent means none).
+function VibeNotify([string]$kitRoot,[string]$liveDir,[string]$key,[string]$title,[string]$text) {
+    $script = Join-Path $kitRoot 'notify.ps1'
+    if (!$liveDir -or ![IO.File]::Exists($script) -or $env:VIBE_LOOP_NOTIFY -eq 'off') { return }
+    $sent = Join-Path $liveDir 'notified.txt'
+    if ([IO.File]::Exists($sent) -and @([IO.File]::ReadAllLines($sent)) -contains $key) { return }
+    [IO.File]::AppendAllText($sent,$key + [Environment]::NewLine)
+    $line = LessonText (HideSensitive $text 200) '' 200
+    if (!$line -or !(SafeCommandText $line)) { $line = 'Open the window for details.' }
+    try { & $script -Title $title -Text $line | Out-Null } catch { }
 }

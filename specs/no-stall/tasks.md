@@ -1,0 +1,8 @@
+- [x] T1 Contract A20 in docs/EVENT-CONTRACT.md (opus2).
+- [x] T2 notify.ps1 with a stubbed test (opus2).
+- [x] T3 server.cjs heartbeat event, with a test in viewer.tests.ps1 (opus2).
+- [x] T4 Skill start-and-wake for Claude Code and Codex, in both installed copies (opus2).
+- [ ] T5 Runner heartbeat, activity, stall and retry, stream-json, notify calls; Status state; Detach; Wait; with tests (opus1).
+- [x] T6 Viewer last-activity, stalled and dead states, with tests (opus4).
+- [ ] T7 Move into the real tree after Fable's "commit done"; run all suites with VIBE_LOOP_VIEWER=none; send README facts to opus6.
+- [ ] T8 Live check on Claude Code: a run longer than the host command limit ends with the orchestrator reporting without being asked.

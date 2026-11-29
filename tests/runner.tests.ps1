@@ -112,6 +112,9 @@ class Fixture {
         int m = Array.IndexOf(args, "--model");
         string model = m >= 0 ? "claude-" + args[m + 1] : "claude-default";
         string quoted = reply.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
+        // Contract A20: --output-format stream-json --verbose prints one event per line; the result comes last.
+        if (Array.IndexOf(args, "stream-json") < 0 || Array.IndexOf(args, "--verbose") < 0) { Console.Write("missing stream-json flags"); return; }
+        Console.Write("{\"type\":\"system\",\"subtype\":\"init\"}\n{\"type\":\"assistant\",\"message\":{\"content\":[]}}\n");
         Console.Write("{\"type\":\"result\",\"is_error\":" + (shape == "error" ? "true" : "false") + ",\"result\":\"" + (shape == "error" ? "Credit balance too low" : quoted) +
             "\",\"usage\":{\"input_tokens\":100,\"cache_creation_input_tokens\":20,\"cache_read_input_tokens\":5,\"output_tokens\":7},\"modelUsage\":{\"" + model + "\":{}},\"total_cost_usd\":0.01}");
     }
@@ -331,7 +334,7 @@ class Fixture {
     }
     $codexEvents = @($seen | Where-Object { $_.role -eq 'codex-review' })
     if (($codexEvents | ForEach-Object { "$($_.kind):$($_.status):$($_.process)" }) -join ',' -ne 'working::review,done:pass:review' -or $seen[-1].codexReview.status -ne 'pass') { throw 'Codex review events missing' }
-    # Live Claude-engine evidence: claude prints JSON; the answer is .result, and models, tokens and cost reach the done event and the process log.
+    # Live Claude-engine evidence: claude prints stream-json (one event per line); the answer is the last result, and models, tokens and cost reach the done event and the process log.
     $builderDone = @($seen | Where-Object { $_.kind -eq 'done' -and $_.role -eq 'builder' })[0]
     if ($builderDone.modelUsed -ne 'claude-opus' -or $builderDone.tokensIn -ne 125 -or $builderDone.tokensOut -ne 7 -or $builderDone.costUsd -ne 0.01) { throw "Claude usage not on the done event: $($builderDone | ConvertTo-Json -Compress)" }
     $claudeRecord = Get-Content "$project\.vibe-loop\run.json" -Raw | ConvertFrom-Json

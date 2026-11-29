@@ -27,7 +27,8 @@ class Worker {
         // The words themselves, not just the heading, must reach the worker.
         bool words = prompt.Contains("The owner said: The settings title is cut off on a phone.");
         File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("VIBE_PROMPT_LOG"), Guid.NewGuid().ToString("N") + ".txt"),
-            role + " owner=" + owner + " words=" + words + " gap=" + prompt.Contains("visual layout (passed by checks, reviewer, codex-review)") + "\n");
+            role + " owner=" + owner + " words=" + words + " gap=" + prompt.Contains("visual layout (passed by checks, reviewer, codex-review)") +
+            " intent=" + prompt.Contains("the orchestrator found it does not do what the owner asked: The title still wraps on a tablet.") + "\n");
         string reply = "{\"edits\":[]}";
         if (role == "builder") reply = "{\"edits\":[{\"path\":\"src/settings.py\",\"text\":\"" + (owner ? "# fixed after owner review" : "# first attempt") + "\"}]}";
         if (role == "reviewer") reply = "EVIDENCE: suite exit 0\nVERDICT: PASS";
@@ -75,9 +76,20 @@ class Worker {
     $out = Loop @('-Action','Propose','-ProposalFile',(Proposal @{}))
     if ($out -notmatch 'Session ([a-f0-9]{32})') { throw 'No session' }
     $s1 = $Matches[1]; $sessions += $s1
-    $out = Loop @('-Action','Approve','-Session',$s1,'-Revision','1') 0 'Passed, waiting for your review'
+    $out = Loop @('-Action','Approve','-Session',$s1,'-Revision','1') 0 'checks the result against the request'
+    # Contract A21: a passing run waits for the orchestrator's intent check before the owner sees it.
     $seen = Events $s1
-    if (@($seen | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'waiting' -and $_.revision -eq 1 }).Count -ne 1 -or $seen[-1].kind -ne 'end' -or $seen[-1].ownerReview -ne 'waiting') { throw 'Run 1 did not wait for the owner' }
+    $end1 = @($seen | Where-Object kind -eq 'end')[-1]
+    if (@($seen | Where-Object { $_.kind -eq 'intent' -and $_.state -eq 'waiting' -and $_.revision -eq 1 -and $_.ownerReview -and $_.proof }).Count -ne 1 -or
+        @($seen | Where-Object { $_.kind -eq 'owner' }).Count -or $end1.intent -ne 'waiting' -or $end1.ownerReview -ne 'waiting') { throw 'Run 1 did not wait for the intent check' }
+    Refused @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',(Proposal @{})) 'waits for the intent check'
+    Refused @('-Action','Intent','-Session',$s1,'-Revision','2','-Verdict','met') 'Stale graph revision'
+    Refused @('-Action','Intent','-Session',$s1,'-Revision','1') 'needs -Verdict'
+    Refused @('-Action','Intent','-Session',$s1,'-Revision','1','-Verdict','not-met','-Text','See C:\notes\gap.txt') 'one line of safe text'
+    Loop @('-Action','Intent','-Session',$s1,'-Revision','1','-Verdict','met') 0 'Passed, waiting for your review' | Out-Null
+    $seen = Events $s1
+    if (@($seen | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'waiting' -and $_.revision -eq 1 -and $_.proof }).Count -ne 1 -or @($seen | Where-Object { $_.kind -eq 'intent' -and $_.state -eq 'met' -and $_.by -eq 'orchestrator' }).Count -ne 1) { throw 'Run 1 did not wait for the owner' }
+    Refused @('-Action','Intent','-Session',$s1,'-Revision','1','-Verdict','met') 'No run is waiting for the intent check'
     Refused @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',(Proposal @{})) 'waiting for your review'
     Refused @('-Action','SendBack','-Session',$s1,'-Revision','2','-FeedbackFile',(Feedback 'x')) 'Stale graph revision'
     $words = 'The settings title is cut off on a phone. Compare with C:\secret\notes.txt'
@@ -107,7 +119,8 @@ class Worker {
     $shown = (Events $s1 | Where-Object kind -eq 'proposal')[-1]
     if ($shown.revision -ne 2 -or $shown.ownerFix.feedback -ne $sent.text -or $shown.ownerFix.check.id -ne 'narrow-title') { throw 'Fix proposal not bound to the send-back' }
     $confirmedBefore = ([IO.File]::ReadAllText($cfgFile) | ConvertFrom-Json).checks | ConvertTo-Json -Depth 5
-    Loop @('-Action','Approve','-Session',$s1,'-Revision','2','-By','owner') 0 'Passed, waiting for your review' | Out-Null
+    Loop @('-Action','Approve','-Session',$s1,'-Revision','2','-By','owner') 0 'checks the result against the request' | Out-Null
+    Loop @('-Action','Intent','-Session',$s1,'-Revision','2','-Verdict','met') 0 'Passed, waiting for your review' | Out-Null
     $after = [IO.File]::ReadAllText($cfgFile) | ConvertFrom-Json
     if (($after.checks | ConvertTo-Json -Depth 5) -ne $confirmedBefore -or @($after.proposedChecks | Where-Object { $_.id -eq 'narrow-title' }).Count -ne 1) { throw 'Proposed check confirmed or missing' }
     $lessons = [IO.File]::ReadAllText("$project\.vibe-loop\lessons.md")
@@ -138,12 +151,14 @@ class Worker {
     $used = (Events $s2 | Where-Object kind -eq 'proposal')[0].lessonsUsed
     if ($used.id -ne $ownerLesson -or $used.store -ne 'project' -or $used.text -notmatch 'phone width') { throw 'lessonsUsed not resolved' }
     Refused @('-Action','Propose','-ProposalFile',(Proposal @{lessonsUsed=@('L-999')})) 'not an observed or approved lesson'
-    Loop @('-Action','Approve','-Session',$s2,'-Revision','1') 0 'waiting for your review' | Out-Null
+    Loop @('-Action','Approve','-Session',$s2,'-Revision','1') 0 'checks the result against the request' | Out-Null
+    Loop @('-Action','Intent','-Session',$s2,'-Revision','1','-Verdict','met') 0 'waiting for your review' | Out-Null
     if (@(PromptLog | Where-Object { $_ -match '^(reviewer|codex-review\S*) .*gap=True' }).Count -ne 2) { throw 'Earlier gap did not reach the next run' }
     Loop @('-Action','SendBack','-Session',$s2,'-Revision','1','-FeedbackFile',(Feedback 'The tone of the error text is too harsh.')) 0 'sent back' | Out-Null
     $fix2 = [ordered]@{lesson='Global: Windows PowerShell decodes native output with the console code page.';category='tone';noCheckReason='Only a person can judge the tone.'}
     Loop @('-Action','Propose','-Session',$s2,'-Revision','1','-ProposalFile',(Proposal @{ownerFix=$fix2})) | Out-Null
-    Loop @('-Action','Approve','-Session',$s2,'-Revision','2','-By','owner') 0 'waiting for your review' | Out-Null
+    Loop @('-Action','Approve','-Session',$s2,'-Revision','2','-By','owner') 0 'checks the result against the request' | Out-Null
+    Loop @('-Action','Intent','-Session',$s2,'-Revision','2','-Verdict','met') 0 'waiting for your review' | Out-Null
     $notes = [IO.File]::ReadAllText("$fixture\home\notes.md")
     if ($notes -notmatch '\| G-\d+ \| approved \| Owner review \| Windows PowerShell decodes native output') { throw 'Global owner lesson not filed approved' }
     $kinds = @(Events $s2 | Where-Object { $_.kind -in 'note','proposed-check' } | ForEach-Object { "$($_.kind):$($_.scope):$($_.state)" })
@@ -152,7 +167,28 @@ class Worker {
     Refused @('-Action','SendBack','-Session',$s2,'-Revision','2','-FeedbackFile',(Feedback 'Still wrong.')) 'Send-back limit reached'
     if (@(Events $s2 | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'sent-back' }).Count -ne $sentBefore) { throw 'A refused send-back was recorded' }
     Copy-Item -LiteralPath "$temp\vibe-graph-$s2\events.jsonl" -Destination "$evidenceDir\events-session2.jsonl" -Force
-    'PASS: owner review waits after PASS; accept closes; send back, fix and accept; stale and early actions refused; owner lesson approved in the right store; proposed check not confirmed; review gap reaches later reviews; lessons used shown; send-back budget holds.'
+
+    # Session 3 (contract A21): the intent check finds a gap; the next revision fixes it with no owner prompt; the cap holds a second gap for the owner.
+    Get-ChildItem -LiteralPath $env:VIBE_PROMPT_LOG | Remove-Item
+    $out = Loop @('-Action','Propose','-ProposalFile',(Proposal @{}))
+    if ($out -notmatch 'Session ([a-f0-9]{32})') { throw 'No session 3' }
+    $s3 = $Matches[1]; $sessions += $s3
+    Loop @('-Action','Approve','-Session',$s3,'-Revision','1') 0 'checks the result against the request' | Out-Null
+    Loop @('-Action','Intent','-Session',$s3,'-Revision','1','-Verdict','not-met','-Text','The title still wraps on a tablet.') 0 'does not meet the request' | Out-Null
+    if ((Loop @('-Action','Status','-Session',$s3)) -notmatch '"phase":\s+"planning"') { throw 'A not-met intent check did not return to planning' }
+    # Codex review: the revision the check rejected cannot be approved again.
+    Refused @('-Action','Approve','-Session',$s3,'-Revision','1') 'The intent check found a gap'
+    Loop @('-Action','Propose','-Session',$s3,'-Revision','1','-ProposalFile',(Proposal @{})) | Out-Null
+    $fix3 = (Events $s3 | Where-Object kind -eq 'proposal')[-1]
+    if ($fix3.intentFix.gap -ne 'The title still wraps on a tablet.' -or $fix3.intentFix.revision -ne 1 -or [IO.File]::ReadAllText("$temp\vibe-graph-$s3\plan-2.txt") -notmatch '(?m)^INTENTFIX: \{"gap":"The title still wraps on a tablet\.","revision":1,"passed":\["checks","reviewer","codex-review"\]\}\r?$') { throw "Intent gap not bound to the fix revision: $($fix3 | ConvertTo-Json -Compress -Depth 4)" }
+    Loop @('-Action','Approve','-Session',$s3,'-Revision','2') 0 'checks the result against the request' | Out-Null
+    if (@(PromptLog | Where-Object { $_ -match '^builder .*intent=True' }).Count -ne 1) { throw 'The intent gap did not reach the builder' }
+    if ([IO.File]::ReadAllText("$project\.vibe-loop\review-gaps.md") -notmatch '\| intent \| checks, reviewer, codex-review \| The title still wraps on a tablet\.[^\r\n]*\| orchestrator \|') { throw 'Intent gap not recorded as caught by the orchestrator' }
+    Loop @('-Action','Intent','-Session',$s3,'-Revision','2','-Verdict','not-met','-Text','The title still wraps on a tablet.') 0 'held for your review' | Out-Null
+    $held = @(Events $s3 | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'waiting' -and $_.revision -eq 2 })
+    if ($held.Count -ne 1 -or $held[0].text -notmatch 'could not close in 1 fix' -or @(Events $s3 | Where-Object { $_.kind -eq 'intent' -and $_.state -eq 'held' }).Count -ne 1) { throw 'Intent cap did not hold the gap for the owner' }
+    Loop @('-Action','Accept','-Session',$s3,'-Revision','2') 0 'accepted' | Out-Null
+    'PASS: intent check before owner review, met, not-met fix and cap; owner review waits after PASS; accept closes; send back, fix and accept; stale and early actions refused; owner lesson approved in the right store; proposed check not confirmed; review gap reaches later reviews; lessons used shown; send-back budget holds.'
 } finally {
     $env:PATH = $oldPath; $env:VIBE_LOOP_HOME = $oldHome; $env:VIBE_PROMPT_LOG = $oldLog
     foreach ($id in $sessions) {

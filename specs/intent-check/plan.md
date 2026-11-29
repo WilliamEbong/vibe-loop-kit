@@ -1,4 +1,4 @@
-## Intent check (A19)
+## Intent check (A21)
 
 - `run.ps1`, on PASS: when the approved plan comes from a live session, it emits `intent` with state `waiting`, the revision and the proof. It no longer emits the owner waiting event, and `end` carries `intent:"waiting"`.
 - `loop.ps1` adds the phase `intent` (approved, then intent, then review, finished or planning).
@@ -28,4 +28,4 @@
 - M: a claims-only final review is logged as done.
 - N: `package.json` of up to 16 KB is added to the scoped inputs.
 
-Events are additive and requested from opus2 for EVENT-CONTRACT (A19 to A21). The viewer mark on the orchestrator node is opus4's.
+Events are additive and requested from opus2 for EVENT-CONTRACT (A21 to A23). The viewer mark on the orchestrator node is opus4's.

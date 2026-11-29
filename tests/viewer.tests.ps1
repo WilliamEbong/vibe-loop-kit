@@ -8,6 +8,7 @@ $oldPath = $env:PATH
 $env:VIBE_LOOP_VIEWER = $null
 $liveDirs = @()
 $demoLinks = @()
+$suiteStart = Get-Date
 try {
     & node "$PSScriptRoot\origin.test.cjs"
     if ($LASTEXITCODE -ne 0) { throw 'Plan origin test failed.' }
@@ -173,6 +174,11 @@ class Worker {
         do { Start-Sleep -Milliseconds 300; $second = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\demo.ps1" -Events $demoEvents -Once 2>&1 | Out-String }
         until ($second -match 'already open' -or $w.Elapsed.TotalSeconds -gt 20)
         if ($second -notmatch 'already open') { throw "A second demo did not defer to the first: $second" }
+        # Stop the first demo only once its viewer process is fully created: a parent killed inside process creation
+        # leaves the child suspended for ever (it never runs, so it can never idle-exit). The started viewer exits by itself.
+        $w.Restart()
+        while (!@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($slow.Id) AND Name='node.exe'").Count -and $w.Elapsed.TotalSeconds -lt 15) { Start-Sleep -Milliseconds 200 }
+        Start-Sleep -Milliseconds 800
         Stop-Process -Id $slow.Id -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 500
         $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\demo.ps1" -Events $demoEvents -Speed 50 -Once 2>&1 | Out-String
@@ -193,6 +199,45 @@ class Worker {
     $w = [Diagnostics.Stopwatch]::StartNew(); while (!(Test-Path "$idleDir\ready") -and $w.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
     [void](Invoke-RestMethod -Uri ((Get-Content "$idleDir\ready") + 'events'))
     if (!$idle.WaitForExit(12000)) { Stop-Process -Id $idle.Id -Force; throw 'An idle viewer did not stop by itself.' }
+    # Contract A20: while no end is recorded the server adds the runner's heartbeat as one synthetic event; after the end it does not.
+    $beatDir = Join-Path $fixture 'heartbeat viewer'
+    [void][IO.Directory]::CreateDirectory($beatDir)
+    [IO.File]::WriteAllLines("$beatDir\events.jsonl", @('{"kind":"working","role":"builder","text":"Build"}'))
+    $activity = [DateTime]::UtcNow.AddSeconds(-125).ToString('o')
+    [IO.File]::WriteAllText("$beatDir\heartbeat.json", (@{utc=[DateTime]::UtcNow.ToString('o');pid=1;round=1;agent='builder';lastActivityUtc=$activity} | ConvertTo-Json))
+    $env:VIBE_LOOP_VIEWER_IDLE_MS = '3000'
+    try { $beatServer = Start-Process $node -PassThru -WindowStyle Hidden -ArgumentList ('"{0}" "{1}"' -f "$kit\viewer\server.cjs", $beatDir) }
+    finally { $env:VIBE_LOOP_VIEWER_IDLE_MS = $null }
+    try {
+        $w.Restart(); while (!(Test-Path "$beatDir\ready") -and $w.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 100 }
+        $served = @(Invoke-RestMethod -Uri ((Get-Content "$beatDir\ready") + 'events') | ForEach-Object { $_ })
+        $beat = $served[-1]
+        if ($beat.kind -ne 'heartbeat' -or $beat.agent -ne 'builder' -or $beat.ageSeconds -lt 120 -or $beat.ageSeconds -gt 140) { throw "Heartbeat event missing or wrong: $($served | ConvertTo-Json -Compress)" }
+        if ((Get-Content "$beatDir\events.jsonl") -match 'heartbeat') { throw 'The heartbeat was written into the event log.' }
+        [IO.File]::AppendAllText("$beatDir\events.jsonl", '{"kind":"end","status":"PASS","text":"PASS."}' + [Environment]::NewLine)
+        $after = @(Invoke-RestMethod -Uri ((Get-Content "$beatDir\ready") + 'events') | ForEach-Object { $_ })
+        if ($after | Where-Object { $_.kind -eq 'heartbeat' }) { throw 'A heartbeat was served after the end.' }
+        # A later revision in the same session: the earlier end no longer hides the new run's heartbeat or a runner exit.
+        [IO.File]::AppendAllText("$beatDir\events.jsonl", '{"kind":"approved","revision":2}' + [Environment]::NewLine)
+        $next = @(Invoke-RestMethod -Uri ((Get-Content "$beatDir\ready") + 'events') | ForEach-Object { $_ })
+        if ($next[-1].kind -ne 'heartbeat') { throw 'An earlier revision''s end hid the current run''s heartbeat.' }
+        [IO.File]::WriteAllText("$beatDir\done", '1')
+        $exited = @(Invoke-RestMethod -Uri ((Get-Content "$beatDir\ready") + 'events') | ForEach-Object { $_ })
+        if (!($exited | Where-Object { $_.kind -eq 'end' -and $_.text -like 'Runner exited*' })) { throw 'A runner exit in a later revision was not shown.' }
+    } finally { if (!$beatServer.WaitForExit(10000)) { Stop-Process -Id $beatServer.Id -Force } }
+    # notify.ps1: off does nothing; the log stub gets one clean line per call; titles and texts are one bounded line.
+    $notifyLog = Join-Path $fixture 'notify.log'
+    $env:VIBE_LOOP_NOTIFY = 'off'; $env:VIBE_LOOP_NOTIFY_LOG = $notifyLog
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\notify.ps1" -Title 'Vibe Loop' -Text 'off'
+        if (Test-Path $notifyLog) { throw 'VIBE_LOOP_NOTIFY=off still notified.' }
+        $env:VIBE_LOOP_NOTIFY = $null
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\notify.ps1" -Title "Vibe Loop`nproject" -Text ('Passed, waiting for your review. ' + ('x' * 400))
+        $lines = @([IO.File]::ReadAllLines($notifyLog))
+        $parts = $lines[0] -split "`t"
+        if ($lines.Count -ne 1 -or $parts.Count -ne 3 -or $parts[1] -ne 'Vibe Loop project' -or $parts[2].Length -gt 200 -or !$parts[2].StartsWith('Passed, waiting')) { throw "Notify stub line wrong: $($lines -join ' | ')" }
+    } finally { $env:VIBE_LOOP_NOTIFY = $null; $env:VIBE_LOOP_NOTIFY_LOG = $null }
+    Write-Output 'PASS heartbeat is served only while a run is live, never logged; notify is one clean line and can be turned off.'
     # cleanup.ps1 finds every kit viewer by its command line, not only registered sessions, and stops those no page uses.
     $orphanDir = Join-Path $fixture 'capture folder'
     [void][IO.Directory]::CreateDirectory($orphanDir)
@@ -215,7 +260,10 @@ class Worker {
         $saved = Join-Path $d.FullName 'viewer.json'
         if ([IO.File]::Exists($saved)) { $prefix = ([IO.File]::ReadAllText($saved) | ConvertFrom-Json).prefix; if ($demoLinks | Where-Object { $_ -like "*$prefix" }) { $mine += $d.FullName } }
     }
-    $deadline = (Get-Date).AddSeconds(8)
+    # A viewer started by this suite and left suspended can never exit by itself: fail rather than leave it behind.
+    $stuck = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*viewer*server.cjs*' -and $_.CreationDate -gt $suiteStart } |
+        Where-Object { $proc = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; $proc -and !@($proc.Threads | Where-Object { $_.WaitReason -ne 'Suspended' }).Count })
+    if ($stuck.Count) { $stuck | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; throw "The viewer suite left $($stuck.Count) suspended viewer process(es)." }    $deadline = (Get-Date).AddSeconds(8)
     do {
         Start-Sleep -Milliseconds 500
         $left = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $cmd = $_.CommandLine; $cmd -like '*viewer*server.cjs*' -and ($mine | Where-Object { $cmd -like "*$_*" }) })
