@@ -78,7 +78,9 @@ function ReviewAction {
     $cap = 1 + [int]$v.team.fixRounds
     # The cap is enforced: once this round's reviews ended held, no more Codex reviews in this round.
     $lastDone = @($n.reviews | Where-Object { [int]$_.round -eq $r -and $_.state -ne 'running' } | Select-Object -Last 1)
-    if ($lastDone.Count -and $lastDone[0].state -eq 'held') { throw "You have used the $cap Codex review(s) this round allows, and the last finding is held for the owner. Do not review again: run NodeDone; the held finding goes to the owner." }
+    # Files fixed after a held review may be reviewed once more; otherwise NodeDone and Checks refuse the changed files while Review refuses the cap.
+    $heldRec = if ($lastDone.Count -and $lastDone[0].state -eq 'held' -and $lastDone[0].file -and [IO.File]::Exists($lastDone[0].file)) { (FileText $lastDone[0].file) | ConvertFrom-Json } else { $null }
+    if ($lastDone.Count -and $lastDone[0].state -eq 'held' -and (!$heldRec -or $heldRec.workHash -eq (WorkHash $n))) { throw "You have used the $cap Codex review(s) this round allows, and the last finding is held for the owner. Do not review again: run NodeDone; the held finding goes to the owner." }
     $base = Join-Path (RevFolder) "reviews\$Node-r$r-$k"
     Emit ([ordered]@{kind='review';node=$Node;round=$r;n=$k;state='running';pid=$PID;findings=@();file="$base.json";text="The kit is running Codex on this agent's work.";utc=(NowUtc)})
     NodeEvent $v $n 'reviewing' "Codex review $k of round $r."
