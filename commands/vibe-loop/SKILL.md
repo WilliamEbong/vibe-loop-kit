@@ -63,6 +63,8 @@ Do every action in the latest `Next` JSON, in order:
 - `wait`: nothing for that node.
 - `propose`, `approve`: go to the proposal or approval part of step 3 for this same session.
 
+When an agent says the shared browser (Playwright) is busy or its tools fail, find out whether another agent of this run holds it and is nearly done. If so, tell the waiting agent to wait for it and try again; otherwise tell it to go on without the browser and name the check it could not run. Never tell it to copy the browser profile or start a second browser.
+
 Do every action in the JSON before running `Next` again; then run `-Action Next` and act on it. When nothing is left but `wait`, `wait-owner`, `report-stall`, `finished` or `stopped` actions you have already reported, start `-Action Wait -Seconds 540` with the tool's `run_in_background` option and end the turn: that wait, each agent session ending a turn, and the cron all wake you. When Wait wakes you ("Something is ready" or "Nothing new after N seconds"), run `Next` and act on what it returns. Never wait in a foreground command. On every wake, including after a compaction, run `Next` and continue.
 
 ## 5. Intent check and the owner's review

@@ -38,6 +38,12 @@ try {
   for (const s of ['model sonnet', 'objective', 'output format', 'do not cover', 'Review', 'NodeDone', 'same session', 'SKILLS:']) {
     assert.ok(lead.includes(s), `roles/lead.md missing "${s}"`);
   }
+  // Backlog 11: what an agent does when the shared Playwright browser is busy or its MCP fails, and what the orchestrator does.
+  assert.match(lead, /Playwright[^.]*busy[^.]*\./i, 'roles/lead.md: no rule for a busy shared browser');
+  assert.match(lead, /never copy its profile/i, 'roles/lead.md: must forbid copying the browser profile');
+  assert.match(lead, /OBSTACLE[^.]*first/i, 'roles/lead.md: the report must lead with the browser obstacle');
+  const skill = fs.readFileSync(path.join(kit, 'commands', 'vibe-loop', 'SKILL.md'), 'utf8');
+  assert.match(skill, /shared browser/i, 'SKILL.md: the orchestrator is not told what to do when an agent finds the browser busy');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
