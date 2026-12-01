@@ -452,8 +452,9 @@ function Answer($w) {
     }
     if (!$value -or $value -match '(?m)^BLOCKED:') { throw "$($w.label) needs a decision. $value" }
     $seconds = [math]::Round(([DateTime]::UtcNow - $w.started).TotalSeconds,1)
-    Live done $w.label "Completed in ${seconds}s." -extra $w.tags
-    RunLog done "$($w.label) finished in ${seconds}s."
+    # I3: a lead's planning call is not the lead finishing its work.
+    if ($w.logName -match '-plan$') { Live done $w.label "Planned in ${seconds}s." -extra $w.tags; RunLog done "$($w.label -replace '-plan$','') planned in ${seconds}s." }
+    else { Live done $w.label "Completed in ${seconds}s." -extra $w.tags; RunLog done "$($w.label) finished in ${seconds}s." }
     return $value
 }
 function ReadRoute([string]$plan) {

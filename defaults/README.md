@@ -1,6 +1,6 @@
 # Vibe Loop workflow defaults
 
-Ask either host: **“Use Vibe Loop to check whether our two public health indicators are comparable. Show me the starting graph.”** The planner can find a default, inspect it, tailor it to the supplied files and confirmed checks, and show it in the existing approval viewer. Ask for a revision in the same chat. For a novel task say **“Start from scratch.”**
+Ask the chat: **“Use Vibe Loop to check whether our two public health indicators are comparable. Show me the starting graph.”** The orchestrator can find a default, inspect it, tailor it to the supplied files and confirmed checks, and show it in the Vibe Loop window. Ask for a revision in the same chat. When no default has every agent the job needs, the orchestrator designs a new graph, saves it in the project and uses it.
 
 [Browse all the defaults and conditional playbooks](CATALOG.md).
 
@@ -25,7 +25,7 @@ Ask either host: **“Use Vibe Loop to check whether our two public health indic
 
 ## Teams
 
-Every default runs as a team. The builder and tester each have their own Codex review, and each lead gets as many read-only helpers as the work needs: none for a mechanical conversion such as `caption-repair`, one each for most multi-step jobs, and two for evidence-heavy work such as `answer-citation-audit`, whose reviewer helpers have separate jobs (one resolves the citations, the other looks for contradicting passages). The team and the reason for it are part of the draft; `node defaults/catalog.cjs show ID` lists them and CATALOG.md shows them for every default. The planner can change the team for a particular task and says why in one line; the viewer then reports the change against the default.
+Every default runs as a team. Each agent has its own Codex review and its own Sonnet helpers, for example two for evidence-heavy work such as `answer-citation-audit`, whose reviewer helpers have separate jobs (one resolves the citations, the other looks for contradicting passages). The team and the reason for it are part of the draft; `node defaults/catalog.cjs show ID` lists them and CATALOG.md shows them for every default. A team never gets smaller than the size default for its job unless the owner asks for that in their own words. The orchestrator may add helpers or agents, and the window shows the change against the default.
 
 ## Browse and make a working copy
 
@@ -42,11 +42,11 @@ node defaults/catalog.cjs draft macro-vintage-replay "Test whether revisions exp
 node defaults/catalog.cjs draft scratch "Describe the new job" --out "$env:TEMP\scratch-starter.json"
 ```
 
-Pick a new output filename for each working copy. A named draft maps the domain steps to planner, builder, tester and reviewer briefs. Customize the copy for the actual inputs, check IDs, scope, work order and stopping conditions. A scratch draft leaves its briefs and acceptance criteria empty for the planner to author. Neither command launches workers. The approved plan is the project-specific copy. A later catalog edit cannot silently change it.
+`node defaults/catalog.cjs graph ID` prints a default as a graph: its agents, their jobs, helpers and reviews, and which agent follows which. A graph is a starting point. Add the agents the job needs, adapt each job to the actual inputs, check IDs and scope, and save the result in the project with `loop.ps1 -Action SaveGraph`. `draft` makes a background-mode proposal; in session mode use `graph`, and the orchestrator writes the session proposal around it. Pick a new output filename for each working copy. A scratch draft leaves its briefs and acceptance criteria empty for the orchestrator to write. None of these commands start agents. The approved plan is the project-specific copy. A later catalog edit cannot silently change it.
 
 Ten conditional playbooks connect related defaults. Their edges name the evidence that justifies starting another job. Show the proposed chain in chat, preview the current stage in the viewer, and seek approval for each new run. An open question can end a playbook.
 
-The recipe's steps describe responsibilities. The owners list maps them to the real host roles. A default can have a script-written check or a human adjudication requirement without introducing another agent process. A model can author a script from scoped text; actual media processing, local data queries and external retrieval require appropriate tools, inputs, and execution evidence. The current visual runner supplies text to workers. Have the owner/team provide authorized aggregate or deidentified summaries suitable for the chosen model; a local viewer does not make a hosted model local. Keep direct identifiers, credentials, raw personal records and unpublished sensitive transcripts outside model-bound paths. Where the necessary evidence or capability is missing, narrow the work to an auditable plan/script or report the missing dependency. Never claim an experiment, render, comparison or playback took place without evidence.
+The recipe's steps describe responsibilities. When a step needs its own agent, such as a visual designer or a data engineer, give it its own node in the graph. A default can also have a script-written check or a human adjudication requirement. A model can author a script from scoped text; actual media processing, local data queries and external retrieval require appropriate tools, inputs, and execution evidence. In background mode (hosts that cannot open sessions) the kit's script gives agents text only and no tools. Have the owner/team provide authorized aggregate or deidentified summaries suitable for the chosen model; a local viewer does not make a hosted model local. Keep direct identifiers, credentials, raw personal records and unpublished sensitive transcripts outside model-bound paths. Where the necessary evidence or capability is missing, add the agent or tool that supplies it, or report the missing dependency. Never claim an experiment, render, comparison or playback took place without evidence.
 
 ## Why these defaults
 
@@ -54,7 +54,7 @@ The defaults come from recurring jobs in research, data, media, course and knowl
 
 Each record links to sources. Project links explain where the workflow fits; standards and methodological documentation explain checks. The proposed graphs are our design. Examples: [PRISMA-S](https://www.prisma-statement.org/prisma-search), [Statistics Canada table symbols](https://www.statcan.gc.ca/en/concepts/definitions/guide-symbol), [ALFRED vintage data](https://fred.stlouisfed.org/docs/api/fred/alfred.html), [W3C caption guidance](https://www.w3.org/WAI/media/av/captions/), [FFmpeg filters](https://ffmpeg.org/ffmpeg-filters.html), [clean-room tool project](https://github.com/storytold/craft-anything), [Anthropic's workflow patterns](https://www.anthropic.com/research/building-effective-agents).
 
-The cheapest route is often the skip condition. Search and draft generation are deterministic and local. No model session, scheduler, subscription, external message, order, trade or publication is started by the catalog.
+Each default names when it does not apply. Search and draft generation are deterministic and local. The catalog itself starts no session, scheduler, subscription, external message, order, trade or publication; the orchestrator opens the sessions.
 
 
 ## What improves from one run to the next

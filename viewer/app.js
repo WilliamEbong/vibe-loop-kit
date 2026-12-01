@@ -4,7 +4,7 @@
 
 const LABEL = { you: 'You', planner: 'Planner', investigator: 'Investigator', specialist: 'Specialist', builder: 'Builder', tester: 'Tester', checks: 'Project tests', reviewer: 'Reviewer', 'codex-review': 'Second review' }
 const ALIAS = { plan: 'planner', investigate: 'investigator', build: 'builder', test: 'tester', check: 'checks', review: 'reviewer', runner: 'checks' }
-const role = v => { const id = String(v || '').toLowerCase().replace(/^vibe-/, ''); return ALIAS[id] || id }
+const role = v => { const id = String(v || '').toLowerCase().replace(/^vibe-/, ''); return Object.prototype.hasOwnProperty.call(ALIAS, id) ? ALIAS[id] : id }
 const name = r => LABEL[r] || r
 // Role identity by purpose (linework v3). Hue marks the group, symbol and size the member; state never
 // changes these. Planner: largest, blue hexagon. Builder (rounded square, makes) and tester (circle,
@@ -17,7 +17,9 @@ const TYPE = {
   reviewer: { hue: '#14b8a6', sym: 'oct', r: 8 }, 'codex-review': { hue: '#14b8a6', sym: 'oct', r: 6.5 },
   // the owner is not an agent: a warm capsule, the one mark outside the blue-green agent palette
   you: { hue: '#f5b544', sym: 'capsule', r: 7 } }
-const ty = r => TYPE[r] || { hue: '#2ec4e6', sym: 'circle', r: 12 }
+// a graph node of a kind the viewer has no symbol for is drawn as a maker (the Builder's symbol); its own label names it
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
+const ty = (r, M) => M && M.kinds && own(M.kinds, r) ? (own(TYPE, M.kinds[r]) ? TYPE[M.kinds[r]] : TYPE.builder) : own(TYPE, r) ? TYPE[r] : { hue: '#2ec4e6', sym: 'circle', r: 12 }
 const STATUS = { working: 'Working', done: 'Finished', idle: 'Not started', planned: 'Planned', failed: 'Failed', waiting: 'Waiting', stopped: 'Stopped while working' }
 // the final Codex review is the overall review (contract A15)
 const roleName = (M, r) => agentName(M, r)
@@ -25,7 +27,7 @@ const roleWord = (M, r) => nodeWord(M, r)
 const poly = (k, rad, rot) => Array.from({ length: k }, (_, i) => { const a = rot + i * 2 * Math.PI / k; return (i ? 'L' : 'M') + (rad * Math.cos(a)).toFixed(2) + ',' + (rad * Math.sin(a)).toFixed(2) }).join('') + 'Z'
 // One decision for the whole page: wide only when each route column gets at least 140 px beside a 340 px rail.
 const layoutMode = (width, columns) => (width - 420 - 140) / Math.max(1, columns - 1) >= 130 ? 'wide' : 'stack'
-const FIELDS = { task: 'task', graph: 'graph', workOrder: 'work order', allowSpecialist: 'specialist consultation', reason: 'rationale', builder: 'builder brief', tester: 'tester brief', reviewer: 'reviewer brief', text: 'acceptance criteria' }
+const FIELDS = { task: 'task', graph: 'graph', workOrder: 'work order', allowSpecialist: 'specialist consultation', reason: 'rationale', builder: 'builder brief', tester: 'tester brief', reviewer: 'reviewer brief', text: 'acceptance criteria', graphSpec: 'agents' }
 
 // Edges the runner can perform for an approved route (codex/run.ps1). kind: plan | optional | revise.
 function topology(p, handoffs) {
@@ -48,9 +50,27 @@ function topology(p, handoffs) {
   for (const h of handoffs) if (LABEL[h.from] && LABEL[h.to]) add(h.from, h.to, 'extra')
   return E
 }
+// Session mode (contract section 2): the graph file's nodes in its own order. A node with no `after` starts
+// from the Planner; a node nothing follows feeds the checks; then the fixed gates. A failed check goes back
+// to the first node that owns files (the built-in shapes: the Builder).
+function graphEdges(G) {
+  const ids = G.nodes.map(n => n.id), E = [], add = (a, b, kind) => E.push([a, b, kind])
+  for (const n of G.nodes) { const up = (Array.isArray(n.after) ? n.after : []).filter(a => ids.includes(a)); if (up.length) up.forEach(a => add(a, n.id, 'plan')); else add('planner', n.id, 'plan') }
+  for (const id of ids) if (!G.nodes.some(n => Array.isArray(n.after) && n.after.includes(id))) add(id, 'checks', 'plan')
+  const fixer = (G.nodes.find(n => n.kind === 'builder') || G.nodes.find(n => Array.isArray(n.paths) && n.paths.length) || G.nodes[0]).id
+  add('checks', 'reviewer', 'plan'); add('checks', fixer, 'revise'); add('reviewer', 'codex-review', 'plan')
+  return E
+}
+const GATE = { checks: 'checks', reviewer: 'reviewer', 'final-review': 'codex-review' }
+// the session behind a node (contract section 10), '' until the agent registers it
+const sessionOf = (M, r) => (M.node && M.node[r] && M.node[r].session) || ''
+const SESSION_LINE = 'You can open this session in the Claude app sidebar to read it or talk to it.'
+const BACKGROUND_LINE = 'Background mode: these agents cannot be opened.'
 
 function model(events) {
-  const M = { intent: null, beat: null, stall: null, demo: '', scouts: {}, peer: {}, phaseText: {}, finalReview: false, log: [], notes: [], learned: [], owners: [], owner: null, endReview: '', models: {}, stopText: {}, proposals: [], transfers: [], status: {}, waitText: {}, waitAt: {}, doneAt: {}, briefs: {}, records: [], timed: [], outcome: null, started: false, failed: {} }
+  const M = { noticed: [], intent: null, beat: null, stall: null, demo: '', scouts: {}, peer: {}, phaseText: {}, finalReview: false, log: [], notes: [], learned: [], owners: [], owner: null, endReview: '', models: {}, stopText: {}, proposals: [], transfers: [], status: {}, waitText: {}, waitAt: {}, doneAt: {}, briefs: {}, records: [], timed: [], outcome: null, started: false, failed: {}, spec: null, kinds: {}, labels: {}, jobs: {}, node: {}, helperNone: {} }
+  const acts = []   // session mode: when a node or gate started and stopped working (timeline bars)
+  const trans = (r, on, e, i) => acts.push({ r, on, utc: e.utc || '', i })
   let latest = null, approved = null, route = null
   events.forEach((e, i) => {
     if (!e || typeof e !== 'object') return
@@ -80,10 +100,17 @@ function model(events) {
     switch (e.kind) {
       case 'proposal':
         // a proposal after an ended run (the owner sent it back) starts a new planning round
-        if (M.outcome) { M.outcome = null; M.intent = null; M.started = false; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {}; M.endReview = ''; M.scouts = {}; M.peer = {} }
+        if (M.outcome) { M.outcome = null; M.intent = null; M.started = false; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {}; M.endReview = ''; M.scouts = {}; M.peer = {}; M.node = {}; M.helperNone = {} }
+        // node ids the viewer already uses for itself or a gate are left out rather than drawn twice
+        const gn = e.run === 'session' && e.graphSpec && Array.isArray(e.graphSpec.nodes) ? e.graphSpec.nodes.filter(n => n && typeof n.id === 'string' && n.id && !['planner', 'you', 'codex-review', 'checks', 'reviewer'].includes(n.id) && !(n.id in Object.prototype)) : []
+        M.spec = e.run === 'session' ? { ...(e.graphSpec || {}), nodes: gn } : null; M.kinds = {}; M.labels = {}; M.jobs = {}
+        if (M.spec) for (const n of M.spec.nodes) if (n && typeof n.id === 'string') { M.kinds[n.id] = String(n.kind || 'builder'); M.labels[n.id] = String(n.label || name(n.id)).slice(0, 40); if (n.job) M.jobs[n.id] = String(n.job) }
+        if (M.spec && M.spec.reviewer && M.spec.reviewer.job) M.jobs.reviewer = String(M.spec.reviewer.job)
+        // session mode: the orchestrator chat is the Planner; a proposal is its finished plan (no planner events are written)
+        if (M.spec && M.status.planner !== 'working') M.status.planner = 'done'
         latest = e; M.proposals.push(e); rec('planner', 'revision', 'Revision ' + e.revision + ' proposed', true)
         break
-      case 'approved': approved = e; rec('planner', 'approval', 'Revision ' + e.revision + ' approved', false); break
+      case 'approved': approved = e; if (e.run === 'session') { if (M.outcome) { M.outcome = null; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {} } M.started = true } rec('planner', 'approval', 'Revision ' + e.revision + ' approved', false); break
       case 'start': if (M.outcome) { M.outcome = null; M.status = {}; M.waitText = {}; M.stopText = {}; M.failed = {} } M.started = true; break
       case 'route': route = e; if (M.status.planner !== 'working') M.status.planner = 'done'; break
       case 'working':
@@ -166,22 +193,88 @@ function model(events) {
       }
       case 'owner': {
         // contract A11: the owner's review after a pass: waiting, accepted, or sent back with their words
-        const o = { state: e.state, revision: e.revision, text, passed: e.passed, proof: e.proof && typeof e.proof === 'object' ? e.proof : null, utc: e.utc || '', i }
+        const o = { state: e.state, revision: e.revision, text, held: typeof e.held === 'string' ? e.held.slice(0, 600) : '', passed: e.passed, proof: e.proof && typeof e.proof === 'object' ? e.proof : null, utc: e.utc || '', i }
         M.owners.push(o); M.owner = o
+        if (e.proof && Array.isArray(e.proof.notes)) M.noticed = e.proof.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20)
         rec('you', o.state === 'sent-back' ? 'fail' : o.state === 'accepted' ? 'result' : 'wait', o.state === 'sent-back' ? 'You sent revision ' + o.revision + ' back. ' + text : o.state === 'accepted' ? 'You accepted revision ' + o.revision + '.' : 'Revision ' + o.revision + ' passed and waits for your review.', o.state !== 'waiting')
         break
       }
       // contract A20: the server's heartbeat while live (last one wins); a stall stays until that agent finishes
       case 'heartbeat': M.beat = { agent: role(e.agent), age: Math.max(0, +e.ageSeconds || 0), beatAge: Number.isFinite(+e.beatAgeSeconds) ? +e.beatAgeSeconds : null }; return
       case 'stalled': {
-        const w = stallWho(e); if (!w) return
+        const w = typeof e.node === 'string' && (own(M.kinds, e.node) || (M.spec && e.node === 'reviewer')) ? { r: e.node, part: '', id: e.node, name: agentName(M, e.node) } : stallWho(e); if (!w) return
         M.stall = { ...w, attempt: +e.attempt === 2 ? 2 : 1, text }; rec(w.r, 'fail', stallLine(M.stall), false)
         break
       }
       // contract A21: after a pass, the result is checked against the request before you see it
-      case 'intent': M.intent = { state: String(e.state || ''), text }; break
+      case 'intent': if (e.proof && Array.isArray(e.proof.notes)) M.noticed = e.proof.notes.filter(x => typeof x === 'string' && x.trim()).slice(0, 20)
+        M.intent = { state: String(e.state || ''), text, held: typeof e.held === 'string' ? e.held.slice(0, 600) : '' }; break
+      // contract section 10: a graph node's real session and state (the reviewer gate is a session too)
+      case 'node': {
+        const r = String(e.node || ''); if (!own(M.kinds, r) && r !== 'reviewer') return
+        const s = String(e.state || ''), was = M.status[r] === 'working'
+        M.node[r] = { state: s, session: String(e.session || '').slice(0, 120), hostId: String(e.hostId || ''), text, round: +e.round || 0 }
+        M.status[r] = /^(working|reviewing|fixing)$/.test(s) ? 'working' : s === 'done' ? 'done' : s === 'opening' || s === 'stalled' ? 'waiting' : M.started ? 'idle' : 'planned'
+        M.phaseText[r] = s === 'fixing' ? 'Fixing what was found' : ''
+        if (M.stall && M.stall.r === r && s !== 'stalled') M.stall = null
+        if (s === 'done') M.doneAt[r] = i
+        if (was !== (M.status[r] === 'working')) trans(r, !was, e, i)
+        rec(r, s === 'done' ? 'result' : 'start', agentName(M, r) + ': ' + s + '. ' + text, s === 'done')
+        break
+      }
+      // helpers are drawn only from these records; "self-reported" is not drawn differently (the contract asks no difference)
+      case 'helper': {
+        const r = String(e.node || ''); if (!own(M.kinds, r) && r !== 'reviewer') return
+        if (e.state === 'none') { M.helperNone[r] = text || 'No reason given.'; break }
+        if (e.state !== 'started' && e.state !== 'finished') return
+        const S = M.scouts[r] = M.scouts[r] || [], id = String(e.helper || ''); let sc = S.find(x => x.id === id)
+        if (!sc) S.push(sc = { id, n: S.length + 1, model: '', text: '', result: '' })
+        sc.status = e.state === 'started' ? 'working' : 'done'; if (e.model) sc.model = String(e.model)
+        if (e.job && (e.state === 'started' || !sc.text)) sc.text = String(e.job); if (e.state === 'finished' && text) sc.result = text
+        rec(r, 'scout', `Helper ${sc.n} ${e.state}. ${sc.text}`, e.state === 'finished')
+        break
+      }
+      // a node's own Codex review, or the final review of the whole job
+      case 'review': {
+        const st = { running: 'working', pass: 'pass', revise: 'findings', stale: 'findings', held: 'findings', unavailable: 'skipped' }[e.state]; if (!st) return
+        const n = Array.isArray(e.findings) ? e.findings.length : 0
+        if (e.node === 'final-review') {
+          const r = 'codex-review', was = M.status[r] === 'working'; M.finalReview = true
+          M.status[r] = st === 'working' ? 'working' : st === 'skipped' ? 'skipped' : 'done'
+          M.stopText[r] = st === 'pass' ? 'Passed' : st === 'findings' ? 'Findings: ' + n : st === 'skipped' ? 'Skipped: ' + (text || 'no reason given') : ''
+          if (st !== 'working') M.doneAt[r] = i
+          if (was !== (st === 'working')) trans(r, !was, e, i)
+          rec(r, st === 'findings' ? 'fail' : 'result', 'Final review: ' + e.state + '. ' + text, st !== 'working')
+          break
+        }
+        const r = String(e.node || ''); if (!own(M.kinds, r)) return
+        const v = M.peer[r] = M.peer[r] || { fixes: 0, status: '', text: '' }
+        if (e.state === 'revise' || e.state === 'stale') v.fixes++
+        v.status = st; v.held = e.state === 'held'; if (st !== 'working') { v.text = text; v.findings = Array.isArray(e.findings) ? e.findings.slice(0, 20).map(x => String(x)) : [] }
+        rec(r, 'review', st === 'working' ? 'Review of its work started.' : st === 'skipped' ? 'Review of its work did not run: ' + text : st === 'findings' ? 'Review of its work found problems. ' + text : 'Review of its work passed.', st !== 'working')
+        break
+      }
+      // the fixed gates: checks, reviewer, final review (bans run inside the checks)
+      case 'gate': {
+        if (!/^(running|pass|fail|unavailable)$/.test(e.state)) return
+        if (e.gate === 'bans') { if (e.state === 'fail') { M.bansFail = text || 'A project rule was broken'; rec('checks', 'fail', 'Project rules: fail. ' + text, true) } else if (e.state === 'pass') M.bansFail = ''; break }
+        if (e.gate === 'checks' && e.state === 'running') M.bansFail = ''
+        const r = GATE[e.gate]; if (!r) return
+        const s = String(e.state || ''), was = M.status[r] === 'working', n = Array.isArray(e.findings) ? e.findings.length : 0
+        if (r === 'codex-review') M.finalReview = true
+        M.status[r] = s === 'running' ? 'working' : s === 'unavailable' ? 'skipped' : 'done'
+        delete M.failed[r]
+        if (s === 'fail' && r === 'checks') M.failed[r] = text || 'Tests failed'
+        M.stopText[r] = s === 'pass' ? 'Passed' : s === 'fail' ? 'Findings: ' + n : s === 'unavailable' ? 'Skipped: ' + (text || 'no reason given') : ''
+        if (s !== 'running') M.doneAt[r] = i
+        if (was !== (s === 'running')) trans(r, !was, e, i)
+        rec(r, s === 'fail' ? 'fail' : 'result', agentName(M, r) + ': ' + s + '. ' + text, s !== 'running')
+        break
+      }
       case 'end':
-        M.outcome = { status: e.status || 'STOP', text, utc: e.utc || '', calls: +e.calls || 0 }; M.endReview = e.ownerReview || ''; M.endIntent = e.intent || ''
+        for (const k in M.status) if (M.status[k] === 'working') trans(k, false, e, i)
+        if (M.spec) for (const k in M.scouts) for (const x of M.scouts[k]) if (x.status === 'working') x.status = 'stopped'
+        M.outcome = { status: e.status || 'STOP', text, utc: e.utc || '', calls: +e.calls || 0, held: typeof e.held === 'string' ? e.held.slice(0, 600) : '' }; M.endReview = e.ownerReview || ''; M.endIntent = e.intent || ''
         for (const k in M.status) { if (M.status[k] === 'working') M.status[k] = 'stopped'; else if (M.status[k] === 'waiting') { M.status[k] = 'idle'; delete M.waitText[k] } }
         break
       default: return
@@ -192,15 +285,15 @@ function model(events) {
   if (M.dead) for (const k in M.status) if (M.status[k] === 'working') M.status[k] = 'stopped'
   const plan = route || latest
   M.task = (latest && latest.task) || (M.briefs.planner || '')
-  M.edges = plan ? topology(plan, M.transfers) : []
+  M.edges = plan ? (M.spec ? (M.spec.nodes.length ? graphEdges(M.spec) : []) : topology(plan, M.transfers)) : []
   // contract A11: the owner reviews after the last agent; a send-back is a return to the planner
   if (plan && (M.owners.length || M.endReview === 'waiting')) {   // owner review off: no You
     const lastAgent = M.edges.some(e => e[1] === 'codex-review') ? 'codex-review' : 'reviewer'
     M.edges.push([lastAgent, 'you', 'plan'])
     if (M.owners.some(o => o.state === 'sent-back')) M.edges.push(['you', 'planner', 'sendback'])
   }
-  M.roles = [...new Set(['planner', ...M.edges.flat().filter(x => LABEL[x])])]
-  if (plan && plan.graph === 'investigate-first' && !M.roles.includes('investigator')) M.roles.push('investigator')
+  M.roles = [...new Set(['planner', ...M.edges.flat().filter(x => LABEL[x] || M.kinds[x])])]
+  if (plan && !M.spec && plan.graph === 'investigate-first' && !M.roles.includes('investigator')) M.roles.push('investigator')
   // before a run starts nothing is a process yet: roles are only planned (proposed versus running)
   for (const r of M.roles) if (!M.status[r]) M.status[r] = M.started ? 'idle' : 'planned'
   // A recorded wait ends once every role it can be waiting on has finished since (Codex final 7).
@@ -212,9 +305,10 @@ function model(events) {
   // Older runs never write `waiting`: a role whose planned inputs include a working role is waiting, not idle.
   if (M.started && !M.outcome) for (const r of M.roles) {
     if (M.status[r] !== 'idle') continue
-    const on = M.edges.filter(([a, b, k]) => b === r && k === 'plan' && M.status[a] === 'working').map(([a]) => name(a))
+    const on = M.edges.filter(([a, b, k]) => b === r && k === 'plan' && M.status[a] === 'working').map(([a]) => agentName(M, a))
     if (on.length) { M.status[r] = 'waiting'; M.waitText[r] = 'Waiting on ' + on.join(' and ') }
   }
+  if (M.bansFail && M.status.checks === 'done') M.failed.checks = M.bansFail
   for (const r in M.failed) M.status[r] = 'failed'
   if (M.roles.includes('you')) {
     const o = M.owner && (!M.latest || M.owner.revision >= M.latest.revision) ? M.owner : null
@@ -233,10 +327,16 @@ function model(events) {
     const answered = after.some(e => (role(e.role) === b && e.kind === 'done') || (e.kind === 'handoff' && role(e.from) === b))
     M.edgeState[a + '>' + b] = { state: !M.outcome && !answered && M.status[b] === 'working' ? 'live' : 'moved', hand: last, count: hs.length }
   }
+  // session mode has no handoff records: a line counts as crossed once its start finished and its end began
+  if (M.spec) for (const [a, b, k] of M.edges) {
+    const nb = M.node[b], begun = ['working', 'done', 'failed', 'stopped'].includes(M.status[b]) || (nb && nb.state === 'opening') || (b === 'checks' && M.status[b] === 'failed')
+    if (k !== 'plan' || M.edgeState[a + '>' + b] || M.status[a] !== 'done' || !begun) continue
+    M.edgeState[a + '>' + b] = { state: !M.outcome && M.status[b] === 'working' && M.doneAt[b] == null ? 'live' : 'moved', hand: { text: `The ${agentName(M, a)} finished. The ${agentName(M, b)} took it from there.`, utc: '' }, count: 1 }
+  }
   // the owner's lines: reached when the run waited for review; a send-back is a recorded return
   if (M.roles.includes('you')) {
     const last = M.edges.find(e => e[1] === 'you')[0], w = M.owners.filter(o => o.state === 'waiting'), sb = M.owners.filter(o => o.state === 'sent-back')
-    if (w.length || (M.endReview === 'waiting' && !M.endIntent)) M.edgeState[last + '>you'] = { state: 'moved', count: Math.max(1, w.length), hand: { text: 'Passed, waiting for your review', utc: (w[w.length - 1] || {}).utc || '' } }
+    if (w.length || (M.endReview === 'waiting' && !M.endIntent)) M.edgeState[last + '>you'] = { state: 'moved', count: Math.max(1, w.length), hand: { text: M.held ? 'Held for your review' : 'Passed, waiting for your review', utc: (w[w.length - 1] || {}).utc || '' } }
     if (sb.length) M.edgeState['you>planner'] = { state: 'moved', count: sb.length, hand: { text: sb[sb.length - 1].text, utc: sb[sb.length - 1].utc } }
   }
   // Codex finding 14: compare every field the owner sees, including the task.
@@ -263,7 +363,8 @@ function model(events) {
     // contract A17: the plan's team. Each helper it plans sits on its lead's orbit before it runs; the run's own
     // <lead>-scout-N events take its place. A lead with its own review shows its gate, planned until that review runs.
     M.team = latest.team && typeof latest.team === 'object' ? latest.team : null
-    if (M.team) for (const lead of ['builder', 'tester', 'reviewer']) {
+    if (M.spec) { for (const n of M.spec.nodes) if (n && n.review !== false && M.kinds[n.id] && !M.peer[n.id]) M.peer[n.id] = { fixes: 0, status: 'planned', text: '' } }
+    else if (M.team) for (const lead of ['builder', 'tester', 'reviewer']) {
       const t = M.team[lead] && typeof M.team[lead] === 'object' ? M.team[lead] : {}, n = Math.min(5, Math.max(0, Math.floor(+t.scouts) || 0)), S = M.scouts[lead] || []
       for (let k = 1; k <= n; k++) if (!S.some(x => x.id === lead + '-scout-' + k)) S.push({ id: lead + '-scout-' + k, n: k, status: 'planned', model: '', text: '', result: '' })
       S.forEach(x => { const m = /-scout-(\d+)$/.exec(x.id); if (m) x.n = +m[1] }); S.sort((a, b) => a.n - b.n)
@@ -271,9 +372,11 @@ function model(events) {
       if (t.review === true && lead !== 'reviewer' && !M.peer[lead]) M.peer[lead] = { fixes: 0, status: 'planned', text: '' }
     }
   }
+  const heldBy = Object.keys(M.peer).filter(r => M.peer[r].held).map(r => agentName(M, r))
+  M.held = (M.outcome && (M.outcome.held || (M.outcome.status === 'HELD' ? 'Something is left for you to judge.' : ''))) || (M.owner && M.owner.held) || (heldBy.length ? `The review of the ${heldBy.join(' and the ')}'s work found problems that were not fixed.` : '')
   M.revision = (route && route.revision) || (approved && approved.revision) || (latest && latest.revision) || 0
   const cur = M.status.you
-  M.state = cur === 'waiting' ? 'Waiting for your review' : cur === 'done' && M.outcome ? 'Accepted' : cur === 'failed' && M.outcome ? 'Sent back' : M.outcome && M.outcome.status === 'PASS' && M.intent && M.intent.state === 'waiting' ? 'Checking the result' : M.outcome && M.outcome.status === 'PASS' && M.intent && M.intent.state === 'not-met' ? 'Not what you asked' : M.outcome ? M.outcome.status : M.dead ? 'Not responding' : M.started ? 'Running' : latest && (!approved || approved.revision < latest.revision) ? (latest.mode === 'autonomous' ? 'Ready to start' : 'Awaiting approval') : approved ? 'Approved' : M.status.planner === 'working' ? 'Planning' : 'Waiting for a run'
+  M.state = cur === 'waiting' ? 'Waiting for your review' : cur === 'done' && M.outcome ? 'Accepted' : cur === 'failed' && M.outcome ? 'Sent back' : M.outcome && /^(PASS|HELD)$/.test(M.outcome.status) && M.intent && M.intent.state === 'waiting' ? 'Checking the result' : M.outcome && /^(PASS|HELD)$/.test(M.outcome.status) && M.intent && M.intent.state === 'not-met' ? 'Not what you asked' : M.outcome ? M.outcome.status : M.dead ? 'Not responding' : M.started ? 'Running' : latest && (!approved || approved.revision < latest.revision) ? (latest.mode === 'autonomous' ? 'Ready to start' : 'Awaiting approval') : approved ? 'Approved' : M.status.planner === 'working' ? 'Planning' : 'Waiting for a run'
   // Timeline bars: one per `working` event, ending at that role's next done, waiting or working, or the run's end.
   M.intervals = []
   events.forEach((e, i) => {
@@ -283,7 +386,10 @@ function model(events) {
     const until = stop && stop.utc ? stop.utc : (j >= 0 || M.outcome) ? (events.slice(i + 1, j >= 0 ? j : undefined).reverse().find(x => x && x.utc) || e).utc : ''
     M.intervals.push({ role: r, from: e.utc || '', until, open: j < 0 && !M.outcome, i })
   })
-  M.timed = events.map((e, i) => ({ e, i })).filter(({ e }) => e && e.utc && (e.kind === 'handoff' || e.kind === 'owner' || ((e.kind === 'working' || e.kind === 'done' || e.kind === 'waiting') && LABEL[role(e.role)])))
+  const on = {}
+  for (const a of acts) { if (a.on) on[a.r] = on[a.r] || a; else if (on[a.r]) { M.intervals.push({ role: a.r, from: on[a.r].utc, until: a.utc, open: false, i: on[a.r].i }); delete on[a.r] } }
+  for (const r in on) M.intervals.push({ role: r, from: on[r].utc, until: M.outcome ? M.outcome.utc : '', open: !M.outcome, i: on[r].i })
+  M.timed = events.map((e, i) => ({ e, i })).filter(({ e }) => e && e.utc && (e.kind === 'handoff' || /^(node|gate)$/.test(e.kind) || (e.kind === 'end' && M.spec) || (e.kind === 'review' && e.node === 'final-review') || e.kind === 'owner' || ((e.kind === 'working' || e.kind === 'done' || e.kind === 'waiting') && LABEL[role(e.role)])))
   return M
 }
 
@@ -372,7 +478,8 @@ function sessionView(M) {
     for (const n of M.learned.filter(n => n.ask)) needs.push({ b: n.b, t: n.t })
   }
   const log = M.log.map(l => ({ utc: l.utc, kind: LOGKIND[l.entry] || l.entry, t: l.text }))
-  return { mode, startedBy, decisions, needs, blocked, log }
+  const run = !M.latest ? '' : M.latest.run === 'session' ? 'Session mode: each agent is its own session in the Claude app' : BACKGROUND_LINE.replace(/\.$/, '')
+  return { run, mode, startedBy, decisions, needs, blocked, log }
 }
 
 // ---------- plain words: what a person who has never coded reads (opus3 plain-window spec) ----------
@@ -380,7 +487,7 @@ function sessionView(M) {
 // Technical details only.
 const ROLE_LINE = { planner: 'Turns your request into a plan and picks the team.', investigator: 'Looks into the problem first, so the Builder knows what to fix.', specialist: 'An expert asked one hard question.', builder: 'Makes the changes.', tester: 'Writes tests that show whether the change works.', checks: "Runs the project's tests, including the ones the Tester wrote.", reviewer: 'Reads the work and checks it against your request.', 'codex-review': 'A different AI reads the work on its own, as a second opinion.', final: 'A different AI reads all the work again, as a second opinion.', you: "You look at the result, then accept it or say what's wrong.", helper: "Looks things up for its agent. It can't change anything." }
 const DOING = { planner: ['The Planner', 'is making the plan'], investigator: ['The Investigator', 'is looking into the problem'], specialist: ['The Specialist', 'is answering one hard question'], builder: ['The Builder', 'is making the changes'], tester: ['The Tester', 'is writing tests'], checks: ["Your project's tests", 'are running'], reviewer: ['The Reviewer', 'is reading the work'], 'codex-review': ['A second AI', 'is reviewing the work'], final: ['A second AI', 'is checking all the work'] }
-const agentName = (M, r) => name(r)   // one name for the Codex review, final or not: Second review
+const agentName = (M, r) => (M && M.labels && M.labels[r]) || name(r)   // a graph node's own label; one name for the Codex review, final or not
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s
 const low = s => /^(The|A|Your) /.test(s) ? s[0].toLowerCase() + s.slice(1) : s
 // local time, hours and minutes only (never seconds, never UTC)
@@ -430,6 +537,7 @@ function stallWho(e) {
   return m && LABEL[lead] ? { r: lead, part: m[2] === 'review' ? 'review' : 'helper', id } : null
 }
 function stallLine(x) {
+  if (x.name) { const who = `The ${x.name}`; return x.attempt === 2 ? `${who} is still quiet after a nudge. You have been told.` : `${who} has gone quiet. Trying once more.` }
   const who = x.part === 'helper' ? `A helper for the ${name(x.r)}` : x.part === 'review' && x.r !== 'codex-review' ? `The review of the ${name(x.r)}'s work` : `The ${name(x.r)}`
   return x.attempt === 2 ? `${who} went quiet again, so ${x.part === 'review' ? 'it was skipped' : 'the run stopped'}.` : `${who} has gone quiet. Trying once more.`
 }
@@ -477,7 +585,7 @@ function plainSetup(text) {
 const SKIPS = [[/turned off by/, "the second review didn't run: it's turned off."], [/codex CLI not found/, "the second review didn't run: Codex isn't installed on this computer."], [/could not finish: Time limit/, "the second review didn't run: it ran out of time."], [/could not finish|codex exited/, "the second review didn't run: it quit with an error."], [/no single VERDICT line|REVISE without a FINDING or CLAIM/, "the second review didn't count: its answer couldn't be read."]]
 function skippedLines(M) {
   const out = []
-  if (M.status['codex-review'] === 'skipped') { const raw = String(M.stopText['codex-review'] || '').replace(/^Skipped:\s*/, ''), row = SKIPS.find(([re]) => re.test(raw)); out.push(cap(row ? row[1] : "the second review didn't run (no reason was recorded).")) }
+  if (M.status['codex-review'] === 'skipped') { const raw = String(M.stopText['codex-review'] || '').replace(/^Skipped:\s*/, ''), row = SKIPS.find(([re]) => re.test(raw)); out.push(cap(row ? row[1] : raw && M.spec && /did not finish in \d+ minutes/.test(raw) ? "the second review didn't run: it ran out of time." : raw && M.spec ? "the second review didn't run: " + clean(raw, 120).replace(/[.\s]+$/, '') + '.' : "the second review didn't run (no reason was recorded).")) }
   // a review the route has but that never ran (older runs) is not a pass either
   else if (M.outcome && M.outcome.status === 'PASS' && M.roles.includes('codex-review') && !['done', 'working'].includes(M.status['codex-review'])) out.push("The second review didn't run (no reason was recorded).")
   for (const lead of Object.keys(M.peer)) { const v = M.peer[lead]; if (v.status !== 'skipped') continue; out.push(/Output too large/i.test(v.text) ? `The review of the ${name(lead)}'s work was skipped: there was too much to review at once. The tests and the second review still ran.` : `The review of the ${name(lead)}'s work was skipped.`) }
@@ -493,6 +601,8 @@ function nodeWord(M, r) {
   // the agent a stop reason names is where it went wrong: never "Done" (a decision it needs: "Needs you")
   if (blamed(M, r)) return BLAME[plainStop(M.outcome.text).family] || 'Problem'
   if (M.stall && M.stall.r === r && !M.stall.part && !M.outcome && !M.dead) return 'Gone quiet'
+  const ns = M.node && M.node[r] && !M.outcome ? { opening: 'Opening', reviewing: 'Being reviewed', stalled: 'Gone quiet' }[M.node[r].state] : ''
+  if (ns) return ns
   if (r === 'you' && M.intent && !['waiting', 'done', 'failed'].includes(s)) { if (M.intent.state === 'waiting') return 'After the check'; if (M.intent.state === 'not-met') return 'After the fix' }
   if (r === 'you') return s === 'waiting' ? 'Your turn' : s === 'done' ? 'Accepted' : s === 'failed' ? 'Sent back' : 'After it passes'
   if (s === 'working') return M.phaseText[r] === 'Helpers working' ? 'Helpers working' : M.phaseText[r] === 'Planning its work' ? 'Planning' : M.phaseText[r] ? 'Fixing' : 'Working'
@@ -505,14 +615,16 @@ function nodeWord(M, r) {
 }
 // 5.2: what is happening now, at most two agents
 function nowWorking(M) {
-  const on = M.roles.filter(r => M.status[r] === 'working' && DOING[r]).map(r => {
-    const [who, does] = DOING[r === 'codex-review' && M.finalReview ? 'final' : r]
+  const on = M.roles.filter(r => M.status[r] === 'working' && (DOING[r] || M.kinds[r])).map(r => {
+    const [who, does] = own(M.kinds, r) ? ['The ' + agentName(M, r), own(DOING, M.kinds[r]) ? DOING[M.kinds[r]][1] : 'is working'] : DOING[r === 'codex-review' && M.finalReview ? 'final' : r]
     const b = M.briefs[r] || ''
-    if (M.phaseText[r] === 'Helpers working') return [`Helpers are looking things up for the ${name(r)}`, '', true]
-    if (M.phaseText[r] && M.phaseText[r] !== 'Planning its work') return [`A separate AI checked the ${name(r)}'s work as it went and found problems. The ${name(r)}`, 'is fixing them']
+    if (M.phaseText[r] === 'Helpers working') return [`Helpers are looking things up for the ${agentName(M, r)}`, '', true]
+    if (M.node && M.node[r] && M.node[r].state === 'reviewing') return [`A second AI is reviewing the ${agentName(M, r)}'s work`, '', true]
+    if (M.phaseText[r] === 'Fixing what was found') return [`The ${agentName(M, r)}`, 'is fixing what was found']
+    if (M.phaseText[r] && M.phaseText[r] !== 'Planning its work') return [`A separate AI checked the ${agentName(M, r)}'s work as it went and found problems. The ${agentName(M, r)}`, 'is fixing them']
     return [who, M.phaseText[r] === 'Planning its work' ? 'is planning its part' : /^(Revise the cited|Fix what the review found)/.test(b) ? 'is fixing the problems that were found' : does]
   }).slice(0, 2)
-  if (!on.length) { const lead = Object.keys(M.scouts).find(l => M.scouts[l].some(x => x.status === 'working')); return lead ? `Helpers are looking things up for the ${name(lead)}.` : 'Your AI team is working.' }
+  if (!on.length) { const lead = Object.keys(M.scouts).find(l => M.scouts[l].some(x => x.status === 'working')); return lead ? `Helpers are looking things up for the ${agentName(M, lead)}.` : 'Your AI team is working.' }
   if (on.some(([w, , own]) => own || /^A separate AI/.test(w))) return on.map(([w, d]) => (d ? w + ' ' + d : w) + '.').join(' ')
   return on.map(([w, d], i) => (i ? low(w) : w) + ' ' + d).join(', and ') + '.'
 }
@@ -558,7 +670,7 @@ function eventLine(M, e) {
       const c = /^Completed in (\d+(?:\.\d+)?)\s*s/.exec(text); if (c) { const s = Math.round(+c[1]); return `${who}: done in ${s > 90 ? plural(Math.round(s / 60), 'minute', 'minutes') : plural(s, 'second', 'seconds')}.` }
       return LABEL[r] || e.process ? `${who} finished.` : ''
     }
-    case 'owner': return e.state === 'accepted' ? 'You accepted it.' : e.state === 'sent-back' ? `You sent it back: "${clean(text, 140)}".` : 'It passed and is waiting for you.'
+    case 'owner': return e.state === 'accepted' ? 'You accepted it.' : e.state === 'sent-back' ? `You sent it back: "${clean(text, 140)}".` : e.held ? 'It is waiting for you, with something left for you to judge.' : 'It passed and is waiting for you.'
     case 'log': {
       const en = e.entry
       if (en === 'plan') return /^Route:/.test(text) ? 'The plan was set.' : ''
@@ -568,12 +680,27 @@ function eventLine(M, e) {
       if (en === 'failed') { const m = /^Stopped:\s*(.*)/.exec(text); return m ? 'Stopped. ' + (plainStop(m[1]).why || plainStop(m[1]).what) : '' }
       if (en === 'blocker') return 'Paused: ' + clean(text, 160)
       if (en === 'resume') return 'Picked up again.'
-      if (en === 'held') return 'Waiting for you: ' + clean(text, 160)
+      if (en === 'held') return /Held for the owner:/.test(text) ? 'Held for you. ' + heldPlain(text.replace(/^.*?(?=Held for the owner:)/, '')) : 'Waiting for you: ' + clean(text, 160)
       return ''
     }
-    case 'stalled': { const w = stallWho(e); return w ? stallLine({ ...w, attempt: +e.attempt === 2 ? 2 : 1 }) : '' }
-    case 'intent': return e.state === 'waiting' ? 'Passed. Checking it against your request.' : e.state === 'met' ? 'It does what you asked.' : e.state === 'not-met' ? "It doesn't do everything you asked yet: " + clean(text, 140) : e.state === 'held' ? 'A gap is left for you to judge: ' + clean(text, 140) : ''
-    case 'end': return e.status === 'PASS' ? 'Everything passed.' : e.status === 'SETUP NEEDED' ? plainSetup(text).what : plainStop(text).what
+    case 'stalled': { const w = typeof e.node === 'string' && M.kinds && (own(M.kinds, e.node) || (M.spec && e.node === 'reviewer')) ? { r: e.node, part: '', id: e.node, name: agentName(M, e.node) } : stallWho(e); return w ? stallLine({ ...w, attempt: +e.attempt === 2 ? 2 : 1 }) : '' }
+    case 'intent': return e.state === 'waiting' ? (e.held ? 'Held for you. Checking it against your request.' : 'Passed. Checking it against your request.') : e.state === 'met' ? 'It does what you asked.' : e.state === 'not-met' ? "It doesn't do everything you asked yet: " + clean(text, 140) : e.state === 'held' ? 'A gap is left for you to judge: ' + clean(text, 140) : ''
+    case 'node': {
+      const W = agentName(M, String(e.node || ''))
+      return { opening: `The ${W} is being opened.`, working: `The ${W} started working.`, reviewing: `The ${W}'s work is being reviewed.`, fixing: `The ${W} is fixing what was found.`, done: `The ${W} finished.`, stalled: `The ${W} has gone quiet.` }[e.state] || ''
+    }
+    case 'helper': { const W = agentName(M, String(e.node || '')); return e.state === 'started' ? `A helper started looking things up for the ${W}.` : e.state === 'finished' ? `A helper finished looking things up for the ${W}.` : e.state === 'none' ? `The ${W} used no helpers: ${clean(text, 140)}` : '' }
+    case 'review': case 'gate': {
+      const g = e.kind === 'gate' ? e.gate : e.node === 'final-review' ? 'final-review' : 'node', st = e.state, n = Array.isArray(e.findings) ? e.findings.length : 0, bad = st === 'fail' || st === 'revise' || st === 'held'
+      const who = g === 'checks' ? 'Your tests' : g === 'bans' ? "Your project's rules" : g === 'reviewer' ? 'The Reviewer' : g === 'final-review' ? 'The final review' : `The review of the ${agentName(M, String(e.node || ''))}'s work`
+      if (st === 'running') return g === 'checks' ? 'Running your tests.' : g === 'bans' ? "Checking your project's rules." : g === 'reviewer' ? 'The Reviewer is reading the work.' : g === 'final-review' ? 'A second AI is checking all the work.' : who.replace(/^The review of/, 'Checking') + '.'
+      if (st === 'unavailable') return `${who} didn't run.`
+      if (st === 'stale') return `${who} didn't count: files changed while it was reading them.`
+      if (g === 'checks') return bad ? 'Your tests failed.' : st === 'pass' ? 'Your tests passed.' : ''
+      if (g === 'bans') return bad ? 'A project rule was broken.' : st === 'pass' ? 'No rules broken.' : ''
+      return bad ? `${who} found ${n ? plural(n, 'problem', 'problems') : 'problems'}.` : st === 'pass' ? `${who} passed.` : ''
+    }
+    case 'end': return e.status === 'PASS' ? 'Everything passed.' : e.status === 'HELD' ? 'Held for you: not everything passed.' : e.status === 'SETUP NEEDED' ? plainSetup(text).what : plainStop(text).what
     default: return ''
   }
 }
@@ -609,14 +736,32 @@ const TEAMSIZE = { small: 'Small team: one simple change.', medium: 'Medium team
 function planPlain(M) {
   if (!M.latest) return null
   const T = M.team, team = []
-  if (T) {
+  if (M.spec) for (const n of M.spec.nodes) { const h = Math.max(0, Math.floor(+n.helpers) || 0); team.push(`${agentName(M, n.id)}: ${h ? plural(h, 'helper', 'helpers') : 'no helpers'}${n.review === false ? ', no second review of its work' : ', and its work gets a second review'}.`) }
+  else if (T) {
     if (TEAMSIZE[T.size]) team.push(TEAMSIZE[T.size])
     for (const r of ['builder', 'tester', 'reviewer']) { const t = T[r] || {}, n = Math.max(0, Math.floor(+t.scouts) || 0); team.push(`${name(r)}: ${n ? plural(n, 'helper', 'helpers') : 'no helpers'}${r === 'reviewer' ? '' : t.review === true ? ', and its work gets a second review' : ', no second review of its work'}.`) }
     const f = Math.floor(+T.fixRounds) || 0; if (f) team.push(`Up to ${plural(f, 'extra try', 'extra tries')} to fix problems.`)
     if (typeof T.ownerReview === 'boolean') team.push(T.ownerReview ? 'You check the result at the end.' : "You won't be asked to check the result.")
   }
   const A = M.ambition, later = [...(A ? A.ladder.slice(1).filter(Boolean) : []), ...M.followUps.map(f => f.next)]
-  return { done: M.criteria, why: clean(M.reason, 400), team, jobs: M.roles.map(r => ({ b: agentName(M, r), t: ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '' })), goal: A && A.ladder[0] ? A.ladder[0] : '', later, tools: M.proposedTools.map(t => t.name + ' (for the ' + name(t.owner) + ')') }
+  return { done: M.criteria, why: clean(M.reason, 400), team, jobs: M.roles.map(r => ({ b: agentName(M, r), t: M.jobs[r] || ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '' })), goal: A && A.ladder[0] ? A.ladder[0] : '', later, tools: M.proposedTools.map(t => t.name + ' (for the ' + name(t.owner) + ')') }
+}
+// what is held for you, plain: no file names, no tool names
+const heldPlain = t => 'Not everything passed: ' + clean(String(t).replace(/^Held for the owner:\s*/, '').replace(/\s*Waiting for [^.]*\.?$/, '').replace(/\bfinal Codex review\b/g, 'final review').replace(/\bthe orchestrator\b/gi, 'the check against your request').replace(/Codex said REVISE without a FINDING line; its answer is in [^\s)]+/g, "its review's answer couldn't be read").replace(/\.;/g, ';').replace(/\b(the )?Codex review of (\w+)/g, "the review of the $2's work").replace(/turned off by [A-Z_]+=\w+/g, "it's turned off").replace(/\bcodex\b/gi, 'the second AI'), 400).replace(/:\s*-\s*/g, ': ').replace(/[.\s]*$/, '').replace(/([^…])$/, '$1.')
+// R20: at rest only what is held, counted per agent; the findings themselves are behind a click (the You panel,
+// and each agent's panel with file and line)
+function heldCard(M) {
+  // a review that did not run is already said by its own truth line (skippedLines); it is not repeated here
+  const t = String(M.held || ''), parts = [], said = skippedLines(M).length > 0
+  if (!said && /final (Codex )?review did not run/.test(t)) parts.push("The final review didn't run.")
+  if (!said) for (const m of t.matchAll(/Codex review of ([A-Z][\w -]{0,40}?) did not run/g)) parts.push(`The review of the ${m[1]}'s work didn't run.`)
+  const g = /found a gap it could not close in (\d+) fix/.exec(t); if (g) parts.push(`Your request isn't fully met after ${plural(+g[1], 'try', 'tries')}.`)
+  const u = /unresolved findings \((.*)\)/s.exec(t), by = {}
+  if (u) for (const seg of u[1].split(/;\s+(?=[A-Z][\w -]{0,40}: )/)) { const m = /^([A-Z][\w -]{0,40}): (.*)$/s.exec(seg.trim()); if (!m) continue; const v = by[m[1]] = by[m[1]] || { n: 0, unread: false }; if (/without a FINDING|could(n't| not) be read/.test(m[2])) v.unread = true; else v.n++ }
+  else for (const r of Object.keys(M.peer)) if (M.peer[r].held) { const n = (M.peer[r].findings || []).length; by[agentName(M, r)] = { n, unread: !n } }
+  const open = Object.entries(by)
+  if (open.length) { const n = open.reduce((x, [, v]) => x + v.n + (v.unread ? 1 : 0), 0); parts.push(`${plural(n, 'review point', 'review points')} left open: ${open.map(([k, v]) => k + (v.unread ? (v.n ? ` (${v.n}, review unreadable)` : ' (review unreadable)') : ` (${v.n})`)).join(', ')}.`) }
+  return parts.length ? parts.join(' ') : heldPlain(t)
 }
 // Everything a person reads at rest, plus the closed Details. Pure: the page only lays it out.
 function plain(M) {
@@ -627,9 +772,11 @@ function plain(M) {
   else if (st === 'Ready to start') Object.assign(P, { chip: 'Starts by itself', heading: 'Plan ready', now: 'The plan is ready and will start by itself.' })
   else if (st === 'Approved') Object.assign(P, { chip: 'Starting', heading: 'Starting', now: 'The plan is approved and about to start.' })
   else if (st === 'Running') Object.assign(P, { chip: 'Working', heading: 'Working', now: M.stall ? stallLine(M.stall) : nowWorking(M) })
+  else if (st === 'Checking the result' && M.held) Object.assign(P, { chip: 'Checking', heading: 'Checking it against your request', now: heldCard(M) + ' Now checking that it does what you asked.' })
   else if (st === 'Checking the result') Object.assign(P, { chip: 'Checking', heading: 'Checking it against your request', now: 'The tests and reviews passed. Now checking that it does what you asked.' })
   else if (st === 'Not what you asked') Object.assign(P, { chip: 'Fixing', heading: 'Not what you asked yet', now: "It passed the tests, but it doesn't do everything you asked yet. Next, the Planner plans a fix.", why: 'Missing: ' + clean(M.intent.text, 160) })
   else if (st === 'Not responding') Object.assign(P, { chip: 'Not responding', heading: 'Stopped responding', now: 'The run stopped responding.', why: `Nothing has come from it for ${Math.max(2, Math.floor(M.beat.beatAge / 60))} min.`, say: ['"Why did it stop?"'] })
+  else if ((st === 'Waiting for your review' || st === 'HELD') && M.held) Object.assign(P, { chip: 'Needs you', heading: 'Held for you to check', now: heldCard(M), say: ['"Show me what changed."', '"Accept" if it\'s right, or say what\'s wrong in your own words.'] })
   else if (st === 'Waiting for your review') Object.assign(P, { chip: 'Needs you', heading: 'Ready for you to check', now: 'Everything passed. Look at the changes first, then decide.', say: ['"Show me what changed."', '"Accept" if it\'s right, or say what\'s wrong in your own words.'] })
   else if (st === 'Sent back') Object.assign(P, M.status.planner === 'working' ? { chip: 'Planning', heading: 'Making a plan', now: 'The Planner is making the plan.' } : { chip: 'Sent back', heading: 'You sent it back', now: 'Next, the Planner plans a fix.' })
   else if (st === 'Accepted') { const n = M.owners.filter(o => o.state === 'sent-back').length; Object.assign(P, { chip: 'Done', heading: 'Done', now: n ? `You accepted it after ${n === 1 ? 'one fix' : n + ' fixes'}.` : 'You accepted the result.', say: ['"Show me the result."'] }) }
@@ -683,17 +830,17 @@ function layoutGraph(M, W, stacked, room) {
   }
   // desktop rows share the height the title and timeline leave (room); 250 when the page is not known
   const rowSpan = Math.max(...Object.values(row)) - Math.min(...Object.values(row))
-  const R = stacked ? 11 : 12, PITCH = stacked ? 2 * W * .26 : rowSpan && room ? Math.max(200, Math.min(320, (room - 170) / rowSpan)) : 250
-  const rad = r => ty(r).r * (stacked ? 1.3 : 1.8) * (M.status[r] === 'working' ? 1.2 : 1)   // the working role is the largest mark
+  const R = stacked ? 11 : 12, PITCH = stacked ? (rowSpan > 1 ? Math.min(2 * W * .26, (W - 60) / rowSpan) : 2 * W * .26) : rowSpan && room ? Math.max(200, Math.min(320, (room - 170) / rowSpan)) : 250
+  const rad = r => ty(r, M).r * (stacked ? 1.3 : 1.8) * (M.status[r] === 'working' ? 1.2 : 1)   // the working role is the largest mark
   // how far the symbol reaches from its centre along the edge direction (x wide, y stacked) and below it
-  const reach = r => { const t = ty(r).sym, q = rad(r); return t === 'capsule' ? q * 1.3 : t === 'gate' ? (stacked ? q + 2 : 3.5) : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * 1.1 : q }
-  const below = r => { const t = ty(r).sym, q = rad(r); return t === 'capsule' ? q * .75 : t === 'gate' ? q + 2 : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * .65 : q }
+  const reach = r => { const t = ty(r, M).sym, q = rad(r); return t === 'capsule' ? q * 1.3 : t === 'gate' ? (stacked ? q + 2 : 3.5) : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * 1.1 : q }
+  const below = r => { const t = ty(r, M).sym, q = rad(r); return t === 'capsule' ? q * .75 : t === 'gate' ? q + 2 : t === 'diamond' ? q * 1.2 : t === 'tri' ? q * .65 : q }
   // a lead with helpers keeps a clear ring for their orbit: just outside its working arc and focus ring
   const orbitR = r => (M.scouts[r] || []).length ? Math.max(rad(r), below(r)) + 21 : 0
   const satS = r => 2.3   // a 4 to 5 px point: tiny, but seen in a still
   const keep = r => Math.max(Math.max(rad(r), below(r)) + 12, orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
   const labOff = r => Math.max(below(r) + 8, orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
-  const symbol = r => { const t = ty(r).sym, q = rad(r); return t === 'hex' ? poly(6, q, Math.PI / 6) : t === 'diamond' ? poly(4, q * 1.2, 0) : t === 'tri' ? poly(3, q * 1.25, -Math.PI / 2) : t === 'oct' ? poly(8, q * 1.05, Math.PI / 8) : t === 'square' ? `M${-q * .88 + 1.2},${-q * .88}h${q * 1.76 - 2.4}a1.2,1.2 0 0 1 1.2,1.2v${q * 1.76 - 2.4}a1.2,1.2 0 0 1 -1.2,1.2h${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 -1.2,-1.2v${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 1.2,-1.2z` : t === 'gate' ? `M-3.5,${-q - 2}h7v${2 * q + 4}h-7z` : t === 'capsule' ? `M${-q * 1.3 + q * .75},${-q * .75}h${2 * q * 1.3 - q * 1.5}a${q * .75},${q * .75} 0 0 1 0,${q * 1.5}h${-(2 * q * 1.3 - q * 1.5)}a${q * .75},${q * .75} 0 0 1 0,${-q * 1.5}z` : `M${q},0A${q},${q} 0 1 1 ${-q},0A${q},${q} 0 1 1 ${q},0z` }
+  const symbol = r => { const t = ty(r, M).sym, q = rad(r); return t === 'hex' ? poly(6, q, Math.PI / 6) : t === 'diamond' ? poly(4, q * 1.2, 0) : t === 'tri' ? poly(3, q * 1.25, -Math.PI / 2) : t === 'oct' ? poly(8, q * 1.05, Math.PI / 8) : t === 'square' ? `M${-q * .88 + 1.2},${-q * .88}h${q * 1.76 - 2.4}a1.2,1.2 0 0 1 1.2,1.2v${q * 1.76 - 2.4}a1.2,1.2 0 0 1 -1.2,1.2h${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 -1.2,-1.2v${-q * 1.76 + 2.4}a1.2,1.2 0 0 1 1.2,-1.2z` : t === 'gate' ? `M-3.5,${-q - 2}h7v${2 * q + 4}h-7z` : t === 'capsule' ? `M${-q * 1.3 + q * .75},${-q * .75}h${2 * q * 1.3 - q * 1.5}a${q * .75},${q * .75} 0 0 1 0,${q * 1.5}h${-(2 * q * 1.3 - q * 1.5)}a${q * .75},${q * .75} 0 0 1 0,${-q * 1.5}z` : `M${q},0A${q},${q} 0 1 1 ${-q},0A${q},${q} 0 1 1 ${q},0z` }
   const STEP = stacked ? 140 : Math.min(240, (W - 200) / Math.max(1, n - 1))
   const hasUpper = Object.values(row).some(v => v < 0), col = r => depth[r]
   const pos = {}
@@ -727,20 +874,21 @@ function layoutGraph(M, W, stacked, room) {
   // stacked: spine returns run on the left, so a spine role that ends one keeps its label on the right
   const spineReturnEnd = r => M.edges.some(([a, b]) => (col(a) >= col(b) || overRow([a, b])) && row[a] === 0 && row[b] === 0 && (a === r || b === r))
   const labSide = {}, forced = {}
-  const side = r => !stacked ? labSide[r] || 'below' : labSide[r] ? labSide[r] : row[r] < 0 ? 'left' : row[r] > 0 ? 'right' : !spineReturnEnd(r) && passing(r).includes(1) && !passing(r).includes(-1) ? 'left' : 'right'
-  const labelWidth = r => !stacked ? Math.min(150, STEP - 16) : row[r] !== 0 ? W * .24 - rad(r) - 16 : cols[depth[r]].length > 1 || passing(r).includes(side(r) === 'right' ? 1 : -1) ? PITCH / 2 - rad(r) - 12 : W / 2 - rad(r) - 16
+  const crowd = r => stacked && cols[depth[r]].length > 2
+  const side = r => !stacked ? labSide[r] || 'below' : crowd(r) ? 'below' : labSide[r] ? labSide[r] : row[r] < 0 ? 'left' : row[r] > 0 ? 'right' : !spineReturnEnd(r) && passing(r).includes(1) && !passing(r).includes(-1) ? 'left' : 'right'
+  const labelWidth = r => !stacked ? Math.min(150, STEP - 16) : crowd(r) ? PITCH - 12 : row[r] !== 0 ? W * .24 - rad(r) - 16 : cols[depth[r]].length > 1 || passing(r).includes(side(r) === 'right' ? 1 : -1) ? PITCH / 2 - rad(r) - 12 : W / 2 - rad(r) - 16
   // a side-branch label sits 4 px further out, clear of the return arrowheads that enter that branch from below
   const gap = r => Math.max(rad(r) + (stacked && row[r] !== 0 ? 14 : 10), orbitR(r) ? orbitR(r) + satS(r) + 6 : 0)
   // a label's text block, estimated from its words (Node has no layout engine; the page checks the real boxes)
   const labBox = (r, at = pos) => {
     const lw = labelWidth(r), wd = roleWord(M, r) || '', wW = 6.7 * wd.length, nW = 8 * roleName(M, r).length
-    const lines = Math.max(1, Math.ceil(wW / lw)) + (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length ? 1 : 0)
+    const sn = sessionOf(M, r), lines = Math.max(1, Math.ceil(wW / lw)) + (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length ? 1 : 0) + (sn ? Math.ceil(6.2 * sn.length / lw) : 0)
     const w = Math.min(lw, Math.max(nW, wW)), h = 19 + 17 * lines, p = at[r], sd = side(r)
     if (sd === 'below') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y + labOff(r), y1: p.y + labOff(r) + h }
     if (sd === 'above') return { x0: p.x - w / 2, x1: p.x + w / 2, y0: p.y - labOff(r) - h, y1: p.y - labOff(r) }
     return sd === 'right' ? { x0: p.x + gap(r), x1: p.x + gap(r) + w, y0: p.y - 10, y1: p.y - 10 + h } : { x0: p.x - gap(r) - w, x1: p.x - gap(r), y0: p.y - 10, y1: p.y - 10 + h }
   }
-  const L = { M, W, stacked, depth, row, cols, pos, R, PITCH, STEP, height, last, T, side, labelWidth, gap, rad, reach, below, symbol, skipSide, lowBack, labBox, forced, orbitR, satS, keep, labOff, above: () => false }
+  const L = { crowd, M, W, stacked, depth, row, cols, pos, R, PITCH, STEP, height, last, T, side, labelWidth, gap, rad, reach, below, symbol, skipSide, lowBack, labBox, forced, orbitR, satS, keep, labOff, above: () => false }
   // fit the bows once, shortest first so a longer one goes round the shorter ones; then make room for them
   const bows = M.edges.filter(([a, b]) => skipSide[a + '>' + b] || lowBack[a + '>' + b]).sort((x, y) => (span(x)[1] - span(x)[0]) - (span(y)[1] - span(y)[0]))
   // A label goes on the side of its role where no line runs through it: below (right when stacked) when that
@@ -750,6 +898,7 @@ function layoutGraph(M, W, stacked, room) {
   const through = r => { const x = labBox(r); return lines.reduce((n, l) => n + l.Q.filter(q => !l.ends.some(o => Math.hypot(q.x - pos[o].x, q.y - pos[o].y) < rad(o) + 4) && q.x > x.x0 - 3 && q.x < x.x1 + 3 && q.y > x.y0 - 3 && q.y < x.y1 + 3).length, 0) }
   const onDisc = r => { const x = labBox(r); return M.roles.some(o => o !== r && pos[o].x + keep(o) - 12 > x.x0 && pos[o].x - keep(o) + 12 < x.x1 && pos[o].y + keep(o) - 12 > x.y0 && pos[o].y - keep(o) + 12 < x.y1) }
   for (const r of M.roles) {
+    if (crowd(r)) { forced[r] = true; continue }
     const first = side(r), other = stacked ? (first === 'right' ? 'left' : 'right') : first === 'below' ? 'above' : 'below'
     const n1 = through(r)
     if (!n1) continue
@@ -962,7 +1111,7 @@ function ctrl(s, a, b) {
 }
 const settled = s => s.held < 0 && s.N.every(d => Math.abs(d.x - d.hx) < .2 && Math.abs(d.y - d.hy) < .2 && Math.abs(d.vx) < .3 && Math.abs(d.vy) < .3)
 
-if (typeof module !== 'undefined') module.exports = { blamed, plain, plainStop, plainSetup, nodeWord, agentName, eventLine, shortTitle, atRest, hm, STOPS, SETUPS, SKIPS, ROLE_LINE, model, topology, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, satAngle, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
+if (typeof module !== 'undefined') module.exports = { graphEdges, sessionOf, SESSION_LINE, BACKGROUND_LINE, blamed, plain, plainStop, plainSetup, nodeWord, agentName, eventLine, shortTitle, atRest, hm, STOPS, SETUPS, SKIPS, ROLE_LINE, model, topology, layoutMode, ambitionRail, teamRail, teamChanges, sessionView, orbitOf, satAt, satAngle, ORBIT_TURN, TYPE, layoutGraph, routeEdge, termEdge, pathAt, pathLength, createSim, grab, dragTo, letGo, sendHome, step, settled }
 else (function () {
   const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg'
   const reduce = matchMedia('(prefers-reduced-motion: reduce)')
@@ -1048,7 +1197,7 @@ else (function () {
       const st = M.edgeState[a + '>' + b], state = st ? st.state : kind === 'extra' ? 'plan' : kind, back = isBack(L, a, b)
       // at rest a line's word says only what happened; counts and planned conditions are in its tip
       const text = kind === 'sendback' ? 'you sent it back' : state === 'live' ? 'in transit' : kind === 'revise' && !st ? 'if tests fail' : ''
-      const title = kind === 'sendback' ? `${hhmm(st.hand.utc)} You sent it back${st.count > 1 ? ' (' + st.count + ' times)' : ''}: "${st.hand.text}"` : b === 'you' ? 'It passed and is waiting for you.' : state === 'live' || state === 'moved' ? `${hhmm(st.hand.utc)} ${handoffLine(M, a, b, st.hand.text)}${st.count > 1 ? ' (' + st.count + ' times)' : ''}` : kind === 'optional' ? `Optional, only if the plan needs it: ${nm(a)} to ${nm(b)}.` : kind === 'revise' ? `If tests fail, the work goes back to the ${nm(b)}.` : `${nm(a)} hands the work to the ${nm(b)}.`
+      const title = kind === 'sendback' ? `${hhmm(st.hand.utc)} You sent it back${st.count > 1 ? ' (' + st.count + ' times)' : ''}: "${st.hand.text}"` : b === 'you' ? (M.held ? 'Held for you to check.' : 'It passed and is waiting for you.') : state === 'live' || state === 'moved' ? `${hhmm(st.hand.utc)} ${handoffLine(M, a, b, st.hand.text)}${st.count > 1 ? ' (' + st.count + ' times)' : ''}` : kind === 'optional' ? `Optional, only if the plan needs it: ${nm(a)} to ${nm(b)}.` : kind === 'revise' ? `If tests fail, the work goes back to the ${nm(b)}.` : `${nm(a)} hands the work to the ${nm(b)}.`
       const into = M.edges.filter(x => x[1] === b && L.depth[x[0]] >= L.depth[b]).sort((x, y) => L.depth[x[0]] - L.depth[y[0]])
       drawEdge(a + '>' + b, a + ' ' + b, state, C => routeEdge(L, e, C), text, title, back, L.row[b] !== 0 && into.length > 1 && into.indexOf(e) < into.length - 1)
     }
@@ -1057,13 +1206,13 @@ else (function () {
     if (!M.outcome || M.status[L.last] === 'done') drawEdge(L.last + '>end', L.last, M.outcome ? 'moved' : 'plan', C => termEdge(L, 'end', C), '', M.outcome ? 'The run ended here.' : 'The run ends here.', false, false)
     const term = el('g', { class: 'terminals' }, gHub)
     const sg = el('g', { class: 'term start' + (begun() ? ' begun' : ''), transform: `translate(${L.T.start.x} ${L.T.start.y})` }, term); el('circle', { r: 2.6 }, sg); el('title', {}, sg, 'Your request: ' + M.task)
-    const oc = M.outcome ? (M.outcome.status === 'PASS' ? 'pass' : 'stop') : 'pending'
+    const oc = M.outcome ? (M.outcome.status === 'PASS' && !M.held ? 'pass' : M.outcome.status === 'HELD' || M.held ? 'pending' : 'stop') : 'pending'
     const eg = el('g', { class: 'term end ' + oc, transform: `translate(${L.T.end.x} ${L.T.end.y})` }, term)
     el('rect', { x: -3.5, y: -3.5, width: 7, height: 7, rx: 1 }, eg)
     if (oc === 'stop') el('path', { d: 'M-2,-2 L2,2 M2,-2 L-2,2' }, eg)
     el('title', {}, eg, M.outcome ? plain(M).now : 'Not finished yet.')
     if (M.outcome) {
-      const l = el('div', { class: 'lab term-lab ' + oc, 'data-owner': 'end' }, $('labels')); el('b', {}, l, M.outcome.status === 'PASS' ? (['waiting', 'failed'].includes(M.status.you) || (M.intent && M.intent.state !== 'met') ? 'Passed' : 'Done') : M.outcome.status === 'SETUP NEEDED' ? 'Setup needed' : 'Stopped')
+      const l = el('div', { class: 'lab term-lab ' + oc, 'data-owner': 'end' }, $('labels')); el('b', {}, l, M.held && /^(PASS|HELD)$/.test(M.outcome.status) ? 'Held' : M.outcome.status === 'PASS' ? (['waiting', 'failed'].includes(M.status.you) || (M.intent && M.intent.state !== 'met') ? 'Passed' : 'Done') : M.outcome.status === 'SETUP NEEDED' ? 'Setup needed' : 'Stopped')
       l.style.width = '90px'; if (narrow) { l.style.left = (L.T.end.x + 14) + 'px'; l.style.top = (L.T.end.y - 10) + 'px'; l.classList.add('side') } else { l.style.left = (L.T.end.x - 45) + 'px'; l.style.top = (L.T.end.y + 12) + 'px' }
     }
     for (const r of M.roles) {
@@ -1071,11 +1220,11 @@ else (function () {
       const g = el('g', { class: 'hub ' + s + (s === 'idle' && M.outcome ? ' notrun' : ''), tabindex: 0, role: 'button', 'data-role': r, 'data-roles': r, 'aria-label': `${nm(r)}${word(r) ? ', ' + word(r).toLowerCase() : ''}. Press Enter for details.` }, gHub)
       // identity: the type's symbol as a 1 px rim in its hue (never changes); state lives inside the rim
       const R = L.rad(r), Ey = L.below(r), E = Math.max(R, Ey)
-      g.style.setProperty('--c', ty(r).hue); g.classList.add('t-' + ty(r).sym)
+      g.style.setProperty('--c', ty(r, M).hue); g.classList.add('t-' + ty(r, M).sym)
       el('circle', { r: R + 12, class: 'hit' }, g)
       // the halo: light under the role in its type hue, in a screen-blended layer; how bright depends on state
       const glow = s === 'working' ? .34 : s === 'done' ? .09 : s === 'waiting' ? .14 : 0   // working breathes; finished keeps a residue; waiting is steady
-      const halo = glow ? el('circle', { r: 5 * Math.max(R, 4.5), class: 'halo', fill: 'url(#light-' + ty(r).hue.slice(1) + ')', opacity: glow }, gHalo) : null
+      const halo = glow ? el('circle', { r: 5 * Math.max(R, 4.5), class: 'halo', fill: 'url(#light-' + ty(r, M).hue.slice(1) + ')', opacity: glow }, gHalo) : null
       const mark = el('g', {}, g)
       el('path', { d: L.symbol(r), class: 'disc' }, mark)
       // the core of a role that has run (type hue) or is running (white), 48 % of the radius
@@ -1100,8 +1249,8 @@ else (function () {
         })
       }
       // outputs and the model are in the reveal's meta line, not on the board
-      const lab = el('div', { class: 'lab ' + s + (side === 'right' ? ' side' : side === 'left' ? ' side-left' : side === 'above' ? ' above' : ''), 'data-roles': r, 'data-owner': r }, $('labels'))
-      el('b', {}, lab, nm(r)); if (word(r)) el('span', {}, lab, word(r))
+      const lab = el('div', { class: 'lab ' + s + (L.crowd(r) ? ' tight' : '') + (side === 'right' ? ' side' : side === 'left' ? ' side-left' : side === 'above' ? ' above' : ''), 'data-roles': r, 'data-owner': r }, $('labels'))
+      el('b', {}, lab, nm(r)); if (word(r)) el('span', {}, lab, word(r)); if (sessionOf(M, r)) el('span', { class: 'sess' }, lab, sessionOf(M, r))
       lab.style.width = lw + 'px'
       // words wrap only at spaces: a word wider than the label's room beside the node (or past the board's edge)
       // moves the label under the node, centred and kept inside the board, so the word stays whole
@@ -1184,14 +1333,15 @@ else (function () {
   // ---------- hover reveal: follows the pointer, eased; never covers anything ----------
   let tipFor = null, tipGoal = null, tipAt = null, slot = null, viaKey = false
   const scoutOf = k => { const [, lead, i] = k.split(':'); return { lead, x: (M.scouts[lead] || [])[+i] } }
-  const scoutWord = x => M.stall && M.stall.id === x.id && !M.outcome && !M.dead ? 'Gone quiet' : x.status === 'working' ? 'Working' : x.status === 'failed' ? 'Problem' : x.status === 'planned' ? (M.outcome ? "Didn't run" : 'Planned') : 'Done'
+  const scoutWord = x => M.stall && M.stall.id === x.id && !M.outcome && !M.dead ? 'Gone quiet' : x.status === 'working' ? 'Working' : x.status === 'failed' ? 'Problem' : x.status === 'stopped' ? 'Stopped' : x.status === 'planned' ? (M.outcome ? "Didn't run" : 'Planned') : 'Done'
   const took = s => 'Done in ' + (s > 90 ? plural(Math.round(s / 60), 'minute', 'minutes') : plural(Math.max(1, Math.round(s)), 'second', 'seconds')) + '.'
   function fillTip(r) {
     const t = $('tip'); t.replaceChildren()
     if (r.startsWith('scout:')) { const { lead, x } = scoutOf(r); if (!x) return; el('b', {}, t, `Helper ${x.n} of ${nm(lead)}`); el('span', {}, t, scoutWord(x)); el('span', { class: 'brief' }, t, (x.status === 'working' ? 'Looking things up for the ' : x.status === 'planned' ? 'Will look things up for the ' : 'Looked things up for the ') + nm(lead) + '.'); if (x.took) el('span', { class: 'meta' }, t, took(x.took)); return }
     el('b', {}, t, nm(r)); if (word(r)) el('span', {}, t, word(r))
-    el('span', { class: 'brief' }, t, ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
-    if (M.status[r] === 'working' && DOING[r]) el('span', { class: 'brief' }, t, nowWorking({ ...M, roles: [r] }))
+    el('span', { class: 'brief' }, t, M.jobs[r] ? clean(M.jobs[r], 160) : ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
+    if (sessionOf(M, r)) el('span', { class: 'meta' }, t, 'Session: ' + sessionOf(M, r))
+    if (M.status[r] === 'working' && (DOING[r] || M.kinds[r])) el('span', { class: 'brief' }, t, nowWorking({ ...M, roles: [r] }))
     if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) el('span', { class: 'meta' }, t, 'Used ' + plural(M.lessonsUsed.length, 'lesson', 'lessons'))
   }
   function tipObstacles() {
@@ -1249,7 +1399,7 @@ else (function () {
     svg.setAttribute('height', 12 + rows.length * PR + 30)
     // each row starts with its role's symbol; a row with no working time yet has a dotted rule
     rows.forEach(r => {
-      const g = el('g', { 'data-roles': r }, svg), gl = el('g', { transform: `translate(5 ${Y(r)}) scale(.42)`, class: 'rowglyph' }, g); gl.style.setProperty('--c', ty(r).hue); el('path', { d: Lg.symbol(r) }, gl)
+      const g = el('g', { 'data-roles': r }, svg), gl = el('g', { transform: `translate(5 ${Y(r)}) scale(.42)`, class: 'rowglyph' }, g); gl.style.setProperty('--c', ty(r, M).hue); el('path', { d: Lg.symbol(r) }, gl)
       el('text', { x: 16, y: Y(r) + 4, class: 'row' }, g, nm(r)); el('line', { x1: Lx, x2: W - 14, y1: Y(r), y2: Y(r), class: 'rule' + (M.intervals.some(iv => iv.role === r) ? '' : ' queued') }, g)
     })
     // a minute grid
@@ -1264,11 +1414,12 @@ else (function () {
       if (!iv.from || !rows.includes(iv.role)) continue
       const end = iv.open ? M.timed[M.timed.length - 1].e.utc : (iv.until || iv.from), g = el('g', { 'data-roles': iv.role, class: 'span' }, svg)
       const bar = el('line', { x1: X(iv.from), x2: Math.max(X(iv.from) + 1, X(end)), y1: Y(iv.role), y2: Y(iv.role), class: 'bar' + (iv.open ? ' open' : '') }, g)
-      if (!iv.open) bar.style.stroke = ty(iv.role).hue
+      if (!iv.open) bar.style.stroke = ty(iv.role, M).hue
       used.add('line')
       el('title', {}, g, `${nm(iv.role)} working, ${hhmm(iv.from)} to ${iv.open ? 'now' : hhmm(end)}`)
     }
-    for (const { e } of M.timed) {
+    for (const { e: e0 } of M.timed) {
+      const e = e0.kind === 'gate' && e0.gate === 'checks' && /^(pass|fail)$/.test(e0.state) ? { ...e0, kind: 'done', role: 'checks', text: e0.state === 'fail' ? 'exited 1' : 'exited 0' } : e0
       const x = X(e.utc)
       if (e.kind === 'handoff') {
         const a = role(e.from), b = role(e.to); if (!rows.includes(a) || !rows.includes(b)) continue
@@ -1452,16 +1603,19 @@ else (function () {
     }
     const h2 = head(nm(r))
     el('p', { class: 'status' }, d, word(r) || (M.started ? 'Not started yet.' : 'Part of the plan; nothing has started.'))
-    el('h3', {}, d, 'Its job'); el('p', {}, d, ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
-    const raw = M.briefs[r] || (M.latest && M.latest[r]) || ''
+    el('h3', {}, d, 'Its job'); el('p', {}, d, M.jobs[r] || ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '')
+    if (M.kinds[r] || M.node[r]) { el('h3', {}, d, 'Its session'); if (sessionOf(M, r)) { el('p', { class: 'session' }, d, sessionOf(M, r)); el('p', {}, d, SESSION_LINE) } else el('p', {}, d, 'Not opened yet.') }
+    const raw = M.briefs[r] || (!own(M.kinds, r) && M.latest && M.latest[r]) || ''
     if (raw && r !== 'planner' && r !== 'checks') { el('h3', {}, d, 'What it was asked'); el('p', {}, d, brief(raw)); exact(raw) }
     if (r === 'planner' && M.ownerFix) { const f = M.ownerFix; el('h3', {}, d, 'Fixing what you sent back'); if (f.feedback) el('p', {}, d, 'You said: "' + f.feedback + '"'); if (f.lesson) el('p', {}, d, 'What it takes from that: ' + clean(f.lesson, 300)) }
     if (r === 'planner' && M.lessonsUsed && M.lessonsUsed.length) list('Lessons it used', M.lessonsUsed.map(l => ['', clean(l.text, 300)]))
     if ((M.scouts[r] || []).length) list('Its helpers', M.scouts[r].map(x => ['', `Helper ${x.n}: ${scoutWord(x).toLowerCase()}.`]))
-    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Second look at its work'); el('p', {}, d, (v.status === 'planned' ? 'Planned: another AI checks its work before it moves on.' : v.status === 'working' ? 'Happening now.' : v.status === 'skipped' ? 'Skipped.' : v.status === 'findings' ? 'Found problems.' : 'Passed.') + (v.fixes ? ' ' + plural(v.fixes, 'fix', 'fixes') + '.' : '')) }
-    if (r === 'you') list('Your reviews', M.owners.length ? M.owners.map(o => [o.utc, o.state === 'waiting' ? 'It passed and waited for you.' : o.state === 'accepted' ? 'You accepted it.' : `You sent it back: "${o.text}"`]) : [['', 'When the work passes, it waits here for you to accept it or say what is wrong.']])
+    else if (M.helperNone[r]) { el('h3', {}, d, 'Its helpers'); el('p', {}, d, 'None used: ' + clean(M.helperNone[r], 300)) }
+    if (M.peer[r]) { const v = M.peer[r]; el('h3', {}, d, 'Second look at its work'); el('p', {}, d, (v.status === 'planned' ? 'Planned: another AI checks its work before it moves on.' : v.status === 'working' ? 'Happening now.' : v.status === 'skipped' ? 'Skipped.' : v.status === 'findings' ? (v.held ? 'Found problems it had no tries left to fix. They are left for you to judge.' : 'Found problems.') : 'Passed.') + (v.fixes ? ' ' + plural(v.fixes, 'fix', 'fixes') + '.' : '')); if (v.held && v.findings && v.findings.length) { const ul = el('ul', {}, d); v.findings.forEach(x => el('li', {}, ul, String(x).slice(0, 200))) } }
+    if (r === 'you') list('Your reviews', M.owners.length ? M.owners.map(o => [o.utc, o.state === 'waiting' ? (o.held ? 'It waited for you, with something left for you to judge. ' + heldPlain(o.held) : 'It passed and waited for you.') : o.state === 'accepted' ? 'You accepted it.' : `You sent it back: "${o.text}"`]) : [['', 'When the work passes, it waits here for you to accept it or say what is wrong.']])
+    if (r === 'you' && M.noticed && M.noticed.length) { const x = el('details', { class: 'noticed' }, d); el('summary', {}, x, `Noticed, not acted on (${M.noticed.length})`); el('p', { class: 'muted' }, x, 'The reviews saw these, but nothing you asked for covers them, so nobody changed anything. Ask in the chat if you want any of them handled.'); const ul = el('ul', {}, x); M.noticed.forEach(t => el('li', {}, ul, clean(t, 400))) }
     if (r === 'you' && M.criteria && M.criteria.length) list('What counts as done', M.criteria.map(c => ['', c]))
-    const mine = (M.events || []).filter(e => e && ((role(e.role) === r && !e.lead) || role(e.lead) === r || (e.kind === 'handoff' && (role(e.from) === r || role(e.to) === r)) || (r === 'you' && e.kind === 'owner')))
+    const mine = (M.events || []).filter(e => e && ((/^(node|helper|review)$/.test(e.kind) && (e.node === r || (r === 'codex-review' && e.node === 'final-review'))) || (e.kind === 'gate' && (GATE[e.gate] === r || (e.gate === 'bans' && r === 'checks'))) || (role(e.role) === r && !e.lead && !/^(node|helper|review|gate)$/.test(e.kind)) || role(e.lead) === r || (e.kind === 'handoff' && (role(e.from) === r || role(e.to) === r)) || (r === 'you' && e.kind === 'owner')))
     const did = mine.map(e => [e.utc || '', eventLine(M, e)]).filter(x => x[1])
     list('What it did', did.length ? did : [['', 'Nothing yet.']])
     if (!quiet) h2.focus({ preventScroll: true })
@@ -1570,8 +1724,8 @@ else (function () {
       const sv = sessionView(M), row = (b, t) => { const p = el('p', {}, d); el('b', {}, p, b + ': '); p.append(t) }
       if (M.outcome) { el('h3', {}, d, 'Runner report'); el('pre', {}, d, M.outcome.text); if (M.outcome.calls) row('AI requests', String(M.outcome.calls)) }
       if (M.revision) row('Revision', String(M.revision))
-      if (sv.mode || sv.startedBy) row('Mode', [sv.mode, sv.startedBy].filter(Boolean).join('. '))
-      if (M.origin) row('Plan origin', (M.origin.kind === 'customised' ? 'Adapted default' : M.origin.kind === 'default' ? 'Default' : 'Planned from scratch') + (M.origin.id ? ' ' + M.origin.id : '') + (M.origin.changes.length ? ': ' + M.origin.changes.join('; ') : ''))
+      if (sv.run || sv.mode || sv.startedBy) row('Mode', [sv.run, sv.mode, sv.startedBy].filter(Boolean).join('. ') + '.')
+      if (M.origin) row('Plan origin', ({ customised: 'Adapted default', default: 'Default', catalog: 'Default', 'built-in': 'Built-in', project: 'Made for this project' }[M.origin.kind] || 'Planned from scratch') + (M.origin.id ? ' ' + M.origin.id : '') + (M.origin.changes.length ? ': ' + M.origin.changes.join('; ') : ''))
       if (M.revisionChanges && M.latest.revision > 1) row('Changed since the last revision', M.revisionChanges.join(', ') || 'nothing in the plan')
       if (M.duties && M.duties.length) row('Duties', M.duties.map(x => x.duty + ' (' + name(x.owner) + ')').join('; '))
       const A = M.ambition; if (A) for (const sec of ambitionRail(A)) sec.items.forEach(x => row(x.b, x.t || ''))
@@ -1593,7 +1747,7 @@ else (function () {
     document.body.classList.toggle('stack', stacked())
     rail(); drawGraph(); drawLane()
     if (keep && M.roles.includes(keep)) { const h = document.querySelector(`.hub[data-role="${keep}"]`); if (h) h.focus({ preventScroll: true }) }
-    if (pinned && M.roles.includes(pinned)) detail(pinned, true)
+    if (pinned && (M.roles.includes(pinned) || (pinned.startsWith('scout:') && scoutOf(pinned).x))) detail(pinned, true)
     // the detail was rebuilt just above; put focus back where it was inside it
     if (inDetail && pinned) { const t = document.querySelector('#detail ' + inDetail); if (t) t.focus({ preventScroll: true }) }
     $('announce').textContent = [P.heading, P.now].filter(Boolean).join('. ')

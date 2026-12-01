@@ -124,6 +124,27 @@ function draft(p, task, lessons = []) {
     reviewer:[leadBrief(p, 'reviewer'), brief('reviewer'), hints('reviewer'), focusLine(p, 'reviewer'), 'If the measured result supports a reusable process change: ' + feedback.change + ' Stop rule: ' + feedback.stop, 'Use the existing proposal field for at most one conditional lesson beginning precisely with “Preset ' + p.id + ': ” (200 characters total). Leave it empty without qualifying evidence.', 'Verify the delivered artifact against the evidence and confirmed results: ' + p.check, 'Flag unsupported claims, unexecuted checks and unresolved exceptions.'].filter(Boolean).join(' ')
   };
 }
+// Session mode (specs/session-agents/contract.md section 2): a built-in shape or a recipe as a graph file.
+// Helpers never go below the size row (D10); builder and tester paths are filled from checks.json at Propose.
+const SIZE_ROW = { small: [0, 0, 0], medium: [1, 1, 0], large: [2, 2, 1], research: [2, 1, 2] };
+const oneLine = (text, max) => String(text || '').replace(/\s+/g, ' ').trim().slice(0, max);
+function graphOf(id) {
+  const shapes = { standard: 'Build and test', 'investigate-first': 'Investigate, then build and test' };
+  const p = shapes[id] ? null : entries.find(x => x.id === id);
+  if (!shapes[id] && !p) throw Error('Unknown graph: ' + id + '. Use standard, investigate-first or a catalog ID.');
+  const route = p ? p.route : id, order = p ? p.workOrder : 'parallel';
+  const d = p ? draft(p, p.title) : null;
+  const row = SIZE_ROW[p ? p.team.size : route === 'investigate-first' ? 'medium' : 'small'];
+  const helpers = (lead, i) => Math.max(p ? p.team[lead].scouts : 0, row[i]);
+  const job = (lead, fallback) => oneLine(d ? d[lead] : '', 600) || fallback;
+  const nodes = [];
+  if (route === 'investigate-first') nodes.push({ id: 'investigator', kind: 'investigator', label: 'Investigator', job: 'Find the cause and the facts the builder and tester need, and write them in your report.', paths: [], helpers: row[0], review: true, after: [] });
+  const first = nodes.length ? ['investigator'] : [];
+  nodes.push({ id: 'builder', kind: 'builder', label: 'Builder', job: job('builder', 'Make the change the criteria ask for.'), paths: [], helpers: helpers('builder', 0), review: true, after: order === 'test-first' ? [...first, 'tester'] : first });
+  nodes.push({ id: 'tester', kind: 'tester', label: 'Tester', job: job('tester', 'Write the tests that prove the criteria.'), paths: [], helpers: helpers('tester', 1), review: true, after: order === 'build-first' ? [...first, 'builder'] : first });
+  return { id, label: p ? oneLine(p.title, 60) : shapes[id], source: p ? 'catalog' : 'built-in', reason: '', defaultId: p ? p.id : '', nodes,
+    reviewer: { job: job('reviewer', 'Judge the proof against the criteria, with the diff second.'), helpers: helpers('reviewer', 2) } };
+}
 const PACK_TITLES = { science: 'Biomedical, bioinformatics and public health', analysis: 'Investing, prediction, data products and artifact compatibility', creative: 'Video, social, design, courses and knowledge work', portfolio: 'Additional workflows', social: 'Social media and audiences', operations: 'Operations, inventory and purchasing', general: 'General work' };
 const teamText = p => {
   const t = p.team, on = x => x ? 'review on' : 'review off';
@@ -131,7 +152,7 @@ const teamText = p => {
 };
 // CATALOG.md is generated from the data; edit the pack files, then run: node defaults/catalog.cjs markdown --write
 function markdown() {
-  const out = ['# Vibe Loop catalog', '', 'Start by checking the skip condition. Each ID opens a full recipe with `node defaults/catalog.cjs show ID`. A route describes the initial graph. The work order controls the builder and tester. Every preset runs as a team: each lead that produces work has its own Codex review, helpers are sized to the work, and the final review and project checks run afterward. The planner may change the team and says why.', '', '## ' + (['No','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve'][playbooks.length] ?? playbooks.length) + ' conditional playbooks', ''];
+  const out = ['# Vibe Loop catalog', '', 'A default is a starting graph: the orchestrator may add agents the job needs, and saves the result as a project graph. The team shown is the minimum; it is never cut without the owner\'s own words. Each ID opens a full recipe with `node defaults/catalog.cjs show ID`. A route describes the initial graph. The work order controls the builder and tester. Every preset runs as a team: each lead that produces work has its own Codex review, helpers are sized to the work, and the final review and project checks run afterward.', '', '## ' + (['No','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve'][playbooks.length] ?? playbooks.length) + ' conditional playbooks', ''];
   for (const b of playbooks) {
     out.push('### ' + b.title, '', 'Start with `' + b.start + '`. ' + b.stop, '');
     for (const e of b.edges) out.push('- `' + e.from + '` → `' + e.to + '` when ' + e.when.charAt(0).toLowerCase() + e.when.slice(1).replace(/\.?\s*$/, '.') + (e.handoff ? ' ' + e.handoff : ''));
@@ -141,7 +162,7 @@ function markdown() {
   for (const pack of order) {
     out.push('## ' + (PACK_TITLES[pack] || pack.charAt(0).toUpperCase() + pack.slice(1)), '');
     for (const p of entries.filter(x => x.pack === pack)) {
-      out.push('### ' + p.title, '', '`' + p.id + '` · ' + p.route + ' · ' + p.workOrder, '', p.when + ' ' + p.output, '', '**Skip or simplify.** ' + p.skip, '', '**Acceptance.** ' + p.check, '', '**Team.** ' + teamText(p), '');
+      out.push('### ' + p.title, '', '`' + p.id + '` · ' + p.route + ' · ' + p.workOrder, '', p.when + ' ' + p.output, '', '**When this default does not apply.** ' + p.skip, '', '**Acceptance.** ' + p.check, '', '**Team.** ' + teamText(p), '');
       if (p.next?.length) out.push('**Next.** ' + p.next.map(n => '`' + n.to + '` when ' + n.when.charAt(0).toLowerCase() + n.when.slice(1).replace(/\.?\s*$/, '.')).join(' '), '');
     }
   }
@@ -167,6 +188,7 @@ function main([cmd='list',arg,...rest]) {
     if (!arg) throw Error('Supply search words.');
     return rows(search([arg,...rest].join(' '))) || 'No match. Try another term, list a pack, or start from scratch.';
   }
+  if (cmd === 'graph') return JSON.stringify(graphOf(arg), null, 2);
   const p = entries.find(item => item.id === arg);
   if (cmd === 'next' && p) return JSON.stringify(nextStages(p.id),null,2);
   if (cmd === 'show' && p) return JSON.stringify({...p, feedback:feedbackOf(p), resources:resourcesOf(p)},null,2);
@@ -184,11 +206,11 @@ function main([cmd='list',arg,...rest]) {
     fs.writeFileSync(options['--out'],json+'\n',{encoding:'utf8',flag:'wx'});
     return 'Editable starter: ' + path.resolve(options['--out']);
   }
-  throw Error('Use list [pack], find WORDS, show ID, paths, path ID, next ID, draft ID|scratch "task" [--project PROJECT] [--out NEW_FILE], markdown [--write], or validate.');
+  throw Error('Use list [pack], find WORDS, show ID, paths, path ID, next ID, draft ID|scratch "task" [--project PROJECT] [--out NEW_FILE], graph standard|investigate-first|ID, markdown [--write], or validate.');
 }
 if (require.main === module) {
   try { console.log(main(process.argv.slice(2))); }
   catch (e) { console.error(e.message); process.exitCode=1; }
 }
-module.exports = {validate,entries,search,draft,nextStages,approvedLessons,markdown,teamOf,checkTeam};
+module.exports = {graphOf,validate,entries,search,draft,nextStages,approvedLessons,markdown,teamOf,checkTeam};
 

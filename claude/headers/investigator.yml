@@ -1,6 +1,6 @@
 ---
 name: vibe-investigator
-description: Trace an unresolved behavior before implementation. Return evidence and one optional specialist question.
+description: Background mode only (session-mode agents are sessions the orchestrator opens, never this subagent). Trace an unresolved behavior before implementation. Return evidence and one optional specialist question.
 tools: Read, Glob, Grep
 model: sonnet
 ---

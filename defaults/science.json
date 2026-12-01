@@ -52,7 +52,7 @@
     "id": "study-family-linkage",
     "title": "Link publications from the same study",
     "when": "Several reports may describe different follow-ups or subgroups of one cohort.",
-    "skip": "Skip extra review for exact duplicate identifiers; retain distinct follow-ups.",
+    "skip": "Not needed for exact duplicate identifiers; retain distinct follow-ups.",
     "input": "Published reports with registry IDs, populations, settings, sample sizes and recruitment dates.",
     "steps": [
       "Linkage script — cluster exact identifiers and emit candidate families using overlapping descriptors.",
@@ -347,7 +347,7 @@
     "id": "human-expression-design-audit",
     "title": "Check whether a human expression contrast is estimable",
     "when": "A collaborator brings human expression counts and wonders whether groups can be compared.",
-    "skip": "Skip model review when only a verified file-format conversion is requested.",
+    "skip": "Not needed when only a verified file-format conversion is requested.",
     "input": "Synthetic fixtures or authorized, non-identifying design summaries and local diagnostics, including contrast, batch and pairing. Keep original participant metadata and counts outside model-visible files. Confirm permission for the specific processor and derived outputs before use.",
     "steps": [
       "Design reviewer — distinguish independent biological samples from technical replicates and define the target contrast.",

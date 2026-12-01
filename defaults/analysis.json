@@ -259,7 +259,7 @@
     "id": "travel-radar-dry-run",
     "title": "Audit a Travel Radar deal-score change",
     "when": "A scoring change may reorder YYC weekend trips in the dry-run radar.",
-    "skip": "Skip the review if a frozen quote replay yields identical rankings and eligibility decisions.",
+    "skip": "Not needed when a frozen quote replay yields identical rankings and eligibility decisions.",
     "input": "Frozen quote logs, party size, route vintage, local itinerary cutoffs, costs, old and proposed score rules.",
     "steps": [
       "Replay worker — evaluate both rules over identical as-of quotes using fixed local-time and trip eligibility rules.",

@@ -1,0 +1,503 @@
+# Session mode (specs/session-agents/contract.md): a whole run driven only through loop.ps1 actions, as an orchestrator
+# chat and its agent sessions would. Fakes: codex.exe (answers from a queue), the agent sessions (their kit commands are
+# run here with CLAUDE_CODE_* set as a real session would have them) and their transcripts. The checks (node --test)
+# and the learned-test proof are real.
+$ErrorActionPreference = 'Stop'
+$kit = Split-Path $PSScriptRoot
+$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$fixture = Join-Path $temp ('vibe-session-' + [guid]::NewGuid().ToString('N'))
+$names = 'PATH','VIBE_LOOP_HOME','VIBE_LOOP_VIEWER','VIBE_LOOP_NOTIFY_LOG','VIBE_FAKE_CODEX','VIBE_LOOP_CLAUDE_PROJECTS','CLAUDE_CODE_SESSION_ID','CLAUDE_CODE_HOST_SESSION_ID','CODEX_COMPANION_TRANSCRIPT_PATH','VIBE_LOOP_CODEX_REVIEW'
+$saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+$sessions = @()
+$failures = @()
+function Check([bool]$ok,[string]$what) { if ($ok) { Write-Output "ok   $what" } else { Write-Output "FAIL $what"; if ($r) { Write-Output ('     last output: ' + ($r.out -replace '\s+',' ').Trim()) }; $script:failures += $what } }
+try {
+    [void][IO.Directory]::CreateDirectory("$fixture\fake\queue")
+    $env:VIBE_LOOP_HOME = "$fixture\home"; $env:VIBE_LOOP_VIEWER = 'none'; $env:VIBE_LOOP_NOTIFY_LOG = "$fixture\notify.log"
+    $env:VIBE_FAKE_CODEX = "$fixture\fake"; $env:VIBE_LOOP_CLAUDE_PROJECTS = "$fixture\claude-projects"
+    $env:CODEX_COMPANION_TRANSCRIPT_PATH = ''
+    Add-Type -OutputAssembly "$fixture\codex.exe" -OutputType ConsoleApplication -TypeDefinition @'
+using System;
+using System.IO;
+class FakeCodex {
+    static void Main(string[] args) {
+        string prompt = Console.In.ReadToEnd();
+        string output = args[Array.IndexOf(args, "-o") + 1];
+        string dir = Environment.GetEnvironmentVariable("VIBE_FAKE_CODEX");
+        Directory.CreateDirectory(Path.Combine(dir, "prompts"));
+        int n = Directory.GetFiles(Path.Combine(dir, "prompts")).Length;
+        File.WriteAllText(Path.Combine(dir, "prompts", (n + 1).ToString("D3") + ".txt"), prompt);
+        string[] queue = Directory.GetFiles(Path.Combine(dir, "queue"));
+        Array.Sort(queue);
+        string reply = "VERDICT: PASS";
+        if (queue.Length > 0) { reply = File.ReadAllText(queue[0]); File.Delete(queue[0]); }
+        File.WriteAllText(output, reply);
+    }
+}
+'@
+    $env:PATH = "$fixture;$($saved.PATH)"
+    function Queue([string]$reply) { $n = @([IO.Directory]::GetFiles("$fixture\fake\queue")).Count; [IO.File]::WriteAllText("$fixture\fake\queue\$('{0:D3}' -f ($n + 1)).txt",$reply) }
+    function Loop([string]$project,[string[]]$argv) {
+        $ErrorActionPreference = 'Continue'
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$kit\loop.ps1" -Project $project -Engine $script:engine -NoBrowser @argv 2>&1 | Out-String
+        return @{out=$out;code=$LASTEXITCODE}
+    }
+    # A fake transcript for an agent session: its own model on every turn and N Sonnet subagent calls.
+    function Transcript([string]$id,[int]$sonnet,[string]$model='claude-opus-5-5',[int]$failed=0) {
+        $dirT = "$fixture\claude-projects\C--fake-project"; [void][IO.Directory]::CreateDirectory($dirT)
+        $lines = @("{`"type`":`"assistant`",`"sessionId`":`"$id`",`"message`":{`"model`":`"$model`",`"content`":[{`"type`":`"text`",`"text`":`"Reading the brief.`"}]}}")
+        for ($i = 1; $i -le $sonnet; $i++) {
+            $lines += "{`"type`":`"assistant`",`"message`":{`"model`":`"$model`",`"content`":[{`"type`":`"tool_use`",`"name`":`"Agent`",`"id`":`"$id-t$i`",`"input`":{`"model`":`"sonnet`",`"description`":`"map`"}}]}}"
+            $lines += "{`"type`":`"user`",`"message`":{`"content`":[{`"type`":`"tool_result`",`"tool_use_id`":`"$id-t$i`"}]},`"toolUseResult`":{`"resolvedModel`":`"claude-sonnet-5-5`"}}"
+        }
+        for ($i = 1; $i -le $failed; $i++) {
+            $lines += "{`"type`":`"assistant`",`"message`":{`"model`":`"$model`",`"content`":[{`"type`":`"tool_use`",`"name`":`"Agent`",`"id`":`"$id-f$i`",`"input`":{`"model`":`"sonnet`",`"description`":`"map`"}}]}}"
+            $lines += "{`"type`":`"user`",`"message`":{`"content`":[{`"type`":`"tool_result`",`"tool_use_id`":`"$id-f$i`",`"is_error`":true,`"content`":`"Could not start agent`"}]}}"
+        }
+        [IO.File]::WriteAllLines("$dirT\$id.jsonl",$lines)
+    }
+    # An agent session runs its kit commands with its own ids in the environment.
+    function Agent([string]$project,[string]$session,[string]$claudeId,[string]$hostId,[string[]]$argv) {
+        $env:CLAUDE_CODE_SESSION_ID = $claudeId; $env:CLAUDE_CODE_HOST_SESSION_ID = $hostId
+        try { return (Loop $project (@('-Session',$session) + $argv)) } finally { $env:CLAUDE_CODE_SESSION_ID = ''; $env:CLAUDE_CODE_HOST_SESSION_ID = '' }
+    }
+    function Json([string]$text) { $start = $text.IndexOf('{'); return ($text.Substring($start) | ConvertFrom-Json) }
+    function Next([string]$project,[string]$session) { $r = Loop $project @('-Action','Next','-Session',$session); return Json $r.out }
+    function Report([string]$project,[string]$session,[string]$node,[string]$text,[switch]$NoCheckLine) { if (!$NoCheckLine) { $text += "`nCHECK: node --test -> exit 0" }; if ($text -notmatch 'SKILLS:') { $text += "`nSKILLS: ponytail; skipped: graphify: not installed" }; $f = "$project\.vibe-loop\sessions\$session\r$script:rev\reports\$node.md"; [void][IO.Directory]::CreateDirectory((Split-Path $f)); [IO.File]::WriteAllText($f,$text) }
+
+    # ---------------- Run 1: a custom graph with an extra agent kind -----------------------------------------------
+    $p1 = "$fixture\run1"
+    $script:engine = 'claude'   # the desktop host; every command line in the brief must carry it
+    $script:rev = 2             # run 1 is approved as revision 2 (revision 1 is refused for a changed graph)
+    & "$PSScriptRoot\make-trial.ps1" -Path $p1 | Out-Null
+    $cfg1 = Get-Content -Raw "$p1\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg1.maxRounds = 5
+    [IO.File]::WriteAllText("$p1\.vibe-loop\checks.json",($cfg1 | ConvertTo-Json -Depth 6))
+    [void][IO.Directory]::CreateDirectory("$p1\assets")
+    [IO.File]::WriteAllText("$p1\assets\theme.css",'body { color: black; }')
+    $graph = [ordered]@{id='cart-with-theme';label='Cart with a theme designer';reason='No default has a visual design step; the request needs a theme file.';nodes=@(
+        [ordered]@{id='designer';kind='visual-design';label='Visual designer';job='Make the theme colour tokens in assets/theme.css.';paths=@('assets');helpers=1;review=$true;after=@()},
+        [ordered]@{id='builder';kind='builder';label='Builder';job='Fix total() and add applyDiscount in src/cart.js.';paths=@('src','test/discount.test.js');helpers=0;review=$true;after=@('designer')},
+        [ordered]@{id='tester';kind='tester';label='Tester';job='Write the cart tests.';paths=@('test/cart.test.js');helpers=0;review=$true;after=@()})}
+    $overlap = $graph | ConvertTo-Json -Depth 6 | ConvertFrom-Json; $overlap.nodes[1].paths = @('src','assets/icons')
+    [IO.File]::WriteAllText("$fixture\overlap.json",($overlap | ConvertTo-Json -Depth 6))
+    $r = Loop $p1 @('-Action','SaveGraph','-GraphFile',"$fixture\overlap.json")
+    Check ($r.out -match 'both own') 'SaveGraph refuses two nodes owning the same path'
+    foreach ($taken in 'standard','bug-repro-regression') {
+        $named = $graph | ConvertTo-Json -Depth 6 | ConvertFrom-Json; $named.id = $taken
+        [IO.File]::WriteAllText("$fixture\named.json",($named | ConvertTo-Json -Depth 6))
+        $r = Loop $p1 @('-Action','SaveGraph','-GraphFile',"$fixture\named.json")
+        Check ($r.out -match 'Give the custom graph its own id') "SaveGraph refuses the taken name $taken (F14)"
+    }
+    [IO.File]::WriteAllText("$fixture\graph.json",($graph | ConvertTo-Json -Depth 6))
+    $r = Loop $p1 @('-Action','SaveGraph','-GraphFile',"$fixture\graph.json")
+    Check ($r.out -match 'Saved: .*\\\.vibe-loop\\graphs\\cart-with-theme\.json' -and (Test-Path "$p1\.vibe-loop\graphs\cart-with-theme.json")) 'SaveGraph writes the custom graph into the project'
+
+    $proposal = "$fixture\p1.json"
+    [IO.File]::WriteAllText($proposal,([ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';others=@('caveman: use')};task='Fix the cart and add a theme';criteria='1. total() of an empty cart is 0. 2. applyDiscount works. Prove with the suite.';reason='Custom graph: needs a designer';graph='cart-with-theme';size='small'} | ConvertTo-Json))
+    $noSkills = Get-Content -Raw $proposal | ConvertFrom-Json; $noSkills.PSObject.Properties.Remove('skills')
+    [IO.File]::WriteAllText("$fixture/noskills.json",($noSkills | ConvertTo-Json -Depth 5))
+    $r = Loop $p1 @('-Action','Propose','-ProposalFile',"$fixture/noskills.json")
+    Check ($r.out -match 'needs skills' -and $r.out -match 'Add this key to the proposal JSON' -and $r.out -match '"ponytail": "use' -and $r.out -match 'skip: not installed') 'A session-mode proposal without skill choices is refused with the exact JSON to add (R23)'
+    $bare = Get-Content -Raw $proposal | ConvertFrom-Json; $bare.skills.graphify = 'skip'
+    [IO.File]::WriteAllText("$fixture/bareskip.json",($bare | ConvertTo-Json -Depth 5))
+    $r = Loop $p1 @('-Action','Propose','-ProposalFile',"$fixture/bareskip.json")
+    Check ($r.out -match 'skills.graphify must be') 'A bare skip without a reason is refused (R23)'
+    $r = Loop $p1 @('-Action','Propose','-ProposalFile',$proposal)
+    $s1 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s1
+    Check ($r.out -match 'session mode, graph cart-with-theme: Visual designer, Builder, Tester') 'Propose in session mode names the custom graph and its agents'
+    $plan = [IO.File]::ReadAllText("$temp\vibe-graph-$s1\plan-1.txt")
+    Check ($plan -match '(?m)^RUN: session' -and $plan -match '"kind":"visual-design"') 'The graph is bound into the approved plan file'
+    # Editing the saved graph after Propose is caught at Approve.
+    [IO.File]::AppendAllText("$p1\.vibe-loop\graphs\cart-with-theme.json"," ")
+    $r = Loop $p1 @('-Action','Approve','-Session',$s1,'-Revision','1')
+    Check ($r.out -match 'Graph changed') 'Approve refuses a graph that changed after Propose'
+    $r = Loop $p1 @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',$proposal)
+    $r = Agent $p1 $s1 'claude-orch' 'local_orch' @('-Action','Approve','-Revision','2')
+    $first = Json $r.out
+    $opened = @($first.actions | Where-Object { $_.do -eq 'open' })
+    Check ($r.out -match 'session mode' -and $opened.Count -eq 4 -and @($opened | Where-Object { $_.node -eq 'reviewer' }).Count -eq 1) 'Approve opens every agent and the reviewer in one batch'
+    Check (@($opened | Where-Object { $_.go }).node -join ',' -eq 'designer,tester') 'Only the nodes with nothing to wait for get go at once'
+    $brief = [IO.File]::ReadAllText("$p1\.vibe-loop\sessions\$s1\r2\briefs\designer.md")
+    Check ($brief -match "-Action Register -Project '.+run1' -Engine claude -Session $s1 -Node designer" -and $brief -match '-Action Review' -and $brief -match 'Sonnet helper' -and $brief -match 'Builder \(builder\): src') 'The kit writes a complete brief with ready-to-run commands'
+    $customFirst = @(Get-Content "$kit\roles\custom.md" | Where-Object { $_.Trim() })[0]
+    Check ($brief -match '## How you work' -and $brief.Contains($customFirst)) 'A custom kind''s brief carries the lead and custom role text'
+    $bbrief = [IO.File]::ReadAllText("$p1\.vibe-loop\sessions\$s1\r2\briefs\builder.md")
+    Check ($bbrief -match "do nothing else until you receive the kit's go message: it comes when designer is done") 'A node that must wait is told so in its brief'
+    $n = Next $p1 $s1
+    Check (!@($n.actions | Where-Object { $_.do -eq 'open' }).Count) 'Later steps never open a session'
+
+    Transcript 'claude-designer' 1; Transcript 'claude-builder' 1; Transcript 'claude-tester' 0; Transcript 'claude-reviewer' 0
+    $r = Agent $p1 $s1 'claude-orch' 'local_orch' @('-Action','Register','-Node','designer','-Name','VL designer')
+    Check ($r.out -match "orchestrator's own session") 'The orchestrator cannot register itself as an agent (F2)'
+    $r = Agent $p1 $s1 '' '' @('-Action','Register','-Node','designer','-Name','VL designer')
+    Check ($r.out -match 'no Claude Code session id') 'Register needs a session id (F2)'
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Register','-Node','designer','-Name','VL designer')
+    Check ($r.out -match 'Registered designer') 'An agent session registers itself'
+    $r = Agent $p1 $s1 'claude-other' 'local_other' @('-Action','Register','-Node','designer','-Name','VL designer 2')
+    Check ($r.out -match 'same session') 'A second session cannot take over a node (fix rounds go to the same session)'
+    foreach ($a in @(@('builder','claude-builder','local_builder'),@('tester','claude-tester','local_tester'),@('reviewer','claude-reviewer','local_reviewer'))) {
+        $r = Agent $p1 $s1 $a[1] $a[2] @('-Action','Register','-Node',$a[0],'-Name',"VL $($a[0])")
+    }
+    $r = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Helper','-Node','builder','-Helper','h0','-State','started','-Text','Too early')
+    Check ($r.out -match "Wait for the kit's go message") 'A waiting node cannot start before its go message'
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Register','-Node','tester','-Name','VL tester')
+    Check ($r.out -match 'already registered as designer') 'One session cannot register two nodes'
+    $r = Agent $p1 $s1 'claude-other' 'local_other' @('-Action','Helper','-Node','designer','-Helper','x','-State','none','-Text','Not mine')
+    Check ($r.out -match 'Only the session registered for designer') 'Another session cannot record work for a node'
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Helper','-Node','designer','-Helper','h1','-State','started','-Text','Map the colours used in src')
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Helper','-Node','designer','-Helper','h1','-State','finished','-Text','Found two colours')
+    Report $p1 $s1 'designer' 'Theme made. Checked by eye.' -NoCheckLine
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    Check ($r.out -match "CHECK: <command> -> <result>") 'A report without a CHECK or NOCHECK line is refused (F11)'
+    Report $p1 $s1 'designer' "Theme made.`nNOCHECK: a CSS file has no test runner here`nSKILLS: none"
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    [IO.File]::WriteAllText("$p1/.vibe-loop/sessions/$s1/r2/reports/designer.md","Theme made.`nNOCHECK: a CSS file has no test runner here")
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    Check ($r.out -match "needs one line 'SKILLS:" -and $r.out -match 'for example: SKILLS: ponytail; skipped: graphify: not installed') 'A report without a SKILLS line is refused with the exact format (R23)'
+    Report $p1 $s1 'designer' "Theme made.`nNOCHECK: a CSS file has no test runner here`nSKILLS: ponytail; skipped: graphify: not installed"
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    Check ($r.out -match 'No Codex review record') 'NodeDone is refused without the kit-run review'
+    [IO.File]::WriteAllText("$p1\assets\theme.css","body { color: black; } /* TODO later */")
+    Queue "FINDING: assets/theme.css:1 - leaves a TODO in shipped CSS`nBAN: TODO later :: Do not ship TODO notes.`nVERDICT: REVISE"
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Review','-Node','designer')
+    Check ($r.out -match 'revise' -and $r.out -match 'FINDING: assets/theme.css:1') 'Review runs Codex and returns its findings to the agent'
+    $rec = Get-Content -Raw "$p1\.vibe-loop\sessions\$s1\r2\reviews\designer-r1-1.json" | ConvertFrom-Json
+    Check ($rec.process.pid -gt 0 -and $rec.process.exe -like '*codex.exe' -and $rec.process.outSha256) 'The review record holds process evidence'
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    Check ($r.out -match 'Fix them and run Review again') 'NodeDone is refused while findings are open'
+    [IO.File]::WriteAllText("$p1\assets\theme.css",'body { color: black; }')
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Review','-Node','designer')
+    [IO.File]::WriteAllText("$p1\assets\theme.css",'body { color: black; } /* changed after review */')
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer','-Text','Theme ready')
+    Check ($r.out -match 'changed after your last review') 'A passing review counts only for the files it read'
+    [IO.File]::WriteAllText("$p1\assets\theme.css",'body { color: black; }')
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Review','-Node','designer')
+    $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer','-Text','Theme ready')
+    Check ($r.out -match 'Done: designer') 'NodeDone passes after a passing review'
+    $bans = Get-Content -Raw "$p1\.vibe-loop\bans.json" | ConvertFrom-Json
+    Check (@($bans.bans | Where-Object { $_.pattern -eq 'TODO later' -and $_.state -eq 'on' }).Count -eq 1) 'A BAN from a review that matched before the fix and not after is adopted'
+    Check ((Get-Content -Raw "$p1\.vibe-loop\review-gaps.md") -match 'designer-review') 'The review finding was filed as a review gap'
+
+    $before = @(Get-Content "$temp\vibe-graph-$s1\events.jsonl").Count
+    $r = Loop $p1 @('-Action','Wait','-Session',$s1,'-Seconds','20')
+    Check ($r.out -match 'Something is ready' -and @(Get-Content "$temp\vibe-graph-$s1\events.jsonl").Count -eq $before) 'Wait returns when Next has work and records nothing (F9)'
+    $n = Next $p1 $s1
+    $go = @($n.actions | Where-Object { $_.node -eq 'builder' })
+    Check ($go.Count -eq 1 -and $go[0].do -eq 'send' -and $go[0].go -and $go[0].session -eq 'VL builder') 'The follower gets a go message in its open session once its predecessor is done'
+    $null = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Helper','-Node','builder','-Helper','h1','-State','started','-Text','Find callers of total')
+    $null = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Helper','-Node','builder','-Helper','h1','-State','finished','-Text','One caller')
+    $r = Agent $p1 $s1 'claude-tester' 'local_tester' @('-Action','Helper','-Node','tester','-State','none','-Text','One small test file; nothing to map')
+    [IO.File]::WriteAllText("$p1\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
+    foreach ($node in 'builder','tester') {
+        Report $p1 $s1 $node "$node work done."
+        if ($node -eq 'tester') {
+            # REVISE with only notes: the kit asks once more; a second REVISE without a FINDING passes with the notes.
+            Queue "NOTE: the empty-cart case could also be named`nVERDICT: REVISE"; Queue "NOTE: still only naming`nVERDICT: REVISE"
+            $r = Agent $p1 $s1 'claude-tester' 'local_tester' @('-Action','Review','-Node','tester')
+            $rr = Get-Content -Raw "$p1/.vibe-loop/sessions/$s1/r2/reviews/tester-r1-1.json" | ConvertFrom-Json
+            Check ($r.out -match 'Review 1 of round 1: pass' -and @($rr.processes).Count -eq 2 -and @($rr.notes).Count -eq 2) 'REVISE without a FINDING is asked once more, then passes with its notes (repair)'
+        } else {
+            # The brief runs kit commands in-process (& loop.ps1 ...): a passing Review must leave exit code 0.
+            $env:CLAUDE_CODE_SESSION_ID = 'claude-builder'; $env:CLAUDE_CODE_HOST_SESSION_ID = 'local_builder'
+            $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$kit/loop.ps1' -Action Review -Project '$p1' -Engine claude -Session $s1 -Node builder | Out-Null; exit `$LASTEXITCODE"
+            $code = $LASTEXITCODE; $env:CLAUDE_CODE_SESSION_ID = ''; $env:CLAUDE_CODE_HOST_SESSION_ID = ''
+            Check ($code -eq 0) "A passing Review run in-process (as the brief runs it) exits 0 (exit $code)"
+        }
+        $r = Agent $p1 $s1 "claude-$node" "local_$node" @('-Action','NodeDone','-Node',$node)
+    }
+    $n = Next $p1 $s1
+    Check ($n.actions[0].do -eq 'checks') 'Next asks for the checks when every agent is done'
+    [IO.File]::AppendAllText("$p1\test\cart.test.js","`n// edited after NodeDone")
+    $r = Loop $p1 @('-Action','Checks','-Session',$s1)
+    $n = Next $p1 $s1
+    Check ($r.out -match 'Files changed after their review: tester' -and $n.actions[0].do -eq 'send' -and $n.actions[0].node -eq 'tester') 'An edit after NodeDone sends that node back to review before the checks (F4)'
+    $null = Agent $p1 $s1 'claude-tester' 'local_tester' @('-Action','Review','-Node','tester')
+    $null = Agent $p1 $s1 'claude-tester' 'local_tester' @('-Action','NodeDone','-Node','tester')
+    $r = Loop $p1 @('-Action','Checks','-Session',$s1)
+    Check ($r.out -match 'PASS') 'The kit runs the checks itself'
+    $n = Next $p1 $s1
+    Check ($n.actions[0].do -eq 'send' -and $n.actions[0].node -eq 'reviewer' -and $n.actions[0].go) 'The reviewer gets its go message after the checks pass'
+    $null = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','Helper','-Node','reviewer','-State','none','-Text','Small change; read it whole')
+    [IO.File]::WriteAllText("$fixture\verdict1.md","FINDING: src/cart.js:5 - applyDiscount is missing`nFINDING: assets/theme.css:1 - the colours have no names`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','fail','-TextFile',"$fixture\verdict1.md")
+    Check ($r.out -match 'sent back to (builder, designer|designer, builder) for round 2') 'A reviewer fail loops back to the node that owns the path'
+    $n = Next $p1 $s1
+    Check (@($n.actions | Where-Object { $_.do -eq 'send' -and $_.node -eq 'designer' }).Count -eq 1 -and !@($n.actions | Where-Object { $_.do -eq 'checks' }).Count) 'Both nodes are reopened in one routing; the first gets its findings and no checks are offered (#10)'
+    $null = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Review','-Node','designer')
+    $null = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
+    $n = Next $p1 $s1
+    $send = @($n.actions | Where-Object { $_.node -eq 'builder' })[0]
+    Check ($send.do -eq 'send' -and $send.session -eq 'VL builder' -and $send.hostId -eq 'local_builder' -and $send.file -match 'builder-r2\.md') 'The fix round goes to the same builder session with a findings file'
+    # The builder adds a test that catches the finding, then fixes the code; the kit proves the test.
+    [IO.File]::WriteAllText("$p1\test\discount.test.js","const test = require('node:test');`nconst assert = require('node:assert/strict');`nconst cart = require('../src/cart');`ntest('SAVE10 takes 10 percent off', () => { assert.equal(cart.applyDiscount(100, 'SAVE10'), 90); });`n")
+    [IO.File]::AppendAllText("$p1\src\cart.js","function applyDiscount(t, code) { if (code === 'SAVE10') return t * 0.9; if (code === 'FREESHIP') return t; throw new Error('bad code'); }`nmodule.exports.applyDiscount = applyDiscount;`n")
+    $r = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','NodeDone','-Node','builder','-Test','test/discount.test.js')
+    Check ($r.out -match 'No Codex review record for builder in round 2') 'After a gate finding the node must pass a fresh review'
+    $null = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Review','-Node','builder')
+    $r = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','NodeDone','-Node','builder','-Test','test/discount.test.js')
+    Check ($r.out -match 'Learned test T-001 adopted') 'A test that fails before the fix and passes after it is adopted as a learned test'
+    $null = Loop $p1 @('-Action','Checks','-Session',$s1)
+    $n = Next $p1 $s1
+    Check ($n.actions[0].do -eq 'send' -and $n.actions[0].session -eq 'VL reviewer') 'Round 2 goes back to the same reviewer session'
+    [IO.File]::WriteAllText("$fixture\verdict2.md","Looks right.`nEVIDENCE: suite exit 0`nFINDING: src/cart.js:1 - a leftover`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict2.md")
+    Check ($r.out -match 'cannot hold FINDING') 'A pass verdict with findings is refused'
+    [IO.File]::WriteAllText("$fixture\verdict2.md","Looks right.`nSKIPPED: the discount test`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict2.md")
+    Check ($r.out -match 'A pass cannot skip') 'A pass verdict with SKIPPED lines is refused (F6)'
+    [IO.File]::WriteAllText("$fixture\verdict2.md","Looks right.`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict2.md")
+    Check ($r.out -match 'A pass needs at least one line .EVIDENCE') 'A pass verdict without EVIDENCE is refused (F6)'
+    [IO.File]::WriteAllText("$fixture\verdict2.md","Looks right.`nEVIDENCE: fabricated-check exit 7`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict2.md")
+    Check ($r.out -match "Each EVIDENCE line must name the command, say 'exit 0'") 'A pass verdict with failing evidence is refused (N5)'
+    [IO.File]::WriteAllText("$fixture/verdict2.md","Looks right.`nEVIDENCE: suite exit 7 (expected exit 0)`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture/verdict2.md")
+    Check ($r.out -match "say 'exit 0' and name no other exit code") 'Evidence with another non-zero exit is refused (N5)'
+    [IO.File]::WriteAllText("$fixture\verdict2.md","Looks right.`nEVIDENCE: suite exit 0 (13 tests, 0 failed)`n")
+    $r = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict2.md")
+    $n = Next $p1 $s1
+    Check ($n.actions[0].do -eq 'final-review' -and $r.out -match 'Recorded: pass') 'Evidence with detail after exit 0 is accepted, and the final review is next (N5)'
+    # N3: a change after the checks passed sends the owning node back through review and checks.
+    [IO.File]::AppendAllText("$p1\src\cart.js","`n// leftover-marker")
+    $r = Loop $p1 @('-Action','FinalReview','-Session',$s1)
+    $n = Next $p1 $s1
+    Check ($r.out -match 'Files changed after the checks passed in: builder' -and $n.actions[0].do -eq 'send' -and $n.actions[0].node -eq 'builder') 'A change after the checks sends that node back, not a repeated final review (N3)'
+    function RoundTrip([string]$verdict) {
+        $null = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Review','-Node','builder')
+        $null = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','NodeDone','-Node','builder')
+        $null = Loop $p1 @('-Action','Checks','-Session',$s1)
+        $null = Next $p1 $s1
+        [IO.File]::WriteAllText("$fixture\verdict-rt.md","EVIDENCE: suite exit 0`n")
+        $null = Agent $p1 $s1 'claude-reviewer' 'local_reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict-rt.md")
+    }
+    RoundTrip
+    # N7: a ban from a failing final review is proposed while it still matches, and adopted once the fix removes the match.
+    Queue "FINDING: src/cart.js:6 - a leftover marker`nBAN: leftover-marker :: Do not leave markers in code.`nVERDICT: REVISE"
+    $r = Loop $p1 @('-Action','FinalReview','-Session',$s1)
+    $null = Next $p1 $s1
+    $text = [IO.File]::ReadAllText("$p1\src\cart.js"); [IO.File]::WriteAllText("$p1\src\cart.js",$text.Replace("`n// leftover-marker",''))
+    RoundTrip
+    Queue "NOTE: inputs above 1e308 are not covered`nTEST: an empty cart totals 0`nBAN: zz-never-written :: Do not write zz markers.`nVERDICT: PASS"
+    $r = Loop $p1 @('-Action','FinalReview','-Session',$s1)
+    Check ($r.out -match 'PASS') 'The kit runs the final Codex review itself'
+    $learnedNow = Get-Content -Raw "$p1\.vibe-loop\learned.json" | ConvertFrom-Json
+    Check (@($learnedNow.items | Where-Object { $_.pattern -eq 'zz-never-written' -and $_.state -eq 'proposed' }).Count -eq 1) 'A BAN from the passing final review is filed (F15)'
+    Check (@($learnedNow.items | Where-Object { $_.type -eq 'test' -and $_.text -match 'an empty cart totals 0' }).Count -eq 1) 'A TEST line from the final review reaches learning (#15)'
+    Check (@($learnedNow.items | Where-Object { $_.pattern -eq 'leftover-marker' -and $_.state -eq 'adopted' }).Count -eq 1) 'A ban proposed by a failing final review is adopted once proven (N7)'
+    $prompts = @(Get-ChildItem "$fixture\fake\prompts" | Sort-Object Name)
+    Check ((Get-Content -Raw $prompts[-1].FullName) -match 'Independent final review' -and (Get-Content -Raw $prompts[-1].FullName) -match 'applyDiscount') 'The final review sees the whole change'
+    $r = Loop $p1 @('-Action','Intent','-Session',$s1,'-Revision','2','-Verdict','met')
+    Check ($r.out -match 'Only the orchestrator session that approved this run') 'Only the orchestrator records the intent verdict (N2)'
+    $r = Agent $p1 $s1 'claude-builder' 'local_builder' @('-Action','Intent','-Revision','2','-Verdict','met','-By','owner')
+    Check ($r.out -match 'An agent session of this run cannot record its intent verdict') 'An agent session cannot record the intent verdict, whatever -By says (N2)'
+    $r = Agent $p1 $s1 'claude-orch' 'local_orch' @('-Action','Intent','-Revision','2','-Verdict','met')
+    $r = Loop $p1 @('-Action','Accept','-Session',$s1,'-Revision','2','-By','owner')
+    $ownerEv = @(Get-Content "$temp/vibe-graph-$s1/events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'owner' -and $_.state -eq 'waiting' })[-1]
+    $lastPrompt = Get-Content -Raw (@(Get-ChildItem "$fixture/fake/prompts" | Sort-Object Name)[-1].FullName)
+    Check (@($ownerEv.proof.notes) -contains 'inputs above 1e308 are not covered' -and $lastPrompt -match 'Raise FINDING only for something that breaks a numbered acceptance criterion' -and $lastPrompt -match 'Never ask to remove or weaken an existing test') 'Reviews raise findings only against the criteria; other edge cases are notes that reach the owner (defect K)'
+    $r = Loop $p1 @('-Action','Log','-Session',$s1,'-Kind','decision','-Text',"Kept the theme in assets\theme.css and the plan in $p1\.vibe-loop\sessions\$s1\plan.md")
+    Check ($r.out -match 'Logged \[decision\].*assets\\theme\.css') 'The log accepts file paths (I4)'
+    $r = Loop $p1 @('-Action','Log','-Session',$s1,'-Kind','decision','-Text','Use password=hunter2 for the test account')
+    Check ($r.out -match 'secret or credential') 'The log still refuses a credential'
+    $r = Loop $p1 @('-Action','Log','-Session',$s1,'-Kind','decision','-Text','Call it with Bearer abc and https://bob:pw1@example.org/x')
+    Check ($r.out -match 'secret or credential') 'The log refuses a short Bearer value and a link with a password'
+    $r = Loop $p1 @('-Action','Audit','-Session',$s1)
+    Check ($r.out -match 'NOT MET R19') 'Audit reports a window that never opened (F13)'
+    [IO.File]::WriteAllText("$temp\vibe-graph-$s1\opened",'fake: tests run without a window')
+    $r = Loop $p1 @('-Action','Audit','-Session',$s1)
+    Check ($r.out -match 'NOT MET R19 .*window launch requested, not confirmed') 'A requested window is not counted as opened (#13)'
+    [IO.File]::WriteAllText("$temp/vibe-graph-$s1/link-printed",'fake')
+    $r = Loop $p1 @('-Action','Audit','-Session',$s1)
+    Check ($r.out -match 'NOT MET R19 .*link printed, no window launched') 'A printed link is not counted as a window (#13)'
+    [IO.File]::WriteAllText("$temp\vibe-graph-$s1\window-opened",'fake: tests run without a window')
+    $r = Loop $p1 @('-Action','Audit','-Session',$s1)
+    Check ($r.code -eq 0 -and $r.out -match 'Every behaviour the audit can check is met' -and $r.out -match 'Not checked by the audit' -and $r.out -match 'MET\s+R1 ' -and $r.out -match 'MET\s+R18') "Audit evaluates R1, R18, R19 and lists what it cannot check (F13; exit $($r.code))"
+    Check ($r.out -match 'MET\s+R23 +Standing skills used or skipped with a reason: plan: ponytail use; Spec Kit skip: a three-file fix needs no spec; graphify skip: not installed; caveman: use\. Agents: Visual designer: ponytail') 'Audit reports the skill choices of the plan and the agents (R23)'
+    Check ($r.out -match 'MET\s+R3\s+Visual designer used Sonnet helpers: used 1 of 1 approved' -and $r.out -match 'MET\s+R7' -and $r.out -match 'MET\s+R9 .*Builder') 'Audit reads helpers from the transcript, the custom graph and the loop back'
+    # F12: the audit opens the evidence; a missing final answer is NOT MET.
+    $finalRec = Get-Content -Raw "$p1\.vibe-loop\sessions\$s1\r2\reviews\final-review-r4.json" | ConvertFrom-Json
+    $answer = [IO.File]::ReadAllText($finalRec.process.outFile); [IO.File]::Delete($finalRec.process.outFile)
+    $r = Loop $p1 @('-Action','Audit','-Session',$s1)
+    Check ($r.out -match 'NOT MET R10 .*evidence missing or changed') 'Audit fails R10 when the final review answer is missing (F12)'
+    [IO.File]::WriteAllText($finalRec.process.outFile,$answer)
+    # A real session-mode event stream for the viewer's own fixtures, when asked for.
+    if ($env:VIBE_SESSION_EVENTS_OUT) { [IO.File]::Copy("$temp\vibe-graph-$s1\events.jsonl",$env:VIBE_SESSION_EVENTS_OUT,$true) }
+
+    # ---------------- Run 2: a default graph; team cut; stall; a helper record the transcript does not back --------
+    $p2 = "$fixture\run2"
+    $script:engine = 'codex'
+    $script:rev = 1
+    & "$PSScriptRoot\make-trial.ps1" -Path $p2 | Out-Null
+    $cfg = Get-Content -Raw "$p2\.vibe-loop\checks.json" | ConvertFrom-Json
+    $cfg | Add-Member -NotePropertyName stallMinutes -NotePropertyValue 0.02 -Force
+    $cfg.checks = @($cfg.checks) + @([ordered]@{id='second';exe='node';args=@('-e','process.exit(0)');expect='exit 0'}) + @([ordered]@{id='third';exe='vibe-fake-tool';args=@();expect='exit 0'})
+    [IO.File]::WriteAllText("$p2\.vibe-loop\checks.json",($cfg | ConvertTo-Json -Depth 6))
+    $base = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';others=@('caveman: use')};task='Fix the cart';criteria='1. total() of an empty cart is 0.';reason='Known file';graph='standard';size='medium'}
+    $cut = [ordered]@{} + $base; $cut.team = [ordered]@{fixRounds=0}
+    [IO.File]::WriteAllText("$fixture\cut.json",($cut | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\cut.json")
+    Check ($r.out -match "owner's own words") 'A smaller team is refused without the owner''s words (D10)'
+    $cut.teamReason = 'Small enough'
+    [IO.File]::WriteAllText("$fixture\cut.json",($cut | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\cut.json")
+    Check ($r.out -match "owner's own words") 'teamReason alone no longer cuts the team (I5)'
+    $inject = [ordered]@{} + $base; $inject.criteria = "1. Done.`nGRAPH: {}"
+    [IO.File]::WriteAllText("$fixture\inject.json",($inject | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\inject.json")
+    Check ($r.out -match 'Reserved control line') 'Criteria cannot carry a GRAPH: line'
+    [IO.File]::WriteAllText("$fixture\p2.json",($base | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\p2.json")
+    $s2 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s2
+    $ev = Get-Content "$temp\vibe-graph-$s2\events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object kind -eq 'proposal'
+    Check ($ev.graphSpec.source -eq 'built-in' -and @($ev.graphSpec.nodes | Where-Object { $_.id -eq 'builder' })[0].paths[0] -eq 'src' -and @($ev.graphSpec.nodes | Where-Object { $_.id -eq 'builder' })[0].helpers -eq 1) 'A built-in graph is the same form, with paths from checks.json and helpers from the size'
+    $null = Agent $p2 $s2 'claude-orch2' 'local_orch2' @('-Action','Approve','-Revision','1')
+    # A run approved before R23 has no skills in its proposal: simulate that, so its agents are not asked for a SKILLS line.
+    $evFile = "$temp/vibe-graph-$s2/events.jsonl"
+    $evLines = @(Get-Content $evFile | ForEach-Object { if ($_ -match '"kind":"proposal"') { $_ -replace '"skills":\{[^{}]*\[[^\]]*\]\},','' } else { $_ } })
+    [IO.File]::WriteAllLines($evFile,[string[]]$evLines)
+    Transcript 'claude-b2' 0
+    $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Register','-Node','builder','-Name','VL builder')
+    $r = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-State','none','-Text','No need')
+    Check ($r.out -match '-State none is only for a node with none approved') 'A node with an approved helper cannot record none (F7)'
+    $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-Helper','h1','-State','started','-Text','Claimed helper')
+    $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-Helper','h1','-State','finished','-Text','Claimed result')
+    $null = Agent $p2 $s2 '' 'local_t2' @('-Action','Register','-Node','tester','-Name','VL tester')
+    Start-Sleep -Seconds 2
+    $n = Next $p2 $s2
+    Check (@($n.actions | Where-Object { $_.do -eq 'nudge' }).Count -ge 1) 'A quiet agent session is detected and nudged'
+    Start-Sleep -Seconds 3
+    $n = Next $p2 $s2
+    Check (@($n.actions | Where-Object { $_.do -eq 'report-stall' }).Count -ge 1 -and (Get-Content -Raw "$p2\.vibe-loop\sessions\$s2\log.md") -match '\[blocker\]') 'A session still quiet after the nudge is reported and logged as a blocker'
+    $r = Agent $p2 $s2 '' 'local_t2b' @('-Action','Register','-Node','tester','-Name','VL tester 2')
+    Check ($r.out -match 'Registered tester') 'A new session may take over a node only after the old one stalled'
+    [IO.File]::WriteAllText("$p2\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
+    foreach ($node in 'builder','tester') {
+        $cid = if ($node -eq 'builder') { 'claude-b2' } else { '' }; $hid = if ($node -eq 'builder') { 'local_b2' } else { 'local_t2b' }
+        if ($node -eq 'tester') { $null = Agent $p2 $s2 $cid $hid @('-Action','Helper','-Node','tester','-Helper','h1','-State','started','-Text','Read the tests'); $null = Agent $p2 $s2 $cid $hid @('-Action','Helper','-Node','tester','-Helper','h1','-State','finished','-Text','Fine') }
+        Report $p2 $s2 $node 'Done.'
+        if ($node -eq 'builder') { [IO.File]::WriteAllText("$p2\src\big.js",('// generated table' + "`n" + ('x' * 99) + "`n") * 22000) }
+        if ($node -eq 'tester') { [IO.File]::WriteAllText("$p2/.vibe-loop/sessions/$s2/r1/reports/tester.md","Done.`nCHECK: node --test -> exit 0") }
+        if ($node -eq 'tester') {
+            # Two REVISE answers in one round: the second is held for the owner.
+            Queue "FINDING: test/cart.test.js:1 - no empty-cart test`nVERDICT: REVISE"; Queue "FINDING: test/cart.test.js:1 - still no empty-cart test`nVERDICT: REVISE"
+            $null = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node',$node)
+        }
+        $null = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node',$node)
+        if ($node -eq 'tester') {
+            $before = @(Get-ChildItem "$fixture/fake/prompts").Count
+            $r = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node','tester')
+            Check ($r.out -match 'Do not review again: run NodeDone' -and @(Get-ChildItem "$fixture/fake/prompts").Count -eq $before -and !(Test-Path "$p2/.vibe-loop/sessions/$s2/r1/reviews/tester-r1-3.json")) 'A review past the cap is refused without running Codex (review cap)'
+        }
+        $r = Agent $p2 $s2 $cid $hid @('-Action','NodeDone','-Node',$node)
+        if ($node -eq 'tester') { Check ($r.out -match 'Done: tester') 'A run approved before R23 is not asked for a SKILLS line (R23 rollout)' }
+        if ($node -eq 'builder') {
+            Check ($r.out -match 'Your transcript shows 0 Sonnet subagent call') 'NodeDone refuses a helper record its transcript does not back'
+            Transcript 'claude-b2' 0 -failed 1
+            $r = Agent $p2 $s2 $cid $hid @('-Action','NodeDone','-Node',$node)
+            Check ($r.out -match 'Your transcript shows 0 Sonnet subagent call') 'A subagent call that could not start is not a helper (#7)'
+            Transcript 'claude-b2' 1
+            $r = Agent $p2 $s2 $cid $hid @('-Action','NodeDone','-Node',$node)
+        }
+    }
+    $bigRec = Get-Content -Raw "$p2\.vibe-loop\sessions\$s2\r1\reviews\builder-r1-1.json" | ConvertFrom-Json
+    Check (@($bigRec.processes).Count -ge 2 -and $bigRec.state -eq 'pass' -and !((Get-ChildItem "$fixture/fake/prompts" | ForEach-Object { Get-Content -Raw $_.FullName }) -match 'big.js \((new|changed), (large|binary)')) 'A large text file (over 2 MB) is reviewed in several Codex calls, none cut or skipped (N8)'
+    # The audit reads the transcript again at the end: a transcript without the helper calls is flagged.
+    Transcript 'claude-b2' 0
+    # A Checks run killed after it recorded 'running' (a host tool timeout) must not leave Next waiting forever.
+    [IO.File]::AppendAllText("$temp\vibe-graph-$s2\events.jsonl",'{"kind":"gate","gate":"checks","state":"running","pid":999999,"round":1,"findings":[],"text":"killed"}' + "`n")
+    $n = Next $p2 $s2
+    Check ($n.actions[0].do -eq 'checks') 'A gate left running by a dead process counts as not started'
+    $r = Loop $p2 @('-Action','Checks','-Session',$s2)
+    $n = Next $p2 $s2
+    Check ($r.out -match 'check third could not start' -and $n.actions[0].do -eq 'report-stall' -and (Get-Content -Raw "$p2\.vibe-loop\sessions\$s2\log.md") -match 'blocker.*third') 'A missing check tool blocks the gate with a blocker, not a silent retry (N6)'
+    Add-Type -OutputAssembly "$fixture\vibe-fake-tool.exe" -OutputType ConsoleApplication -TypeDefinition 'class FakeTool { static void Main() { } }'
+    # An edit to checks.json after Approve does not change what the kit runs.
+    $cfg2 = Get-Content -Raw "$p2\.vibe-loop\checks.json" | ConvertFrom-Json
+    $cfg2.checks[0].args = @('-e','process.exit(7)')
+    [IO.File]::WriteAllText("$p2\.vibe-loop\checks.json",($cfg2 | ConvertTo-Json -Depth 6))
+    $r = Loop $p2 @('-Action','Checks','-Session',$s2)
+    Check ($r.out -match 'suite: exit 0' -and $r.out -match 'second: exit 0' -and $r.out -match 'PASS') 'Checks run every check bound at Approve, not an edited checks.json'
+    $r = Loop $p2 @('-Action','Audit','-Session',$s2)
+    Check ($r.code -eq 1 -and $r.out -match 'NOT MET R3\s+Builder used Sonnet helpers: used 0 of 1 approved \(0 Sonnet subagent call\(s\) in its transcript, 1 recorded\); 1 record\(s\) are not backed') 'Audit flags a helper record its transcript does not back'
+    Check ($r.out -match 'MET\s+R3\s+Tester used Sonnet helpers: used 1 of 1 approved \(1 helper record\(s\), self-reported') 'Audit labels helpers it cannot check as self-reported'
+    Transcript 'claude-b2' 1
+    # F10: a reviewer failure recorded without its routing (the process stopped in between) is routed by Next.
+    $null = Agent $p2 $s2 'claude-r2' 'local_r2' @('-Action','Register','-Node','reviewer','-Name','VL reviewer')
+    [IO.File]::AppendAllText("$temp\vibe-graph-$s2\events.jsonl",'{"kind":"gate","gate":"reviewer","state":"fail","round":1,"findings":["src/cart.js:1 - recovered finding"],"text":"interrupted"}' + "`n")
+    $n = Next $p2 $s2
+    Check ($n.actions[0].say -match 'Recovered a reviewer failure' -and (Test-Path "$p2\.vibe-loop\sessions\$s2\r1\findings\builder-r2.md")) 'A gate failure that was never routed is routed by Next (F10)'
+    $null = Next $p2 $s2
+    $env:VIBE_LOOP_CODEX_REVIEW = 'off'
+    $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Review','-Node','builder')
+    $env:VIBE_LOOP_CODEX_REVIEW = ''
+    $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','NodeDone','-Node','builder')
+    $null = Loop $p2 @('-Action','Checks','-Session',$s2)
+    $null = Next $p2 $s2
+    $null = Agent $p2 $s2 'claude-r2' 'local_r2' @('-Action','Helper','-Node','reviewer','-State','none','-Text','Small change')
+    [IO.File]::WriteAllText("$fixture\verdict3.md","EVIDENCE: suite exit 0`n")
+    $null = Agent $p2 $s2 'claude-r2' 'local_r2' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict3.md")
+    # F1, F3: no final Codex review and a held finding: the run is held for the owner, never a plain pass.
+    $env:VIBE_LOOP_CODEX_REVIEW = 'off'
+    $r = Loop $p2 @('-Action','FinalReview','-Session',$s2)
+    Check ($r.out -match 'the Codex review of Builder did not run') 'An unavailable node review holds the run for the owner (N1)'
+    $env:VIBE_LOOP_CODEX_REVIEW = ''
+    Check ($r.out -match '^HELD\. Held for the owner: the final Codex review did not run .*; it has unresolved findings \(Tester') 'A run with no final Codex review or a held finding is held for the owner (F1, F3)'
+    $r = Loop $p2 @('-Action','Accept','-Session',$s2,'-Revision','1','-By','owner')
+    Check ($r.out -match 'has not checked this run against the request') 'Accept is refused before the intent check (F5)'
+    $null = Agent $p2 $s2 'claude-orch2' 'local_orch2' @('-Action','Intent','-Revision','1','-Verdict','met')
+    $owner = @(Get-Content "$temp\vibe-graph-$s2\events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'owner' })[-1]
+    Check ($owner.state -eq 'waiting' -and $owner.text -match '^Held for the owner' -and $owner.text -notmatch 'Passed') 'The owner sees why it is held, never "passed" (F1, F3)'
+    $m = @(Get-Content "$p2\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
+    Check ($m.outcome -eq 'UNREVIEWED') 'The measurement records the run as unreviewed (F1)'
+    $bg3 = [ordered]@{task='Fix the cart';criteria='1. Done.';reason='r';graph='standard';workOrder='parallel';allowSpecialist=$false;builder='Fix';tester='Test';reviewer='Review'}
+    [IO.File]::WriteAllText("$fixture\p6.json",($bg3 | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\p6.json")
+    $s6 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s6
+    [IO.File]::AppendAllText("$temp\vibe-graph-$s6\events.jsonl",'{"kind":"approved","revision":1,"by":"orchestrator","utc":"2026-01-01T00:00:00Z"}' + "`n" + '{"kind":"intent","state":"waiting","revision":1,"ownerReview":true,"held":"Held for the owner: the final Codex review did not run."}' + "`n")
+    $cfgLimit = Get-Content -Raw "$p2\.vibe-loop\checks.json"; $c0 = $cfgLimit | ConvertFrom-Json; $c0.maxRounds = 0
+    [IO.File]::WriteAllText("$p2\.vibe-loop\checks.json",($c0 | ConvertTo-Json -Depth 6))
+    $null = Loop $p2 @('-Action','Intent','-Session',$s6,'-Revision','1','-Verdict','not-met','-Text','The discount is missing','-By','owner')
+    [IO.File]::WriteAllText("$p2\.vibe-loop\checks.json",$cfgLimit)
+    $o6 = @(Get-Content "$temp\vibe-graph-$s6\events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'owner' })[-1]
+    Check ($o6.held -match 'could not close' -and $o6.held -match 'final Codex review did not run' -and $o6.text -notmatch 'Passed') 'When intent fixes run out the owner event keeps held and never says passed (#3)'
+    # #13: with the viewer set to print a link, start.ps1 records 'link-printed', never 'window-opened'.
+    $null = & "$kit/start.ps1" -Project $p2 -Task 'link only' -LiveDirectory "$temp/vibe-graph-$s2" -PreviewOnly 6>&1 2>&1
+    Check ((Test-Path "$temp/vibe-graph-$s2/link-printed") -and !(Test-Path "$temp/vibe-graph-$s2/window-opened")) 'A link-only launch is recorded as a printed link (#13)'
+    if ($env:VIBE_SESSION_EVENTS_OUT2) { [IO.File]::Copy("$temp\vibe-graph-$s2\events.jsonl",$env:VIBE_SESSION_EVENTS_OUT2,$true) }
+    $r = Loop $p2 @('-Action','Audit','-Session',$s2)
+    Check ($r.out -match 'NOT MET R10') 'Audit reports a final review that did not run'
+
+    $reduced = [ordered]@{} + $base; $reduced.team = [ordered]@{fixRounds=0}; $reduced.teamCut = [ordered]@{ownerWords='Keep it to one fix round, I am in a hurry.'}
+    [IO.File]::WriteAllText("$fixture\reduced.json",($reduced | ConvertTo-Json -Depth 4))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\reduced.json")
+    $s5 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s5
+    $r = Loop $p2 @('-Action','Approve','-Session',$s5,'-Revision','1')
+    Check ($r.out -match 'from the orchestrator chat itself') 'Session-mode Approve needs the orchestrator''s own session id (F2)'
+    $r = Agent $p2 $s5 'claude-orch5' 'local_orch5' @('-Action','Approve','-Revision','1')
+    $r = Loop $p2 @('-Action','Audit','-Session',$s5)
+    Check ($r.out -match "REDUCED R5 +Full team by default: cut \(fix rounds 0 of 1\), owner's words: Keep it to one fix round, I am in a hurry\." -and $r.out -notmatch 'MET\s+R5') 'A reduced team is shown in the owner''s words, never MET (F8)'
+
+    # ---------------- Catalog draft as a graph; background mode labelled -------------------------------------------
+    $catalog = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';others=@('caveman: use')};task='Fix a bug';criteria='1. The bug is fixed.';reason='Catalog';graph='catalog:bug-repro-regression'}
+    [IO.File]::WriteAllText("$fixture\p3.json",($catalog | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\p3.json")
+    Check ($r.out -match 'session mode, graph bug-repro-regression: Investigator, Builder, Tester') 'A catalog draft becomes a graph in the same form'
+    $bg = [ordered]@{task='Fix the cart';criteria='1. total() of an empty cart is 0.';reason='Known file';graph='standard';workOrder='parallel';allowSpecialist=$false;builder='Fix';tester='Test';reviewer='Review'}
+    [IO.File]::WriteAllText("$fixture\p4.json",($bg | ConvertTo-Json))
+    $r = Loop $p2 @('-Action','Propose','-ProposalFile',"$fixture\p4.json")
+    $s4 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s4
+    $r = Loop $p2 @('-Action','Status','-Session',$s4,'-NoViewer')
+    Check ($r.out -match '"run":\s*"background"' -and $r.out -match 'they are not sessions')'A plan without run:session is plainly background mode'
+} finally {
+    foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
+    foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }
+    if (!$failures.Count) { Remove-Item -LiteralPath $fixture -Recurse -Force -ErrorAction SilentlyContinue } else { Write-Output "Fixture kept: $fixture; sessions: $($sessions -join ', ')" }
+}
+if ($failures.Count) { Write-Output "$($failures.Count) check(s) failed."; exit 1 }
+Write-Output 'PASS: session mode driven end to end through loop.ps1 (fake codex, fake agent sessions, real checks).'

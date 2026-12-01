@@ -1,0 +1,44 @@
+'use strict';
+// The installed vibe-loop skill: no unfilled placeholder, none of the sentences removed for
+// session-agents (REQUIREMENTS I2, I5), and the session-mode rules a fresh chat depends on.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const kit = path.resolve(__dirname, '..');
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-skill-test-'));
+try {
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(kit, 'install.ps1'), '-UserHome', home], { stdio: 'pipe' });
+  for (const host of ['.claude', '.agents']) {
+    const text = fs.readFileSync(path.join(home, host, 'skills', 'vibe-loop', 'SKILL.md'), 'utf8');
+    assert.doesNotMatch(text, /\{\{\w+\}\}/, `${host}: unfilled placeholder`);
+    assert.ok(text.includes(kit.replace(/\\/g, '/') + '/loop.ps1'), `${host}: skill does not name this kit`);
+    const removed = [
+      /closest supported/i,
+      /domain step names as additional executable roles/i,
+      /roles are separate processes/i,
+      /not as extra agents/i,
+      /small has no helpers/i,
+      /within the caps/i,
+      /say why in teamReason/i,
+      /may (shrink|reduce|cut) the team/i,
+    ];
+    for (const re of removed) assert.doesNotMatch(text, re, `${host}: removed sentence is back: ${re}`);
+    const required = [
+      'select:mcp__ccd_session__start_session', 'model: "claude-opus-5-5"', 'use_worktree: false',
+      'SendMessage', '-Action Next', 'SaveGraph', 'teamCut.ownerWords', 'skip: not installed', '"specKit"', '"graphify"', 'Never fold a requested agent',
+      'Background mode:', 'Session mode:', 'existing session', 'Audit',
+    ];
+    for (const s of required) assert.ok(text.includes(s), `${host}: missing "${s}"`);
+  }
+  for (const f of ['lead.md', 'custom.md']) assert.ok(fs.statSync(path.join(kit, 'roles', f)).size > 0, `roles/${f} missing`);
+  const lead = fs.readFileSync(path.join(kit, 'roles', 'lead.md'), 'utf8');
+  for (const s of ['model sonnet', 'objective', 'output format', 'do not cover', 'Review', 'NodeDone', 'same session', 'SKILLS:']) {
+    assert.ok(lead.includes(s), `roles/lead.md missing "${s}"`);
+  }
+  console.log('PASS: skill text');
+} finally {
+  fs.rmSync(home, { recursive: true, force: true });
+}

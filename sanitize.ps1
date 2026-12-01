@@ -55,9 +55,26 @@ function SafeCommandText([string]$text) { return !($text -match "$VibeControl|$V
 # Contract A14: one line in .vibe-loop/sessions/<session>/log.md, rotating to log-1.md at 400 lines.
 # Returns the cleaned text, or $null when the text is empty or unsafe.
 $VibeLogKinds = 'plan','decision','done','failed','tried','blocker','held','resume'
-function AddLogLine([string]$folder,[string]$kind,[string]$text) {
+# D11: log text may name files, paths and links; it is still refused when it holds a credential. Long-run secret
+# patterns are matched per path segment, so a long path is not mistaken for a key; $known strings (the project path,
+# the session id) are not screened. Returns one line of at most 2000 characters, or '' when refused.
+# ponytail: a base64 secret split by slashes into short segments passes the per-segment screen; the word and prefix
+# patterns (password=, sk-, ghp_, Bearer ...) still catch the usual forms.
+function LogText([string]$text,[string[]]$known=@()) {
+    $text = ($text -replace $VibeControl,' ' -replace '\s+',' ').Trim()
+    if (!$text) { return '' }
+    $screen = $text
+    foreach ($k in $known) { if ($k) { $screen = $screen.Replace($k,' ') } }
+    # Word, prefix and header patterns on the whole text (they can span spaces); the long-run key patterns per segment.
+    $words = @($VibeCredential -split '\|' | Where-Object { $_ -notin '[a-f0-9]{24,}','[A-Za-z0-9_+/-]{32,}={0,2}' }) -join '|'
+    if ($screen -match "$words|://[^\s/@:]+:[^\s/@]+@") { return '' }
+    foreach ($part in ($screen -split '[\s\\/]+')) { if ($part -match '[a-f0-9]{24,}|[A-Za-z0-9_+-]{32,}={0,2}') { return '' } }
+    if ($text.Length -gt 2000) { $text = $text.Substring(0,2000).TrimEnd() }
+    return $text
+}
+function AddLogLine([string]$folder,[string]$kind,[string]$text,[string[]]$known=@()) {
     if ($kind -cnotin $VibeLogKinds) { throw "Log kind must be one of: $($VibeLogKinds -join ', ')." }
-    $clean = LessonText $text '' 300
+    $clean = LogText $text (@($known) + @($folder))
     if (!$clean) { return $null }
     [void][IO.Directory]::CreateDirectory($folder)
     $log = Join-Path $folder 'log.md'

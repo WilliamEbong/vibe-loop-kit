@@ -1,6 +1,6 @@
 # Vibe Loop
 
-Vibe Loop is a kit for Claude Code and Codex on Windows. You describe a change once. A team of separate AI agents plans it, builds it, tests it and reviews it, and you get the change with proof that it works.
+Vibe Loop is a kit for Claude Code and Codex on Windows. You describe a change once. A team of AI agents builds it, tests it and reviews it, each agent in its own Claude Code session, and you get the change together with the evidence behind it.
 
 ![The Vibe Loop window after a run. The planner, tester, builder, project tests, reviewer and second review have all finished or passed, and the last step, "You", says "Your turn". The side panel says "Ready for you to check" and gives two sentences to say in the chat, each with a Copy button: "Show me what changed." and "Accept" if it is right.](docs/images/hero-waiting-for-review.png)
 
@@ -19,21 +19,21 @@ Vibe Loop splits that one agent into a team. No agent judges its own work. A cha
 
 ## What a run looks like
 
-You open Claude Code or Codex in your project and say one sentence:
+You open Claude Code in the Claude desktop app, in your project, and say one sentence:
 
 > Run Vibe Loop on this project and fix the empty-cart total.
 
-Here is what happens next, shown on a bug fix in a small shopping-cart project.
+Here is what happens next, shown on a bug fix in a small shopping-cart project. The pictures come from the kit's recorded demo, which replays an older background-mode run, so they show the steps of a run but not the session names or helpers a session-mode run adds.
 
-**1. A window opens by itself and shows the plan.** The chat you typed in becomes the *orchestrator*. It reads your project, writes a plan and opens the Vibe Loop window (a plain Edge or Chrome app window, with no tabs or address bar). The side panel says in one sentence what is happening. Open "The plan" under it to see what will count as done, which check proves each point, which agents will do the work, and in what order. By default the orchestrator starts the plan straight away. If you'd like to approve it first, say "show me the plan before you start".
+**1. A window opens by itself and shows the plan.** The chat you typed in becomes the *orchestrator*. It reads your project, writes a plan, picks or designs the team of agents the job needs and opens the Vibe Loop window (a plain Edge or Chrome app window, with no tabs or address bar). The side panel says in one sentence what is happening. Open "The plan" under it to see what will count as done, which check proves each point, which agents will do the work, and in what order. By default the orchestrator starts the plan straight away. If you'd like to approve it first, say "show me the plan before you start".
 
 ![The plan: a finished planner, then a tester, builder, project tests, reviewer and second review, shown as faint outlines because nothing has started yet. The side panel says "Plan ready. The plan is ready and will start by itself." Below it are closed sections: Your request, The plan, What happened and Technical details.](docs/images/1-plan.png)
 
-**2. Agents work, hand off, review each other and fix what they find.** Each step is a separate agent with a short brief. Here the tester writes the tests first, so the builder's fix is judged by tests it didn't write. The builder's work is then reviewed, the review finds a problem, and the builder fixes it. The curved line back to the builder is that fix loop. The timeline below the graph shows who worked when.
+**2. Agents work, hand off, get reviewed and fix what is found.** The orchestrator opens each agent as its own Claude Code session, listed under your chat, so you can open any of them and talk to it. Each one gets a brief the kit wrote for it, uses its own helpers, and sends its work to Codex for review before handing it on. Here the tester writes the tests first, so the builder's fix is judged by tests it didn't write. The builder's work is then reviewed, the review finds a problem, and the builder fixes it (in session mode, in its same session). The curved line back to the builder is that fix loop. The timeline below the graph shows who worked when.
 
 ![Mid-run: the tester is done and the builder is "Fixing". The side panel says a separate AI checked the builder's work as it went and found problems, and the builder is fixing them. A dashed arc labelled "if tests fail" loops back from the project tests to the builder, and the timeline below shows when each one was working.](docs/images/2-fix-loop.png)
 
-**3. Bigger jobs get bigger teams.** For a larger change the builder and tester work side by side, each with its own helpers and its own review, before the shared checks and reviews.
+**3. Bigger jobs get bigger teams, and unusual jobs get their own graph.** For a larger change the builder and tester work side by side, each with its own helpers and its own review, before the shared checks and reviews. When a job needs an agent that none of the ready-made plans has, such as a visual designer, the orchestrator designs a new graph with that agent in it, saves it in your project and uses it.
 
 ![A run where the builder and tester worked side by side and joined at the project tests, followed by the reviewer, the second review and "You". The side panel says everything that ran passed, says that the review of the tester's work was skipped, and gives the sentences to say next.](docs/images/3-team-and-proof.png)
 
@@ -47,9 +47,9 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 ## The ideas behind it
 
-**An orchestrator starts separate agents.** The chat you talk to plans the work, but it doesn't write the code. A PowerShell runner starts each role (builder, tester, reviewer and, when needed, an investigator and a specialist) as its own process with its own brief. Agents don't share a conversation, so one agent's assumptions can't leak into another agent's judgement. The runner, not the agents, applies the edits and runs your checks.
+**The chat is the orchestrator, and every agent is its own session.** The chat you talk to plans the work, opens the agents, makes the judgement calls and checks the result against what you asked. It doesn't write the code. Each agent (a builder, a tester, a reviewer, or any other kind the job needs) is a real Claude Code session running Opus, with its own tools and its own memory. Agents don't share a conversation, so one agent's assumptions can't leak into another agent's judgement. The kit writes each agent's brief, decides what happens next, runs your checks itself, and records everything, so nothing depends on an agent saying it is done.
 
-**Each agent is a lead with its own helpers and its own review.** Every plan runs as a team. The builder and the tester each lead their own part, and by default each has its output checked by an independent Codex review before it is handed on. Where the work needs it, a lead also gets cheap, read-only helper agents ("scouts") that look things up for it. The planner sizes the team to the job: a small change gets no helpers, a medium one gets one each for the builder and tester, and a large or research-heavy one gets more, including helpers for the reviewer and up to two fix rounds. The planner can adjust the team, but it has to say why in one line, and the window shows the team and the reason.
+**Each agent is a lead with its own helpers and its own review.** Every plan runs as a full team. Each agent starts its own Sonnet helpers to do the wide reading and searching, gives each a clear brief, and tells the kit about each one so the window can draw it. When its part is done, it asks the kit for a Codex review of its own work, fixes what the review finds in the same session, and only then reports done. The team size follows the job (small, medium, large or research), and the team is never made smaller than that unless you ask for it in your own words. The orchestrator can always add helpers or agents. It also picks which of your installed skills the run uses (for example ponytail, Spec Kit or graphify, if you have them) and records each one it skips with the reason.
 
 **One overall review at the end.** After your checks pass, a reviewer reads the changes against the check results. Then a separate Codex review (the window calls it the "Second review") reads the whole change and flags any claim the evidence doesn't support. The reviewer has to cite check results; "looks good to me" isn't enough.
 
@@ -72,7 +72,7 @@ Here is what happens next, shown on a bug fix in a small shopping-cart project.
 
 Even then it finishes everything that doesn't depend on the blocker, writes a handoff note, and asks all its questions at once.
 
-**You don't have to watch it.** The run starts in the background, and the chat reports back by itself when it ends or needs you. An agent that goes silent is shown as gone quiet and restarted once, and if it goes quiet again the run stops with a plain reason. Windows shows a notification when a run ends or needs you; set `VIBE_LOOP_NOTIFY=off` to turn notifications off. Details are in [How it works](docs/HOW-IT-WORKS.md#while-it-runs).
+**You don't have to watch it.** Each agent's session tells the chat when it finishes a turn, and the chat checks in every 10 minutes as a backup, so it reports back by itself when the run ends or needs you. An agent that goes quiet is sent a reminder; if it stays quiet, the chat tells you which agent it is. Windows shows a notification when a run ends or needs you; set `VIBE_LOOP_NOTIFY=off` to turn notifications off. Details are in [How it works](docs/HOW-IT-WORKS.md#while-it-runs).
 
 ## Why this design
 
@@ -98,7 +98,7 @@ Vibe Loop applies these ideas to building software: bans and checks the runner e
 
 ![Annotated legend of the Vibe Loop window. A run in progress with numbered callouts: a straight handoff, an S-shaped handoff that changes row, a dotted optional line, and an arc with a chevron where failed tests send the work back to the Builder. Below them, the dashed "if tests fail" arc as it looks before anything goes back. Then each role's symbol and colour: Planner, Investigator, Specialist, Builder, Tester, Project tests, Reviewer, Second review and You. Last, one role in each state: Planned (an outline with no word), then Working, Waiting, Done, Passed, Tests failed, Stopped and Didn't run, each shown by the word under its name.](docs/images/legend.png)
 
-- **Each symbol is an agent.** The name says who, and the word under it says what that agent is doing: Working, Waiting, Done, Passed, Stopped, Skipped or Didn't run (no word yet means it hasn't started), or a short reason when something went wrong, such as "Unreadable reply". Hover over an agent, or tab to it, for one line about its job; click it for what it was asked and what it did. Colour and shape show the kind of agent: the planner is a blue hexagon, the builder a green square, the tester a green circle, the investigator and specialist cyan diamonds and triangles, the reviewers teal octagons. "Project tests" is a grey bar: your project's tests, run by the kit rather than by an AI. "Second review" is a different AI reading all the work again. "You" at the end is your review.
+- **Each symbol is an agent.** The name says who (agents added for a particular job appear the same way, with their own names), and the word under it says what that agent is doing: Working, Waiting, Done, Passed, Stopped, Skipped or Didn't run (no word yet means it hasn't started), or a short reason when something went wrong, such as "Unreadable reply". Hover over an agent, or tab to it, for one line about its job; click it for what it was asked and what it did. Colour and shape show the kind of agent: the planner is a blue hexagon, the builder a green square, the tester a green circle, the investigator and specialist cyan diamonds and triangles, the reviewers teal octagons. "Project tests" is a grey bar: your project's tests, run by the kit rather than by an AI. "Second review" is a different AI reading all the work again. "You" at the end is your review.
 - **Lines show handoffs, and their shape says what kind.** Work flows left to right (top to bottom on a narrow window). A straight line stays on the main path. An S-shaped line is a branch or a join, for example when the builder and tester work side by side. An arc above the main path, with a small arrowhead in the middle, goes *back*: failed checks, review findings, or your send-back. A dotted line is optional and runs only if needed.
 - **States show what each agent is doing.** A faint dashed outline means planned. A bright white core with a breathing glow means working now. A filled core means finished. A small core means waiting; hover over it to see what for. A cross means failed, a white square means stopped while it worked, and a dotted outline means the run ended before that step ran.
 - **The timeline**, "When each one was working", has one row per agent and a one-line key, so you can see who worked when and where the work was handed on.
@@ -114,7 +114,8 @@ Hover over a step for its details. You can drag a step to get a better view; dou
 - Windows with Windows PowerShell 5.1 (built in).
 - [Node.js](https://nodejs.org/) (tested with version 24).
 - Microsoft Edge or Google Chrome, for the window. Without either it opens a normal browser tab.
-- [Claude Code](https://docs.claude.com/en/docs/claude-code/overview), the [Codex CLI](https://github.com/openai/codex), or both, installed and signed in. The final cross-check uses Codex, so with Claude Code alone that review is reported as skipped (never as passed).
+- The [Claude desktop app](https://claude.ai/download) with Claude Code, signed in. Agents run as sessions only there; anywhere else Vibe Loop runs in background mode (see Limits).
+- The [Codex CLI](https://github.com/openai/codex), installed and signed in, for the reviews. Without it every review is recorded as unavailable and shown as such, never as passed.
 
 ### 1. Get the kit
 
@@ -168,11 +169,11 @@ A check runs with your Windows account's permissions, so choose commands that st
 
 ### 5. Say the sentence
 
-In Claude Code or Codex, in your project:
+In Claude Code in the Claude desktop app, in your project (in Codex or a terminal it runs in background mode):
 
 > Run Vibe Loop on this project and fix the empty-cart total.
 
-You can also type `/vibe-loop` in Claude Code or `$vibe-loop` in Codex. The window opens, the plan appears, and the run starts. You'll hear from it again when it's ready for your review or when it needs something only you can give.
+You can also type `/vibe-loop` in Claude Code. The window opens, the plan appears, and the run starts. The chat says in one line whether it is running in session mode or background mode. You'll hear from it again when it's ready for your review or when it needs something only you can give.
 
 ## Everyday use
 
@@ -185,6 +186,7 @@ Just talk to the chat. It runs the commands for you.
 | Send work back | Say what's wrong in your own words, for example "the title is cut off on a phone". The fix runs as a new revision through every check and review. |
 | Approve a lesson or held item | "approve L-007" for a project lesson, "approve G-003" for a global note. To turn on a proposed ban, set it to `on` in `.vibe-loop\bans.json`. To adopt a proposed check, add it to `checks` in `.vibe-loop\checks.json`. |
 | Undo something the kit adopted on its own | "Undo T-001", using the ID the window showed. The chat runs `loop.ps1 -Action Undo -Item T-001`. |
+| Check that every agent did its part | "Audit this run." The chat lists, for each thing Vibe Loop promises (a session per agent, helpers, reviews, checks, your review, what was learned), whether the records show it happened. |
 | Pick up after an interrupted chat | Ask for "the Vibe Loop status". It tells you what the run is doing now, how long since the last activity, and the next step. The plan, a readable session log and a handoff note are saved in the project's `.vibe-loop\sessions` folder, so a new chat continues where the old one stopped. |
 
 **Tidying up.** Each window's server stops by itself 5 minutes after no page is showing it, unless a run is still in progress. To stop any leftover servers that no page is using and delete session folders older than a week:
@@ -197,9 +199,9 @@ Add `-WhatIf` to list what it would do without doing it.
 
 ## Cost and limits
 
-**It uses a lot of tokens, on purpose.** Separate agents, separate reviews and a fix loop cost more than a single chat, because you are paying in tokens for the supervision you would otherwise do yourself. Use it for changes you care about, and a normal chat for small tweaks.
+**It uses a lot of tokens, on purpose.** Separate agent sessions, their helpers, separate reviews and a fix loop cost far more than a single chat, because you are paying in tokens for the supervision you would otherwise do yourself. Use it for changes you care about, and a normal chat for small tweaks.
 
-The plan sets the size of the team, so the cost grows with the job. These are the kit's own counts for one passing round:
+The team grows with the job, so the cost does too. In background mode, these are the kit's own counts for one passing round (a session-mode run costs more, because every agent is a full session with its own helpers):
 
 | Team size | Model calls | Prompt text, compared with no team | Rough tokens |
 |---|---|---|---|
@@ -208,7 +210,7 @@ The plan sets the size of the team, so the cost grows with the job. These are th
 | Medium | 10 | 2.1× | about 150,000 |
 | Large or research | 14 | 3.2× | about 210,000 |
 
-The token figures allow about 15,000 tokens per call, so they are upper estimates; helper calls are smaller. Checks and bans cost no model calls. For a cheap task the planner can shrink the team, and it says why.
+The token figures allow about 15,000 tokens per call, so they are upper estimates; helper calls are smaller. Checks and bans cost no model calls. The team is only made smaller when you ask for it in your own words.
 
 Each run records how it went (team, fix rounds, what was caught, calls and tokens) in `.vibe-loop\measurements.jsonl`, and the planner sizes the next team from the recent runs.
 
@@ -217,6 +219,7 @@ Each run records how it went (team, fix rounds, what was caught, calls and token
 - **Windows only.** Everything runs through Windows PowerShell 5.1.
 - **Starting plans.** The kit ships a catalog of 76 ready-made starting plans in seven packs in `defaults/`. The planner can use one as it is, adapt it, or plan from scratch, and the window says which. See `defaults/README.md`.
 - **Plan approval is per chat, not per person.** Starting a plan checks the session, project, host and displayed revision, but it can't tell which chat sent the request. Keep the session in the chat where you planned it.
+- **Background mode is the fallback.** In a terminal, in Codex, or anywhere the chat cannot open sessions, the kit's script runs the agents as one-shot calls with no tools of their own; they are not sessions. Only the two built-in graphs run there, so a job that needs another kind of agent has to be run from the Claude desktop app. The chat, the window and the status all say plainly which mode is running.
 - **The older entry points don't do all of this.** `codex\run.ps1` on its own (the direct runner) and the native Claude workflow start work immediately and don't write the event stream, so the window can't follow them. The native workflow also skips the Codex review and doesn't read or file global notes. Both are kept only for existing scripts. Use the skill.
 
 More detail, including every message a run can end with and how routing works, is in [How it works](docs/HOW-IT-WORKS.md).

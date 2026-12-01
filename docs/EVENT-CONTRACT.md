@@ -215,3 +215,14 @@ A22. **Obstacle reports.** A working agent may end its answer with lines `OBSTAC
 A23. **Measurements.** `.vibe-loop/measurements.jsonl` holds one `{"kind":"run","at","session","revision","runId","graph","size","teamReason","teamSource","helpers":[{"lead","approved","asked","ran"}],"fixRounds":{lead:n},"caught":{gate:n},"rounds","calls","promptChars","tokensIn","tokensOut","codexTokens","outcome":"PASS"|"STOP"|"SETUP NEEDED"}` per run It rotates at 200 lines. Send-back records `{"session":S,"revision":R}` go to `.vibe-loop/sessions/sent-back.jsonl` instead, so a send-back never changes a file that a live run in the same project guards.
 
 `loop.ps1 -Action Measurements [-Size s] [-Graph g]` prints at most 10 recent runs and needs no session. The direct planner receives the 5 latest runs of any kind. The skill's planner runs it before choosing a size and cites it in `teamReason` when it changes the choice.
+
+## Session agents (2026-11-30, controller)
+
+A24. Session mode. Additive. The full contract is `specs/session-agents/contract.md`: run modes (session and
+background), the graph file (built-in, catalog and project graphs in one form, bound into `plan-<n>.txt` by `RUN:` and
+`GRAPH:` lines), the new `loop.ps1` actions (`SaveGraph`, `Next`, `Register`, `Helper`, `Review`, `NodeDone`, `Checks`,
+`ReviewerVerdict`, `FinalReview`, `Audit`), the agent brief file, and the new events: `node`, `helper`, `review`,
+`gate`, plus `proposal.run`/`graphSpec`/`teamCut`, `approved.run`, `stalled.node` and `end.run`. Team cuts below the
+size default need `teamCut.ownerWords` in both modes (A17 changes: `teamReason` alone no longer cuts). The session log
+accepts paths and links (A14 changes: only credentials are refused, up to 2000 characters). In background mode a
+lead's planning call is reported as "Planned in N s".

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait','SaveGraph','Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit')][string]$Action,
     [Parameter(Mandatory)][string]$Project,
     [ValidateSet('codex','claude')][string]$Engine='codex',
     [string]$Session,
@@ -13,10 +13,17 @@ param(
     [string]$Text,
     [string]$TextFile,
     [string]$Item,
-    [ValidateSet('met','not-met')][string]$Verdict,
+    [ValidateSet('met','not-met','pass','fail')][string]$Verdict,
     [ValidateSet('small','medium','large','research')][string]$Size,
     [ValidateSet('standard','investigate-first')][string]$Graph,
     [ValidateRange(1,540)][int]$Seconds=540,
+    [string]$GraphFile,
+    [string]$Node,
+    [string]$Name,
+    [string]$Helper,
+    [ValidateSet('started','finished','none')][string]$State,
+    [string]$Test,
+    [switch]$Peek,
     [switch]$Detach,
     [switch]$NoViewer,
     [switch]$NoBrowser
@@ -25,11 +32,21 @@ $ErrorActionPreference = 'Stop'
 $projectPath = (Get-Item -LiteralPath $Project).FullName
 $utf8 = New-Object Text.UTF8Encoding($false)
 $temp = [IO.Path]::GetTempPath()
+$kit = $PSScriptRoot
+$SessionActions = 'Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit'
 # Contract A23: recent runs of the same kind, for choosing a team size. Project data, no session needed.
 if ($Action -eq 'Measurements') {
     . (Join-Path $PSScriptRoot 'sanitize.ps1')
     $recent = @(MeasurementSummary $projectPath $Size $Graph 10)
     if ($recent.Count) { "Recent runs$(if ($Size -or $Graph) { " ($(@($Size,$Graph | Where-Object { $_ }) -join ', '))" }), newest first:"; $recent } else { 'No measured runs of this kind yet.' }
+    return
+}
+# Session mode (specs/session-agents/contract.md section 2): save a custom graph in the project. No session needed.
+if ($Action -eq 'SaveGraph') {
+    . (Join-Path $PSScriptRoot 'sanitize.ps1'); . (Join-Path $PSScriptRoot 'codex\session.ps1')
+    function FileText($file) { [IO.File]::ReadAllText($file,$utf8) }
+    if (!$GraphFile) { throw 'SaveGraph needs -GraphFile.' }
+    "Saved: $(SaveGraphAction $GraphFile)"
     return
 }
 if (!$Session) {
@@ -44,6 +61,16 @@ if ($Action -eq 'Wait') {
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
     while ($true) {
         $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Status -Project $Project -Engine $Engine -Session $Session -NoViewer 2>&1 | Out-String
+        # Session mode: return as soon as Next has something to do (contract section 4).
+        if ($out -match '"run":\s*"session"') {
+            $next = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Next -Peek -Project $Project -Engine $Engine -Session $Session 2>&1 | Out-String
+            $parsed = $null; try { $parsed = $next.Substring($next.IndexOf('{')) | ConvertFrom-Json } catch { }
+            if (!$parsed) { Write-Output "Next failed: $(($next.Trim() -split '\r?\n')[0])"; return }
+            if (@($parsed.actions | Where-Object { $_.do -ne 'wait' }).Count) { Write-Output 'Something is ready. Run -Action Next now; it returns the actions and records them as sent.'; return }
+            if ([DateTime]::UtcNow -ge $until) { Write-Output "Nothing new after $Seconds seconds. Run -Action Next to see the waits."; return }
+            Start-Sleep -Seconds 5
+            continue
+        }
         if ($out -match 'Unknown graph session|belongs to another project') { throw ($out.Trim() -split '\r?\n')[0] }
         if ([DateTime]::UtcNow -ge $until) { break }
         if ($out -match '"state":\s*"(\w+)"' -and $Matches[1] -notin 'running','stalled') { break }
@@ -60,9 +87,12 @@ if ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePo
 $events = Join-Path $dir 'events.jsonl'
 $manifest = Join-Path $dir 'session.json'
 $sessionFolder = Join-Path $projectPath ".vibe-loop\sessions\$Session"
+$NoEmit = [bool]$Peek
 function Emit($event) {
+    if ($NoEmit) { return }
     # OS-level atomic append, shared with a running run.ps1 (contract A14: the orchestrator logs during a run).
-    $bytes = $utf8.GetBytes(($event | ConvertTo-Json -Compress -Depth 8) + [Environment]::NewLine)
+    $list = if ($event -is [array]) { $event } else { @($event) }
+    $bytes = $utf8.GetBytes((@($list | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress -Depth 8 }) -join [Environment]::NewLine) + [Environment]::NewLine)
     $stream = New-Object IO.FileStream($events,[IO.FileMode]::Append,[Security.AccessControl.FileSystemRights]::AppendData,[IO.FileShare]'ReadWrite',4096,[IO.FileOptions]::None)
     try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
 }
@@ -78,7 +108,11 @@ function NodeText($script,[string[]]$argv) {
     return (@($out) -join [Environment]::NewLine)
 }
 # Only one writer may publish a proposal or claim a revision for execution.
-$lock = [IO.File]::Open((Join-Path $dir 'control.lock'),'OpenOrCreate','ReadWrite','None')
+# Agent sessions call in at the same time: wait up to a minute for the lock instead of failing.
+for ($try = 0; ; $try++) {
+    try { $lock = [IO.File]::Open((Join-Path $dir 'control.lock'),'OpenOrCreate','ReadWrite','None'); break }
+    catch [IO.IOException] { if ($try -ge 240) { throw 'Another Vibe Loop command has held this session for a minute. Try again.' }; Start-Sleep -Milliseconds 250 }
+}
 try {
     if ($newSession) {
         [IO.File]::WriteAllText($manifest,(@{project=$projectPath;engine=$Engine} | ConvertTo-Json),$utf8)
@@ -86,14 +120,15 @@ try {
     $meta = (FileText $manifest) | ConvertFrom-Json
     if ($meta.project -ne $projectPath -or $meta.engine -ne $Engine) { throw 'This session belongs to another project or engine.' }
     # A running run.ps1 holds events.jsonl open for writing; share it. Skip a partial line it is still writing.
-    $history = if ([IO.File]::Exists($events)) {
+    function ReadEvents { if ([IO.File]::Exists($events)) {
         $reader = New-Object IO.StreamReader((New-Object IO.FileStream($events,'Open','Read','ReadWrite')),$utf8)
         try {
             foreach ($line in ($reader.ReadToEnd() -split '\r?\n')) {
                 if ($line.Trim()) { try { $line | ConvertFrom-Json } catch { } }
             }
         } finally { $reader.Dispose() }
-    }
+    } }
+    $history = @(ReadEvents)
     $latest = $history | Where-Object kind -eq 'proposal' | Select-Object -Last 1
     $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
     # Contract A11 phases: planning -> approved (a run) -> review (owner) -> planning after a send-back, or closed.
@@ -124,7 +159,8 @@ try {
     if ([IO.File]::Exists($beatFile)) { try { $beat = (FileText $beatFile) | ConvertFrom-Json } catch { } }
     if ($beat -and $approved.utc -and [DateTime]::Parse($beat.utc).ToUniversalTime() -lt [DateTime]::Parse($approved.utc).ToUniversalTime()) { $beat = $null }
     $deadRun = $false
-    if ($phase -eq 'approved') {
+    $sessionRun = $approved -and $approved.run -eq 'session'
+    if ($phase -eq 'approved' -and !$sessionRun) {
         $beatAge = if ($beat) { ([DateTime]::UtcNow - [DateTime]::Parse($beat.utc).ToUniversalTime()).TotalSeconds } else { $null }
         $alive = $beat -and (Get-Process -Id ([int]$beat.pid) -ErrorAction SilentlyContinue)
         $approvedAge = if ($approved.utc) { ([DateTime]::UtcNow - [DateTime]::Parse($approved.utc).ToUniversalTime()).TotalSeconds } else { ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($events)).TotalSeconds }
@@ -135,11 +171,11 @@ try {
     }
     if ($Action -eq 'Status') {
         $lastActivity = if ($beat) { [int]([DateTime]::UtcNow - [DateTime]::Parse($beat.lastActivityUtc).ToUniversalTime()).TotalSeconds } else { $null }
-        $state = switch ($phase) {
+        $runState = switch ($phase) {
             'approved' {
                 $since = @($history | Select-Object -Skip ([array]::LastIndexOf(@($history), $approved) + 1))
                 $open = @{}
-                foreach ($e in $since) { if ($e.kind -eq 'stalled') { $open[$e.role] = $true } elseif ($e.kind -eq 'done') { $open.Remove($e.role) } }
+                foreach ($e in $since) { if ($e.kind -eq 'stalled' -and [int]$e.attempt -ge $(if ($sessionRun) { 2 } else { 1 })) { $open["$($e.role)"] = $true } elseif ($e.kind -eq 'done') { $open.Remove("$($e.role)") } elseif ($e.kind -eq 'node' -and $e.state -ne 'stalled') { $open.Remove("$($e.node)") } }
                 if ($open.Count) { 'stalled' } else { 'running' }
             }
             'intent' { 'intent' }
@@ -149,17 +185,24 @@ try {
             'stopped' { if ($deadRun) { 'dead' } else { 'stopped' } }
             default { 'planning' }
         }
-        $next = switch ($state) {
-            'running' { 'The run is working. Wait for it to finish.' }
+        $next = switch ($runState) {
+            'running' { if ($sessionRun) { 'The agent sessions are working. Run -Action Next for the exact next steps.' } else { 'The run is working. Wait for it to finish.' } }
             'stalled' { 'An agent went quiet and is being tried once more. Wait for it.' }
             'dead' { "The runner is gone without finishing. Read the session log$(if ([IO.File]::Exists((Join-Path $dir 'detached.log'))) { ' and detached.log in the live folder' }), then propose the next revision." }
-            'intent' { 'The run passed. Check the result against the request, then record the verdict with -Action Intent.' }
+            'intent' { if ($intentWait.held) { "$($intentWait.held) Check the result against the request, then record the verdict with -Action Intent." } else { 'The run passed. Check the result against the request, then record the verdict with -Action Intent.' } }
             'waiting' { 'Waiting for the owner to accept the run or say what is wrong.' }
             'finished' { 'Nothing to do: the run is finished.' }
             'stopped' { 'The run stopped. Read the reason, then propose the next revision in this session.' }
             default { 'Propose a revision, then approve it.' }
         }
-        [ordered]@{session=$Session;phase=$phase;state=$state;lastActivitySeconds=$lastActivity;next=$next;proposal=$latest;approved=[bool]($approved -and $latest -and [int]$approved.revision -eq [int]$latest.revision);last=($history | Select-Object -Last 1)} | ConvertTo-Json -Depth 8
+        $runMode = if ($phase -in 'approved','intent','review','finished','closed' -and $approved) { if ($sessionRun) { 'session' } else { 'background' } } elseif ($latest -and $latest.run -eq 'session') { 'session' } else { 'background' }
+        $runNote = if ($runMode -eq 'session') { 'Session mode: every agent is a real Claude Code session.' } else { "Background mode: the kit's script runs the agents as one-shot calls; they are not sessions." }
+        $status = [ordered]@{session=$Session;run=$runMode;runNote=$runNote;phase=$phase;state=$runState;lastActivitySeconds=$lastActivity;next=$next;proposal=$latest;approved=[bool]($approved -and $latest -and [int]$approved.revision -eq [int]$latest.revision);last=($history | Select-Object -Last 1)}
+        if ($sessionRun -and $runMode -eq 'session') {
+            . (Join-Path $PSScriptRoot 'codex\session.ps1')
+            $status.nodes = [ordered]@{}; foreach ($n in (View).nodes.Values) { $status.nodes[$n.spec.id] = [ordered]@{state=$n.state;session=$n.session;helpers=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count;reviews=@($n.reviews | Where-Object { $_.state -ne 'running' }).Count} }
+        }
+        $status | ConvertTo-Json -Depth 8
         if ($NoViewer) { return }
         # Preview mode never launches workers; it restarts a stopped viewer on its saved address.
         $viewTask = if ($latest) { $latest.task } else { ($history | Where-Object kind -eq 'working' | Select-Object -First 1).text }
@@ -213,8 +256,8 @@ try {
     }
     # Contract A14: the orchestrator's log and handoff work in any phase.
     if ($Action -eq 'Log') {
-        $clean = AddLogLine $sessionFolder $Kind $Text
-        if (!$clean) { throw 'Log text is empty or holds a secret, link or path. Reword it.' }
+        $clean = AddLogLine $sessionFolder $Kind $Text @($projectPath,$Session)
+        if (!$clean) { throw 'Log text is empty or holds a secret or credential. Reword it.' }
         Emit ([ordered]@{kind='log';entry=$Kind;text=$clean})
         if ($Kind -eq 'blocker') { VibeNotify $PSScriptRoot $dir "blocked/$(if ($approved) { $approved.revision } else { 0 })" 'Vibe Loop: blocked' $clean }
         Write-Output "Logged [$Kind] $clean"
@@ -230,23 +273,60 @@ try {
         Write-Output "Handoff written: $(Join-Path $sessionFolder 'HANDOFF.md')"
         return
     }
+    if ($Action -in $SessionActions) {
+        . (Join-Path $PSScriptRoot 'codex\session.ps1'); . (Join-Path $PSScriptRoot 'codex\session-actions.ps1'); . (Join-Path $PSScriptRoot 'codex\audit.ps1')
+        if ($Action -eq 'Audit') { $out = @(AuditAction); $lock.Dispose(); $out | Select-Object -SkipLast 1; exit [int]$out[-1] }
+        if ($Action -eq 'Next') {
+            if (!$sessionRun -or $phase -ne 'approved') {
+                $say = switch ($phase) { 'planning' { if ($latest -and [int]$latest.revision -ge 1 -and (!$approved -or [int]$latest.revision -gt [int]$approved.revision) -and !($sentBack -and !$fixProposed) -and !($intentGap -and [int]$latest.revision -le [int]$intentGap.revision)) { 'approve' } else { 'propose' } } 'intent' { 'intent' } 'review' { 'wait-owner' } 'stopped' { 'stopped' } default { 'finished' } }
+                $text = @{propose='Propose a revision.';approve='A proposal waits for approval.';intent=$(if ($intentWait.held) { "$($intentWait.held) Check it against the request, then record -Action Intent." } else { 'The run passed. Check it against the request, then record -Action Intent.' });'wait-owner'='Waiting for the owner to accept or send back.';stopped='The run stopped. Read the reason in the log and propose the next revision.';finished='The run is finished. Run -Action Audit and report.'}[$say]
+                $act = [ordered]@{do=$say;say=$text}
+                if ($say -eq 'intent') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Intent -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($intentWait.revision) -Verdict met" }
+                if ($say -eq 'approve') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Approve -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($latest.revision)" }
+                if ($say -eq 'wait-owner' -and $approved.run -eq 'session') { $tc = ($history | Where-Object { $_.kind -eq 'proposal' -and [int]$_.revision -eq [int]$approved.revision } | Select-Object -Last 1).teamCut; if ($tc -and (@(TeamCuts (BoundLine 'GRAPH')).Count -or [int](BoundLine 'TEAM').fixRounds -lt $SessionSizeRow["$((BoundLine 'TEAM').size)"][3])) { $act.say += " REDUCED team, owner's words: $($tc.ownerWords)" } }
+                JsonOut ([ordered]@{session=$Session;revision=$(if ($latest) { [int]$latest.revision } else { 0 });round=0;state=$phase;actions=@($act)})
+                return
+            }
+            JsonOut (NextActions)
+            return
+        }
+        if (!$sessionRun -or $phase -ne 'approved') { throw 'No session-mode run is active in this graph session.' }
+        switch ($Action) {
+            'Register' { RegisterAction } 'Helper' { HelperAction } 'Review' { ReviewAction } 'NodeDone' { NodeDoneAction }
+            'Checks' { ChecksAction } 'ReviewerVerdict' { ReviewerVerdictAction } 'FinalReview' { FinalReviewAction }
+        }
+        # A command that succeeded exits 0 also when run in-process (& loop.ps1): no native exit code leaks out.
+        $global:LASTEXITCODE = 0
+        return
+    }
     if ($Action -eq 'Intent') {
         # Contract A21: the orchestrator checks the passing result against the owner's request; it does not review code.
         if ($phase -ne 'intent') { throw 'No run is waiting for the intent check in this session.' }
         if ($Revision -ne [int]$intentWait.revision) { throw "Stale graph revision. The run waiting for the intent check is revision $($intentWait.revision)." }
-        if (!$Verdict) { throw 'Intent needs -Verdict met or not-met.' }
+        if ($Verdict -notin 'met','not-met') { throw 'Intent needs -Verdict met or not-met.' }
         $who = if ($By) { $By } else { 'orchestrator' }
+        if ($approved.run -eq 'session') {
+            $callerIds = @("$env:CLAUDE_CODE_SESSION_ID","$env:CLAUDE_CODE_HOST_SESSION_ID" | Where-Object { $_ })
+            $nodeIds = @($history | Where-Object { $_.kind -eq 'node' -and $_.registered } | ForEach-Object { "$($_.claudeSessionId)"; "$($_.hostId)" } | Where-Object { $_ })
+            if (@($callerIds | Where-Object { $_ -in $nodeIds }).Count) { throw 'An agent session of this run cannot record its intent verdict.' }
+        }
+        if ($who -eq 'orchestrator' -and $approved.run -eq 'session' -and ($approved.orchestratorSessionId -or $approved.orchestratorHostId)) {
+            $mine = ($approved.orchestratorHostId -and "$env:CLAUDE_CODE_HOST_SESSION_ID" -eq $approved.orchestratorHostId) -or ($approved.orchestratorSessionId -and "$env:CLAUDE_CODE_SESSION_ID" -eq $approved.orchestratorSessionId)
+            if (!$mine) { throw 'Only the orchestrator session that approved this run can record its intent verdict.' }
+        }
         $planned = @(Get-Content -LiteralPath (Join-Path $dir "plan-$Revision.txt") -Encoding UTF8 | Where-Object { $_ -match '^TEAM:\s*' } | Select-Object -First 1)
         $ownerOn = if ($planned.Count) { [bool](($planned[0] -replace '^TEAM:\s*','') | ConvertFrom-Json).ownerReview } else { $true }
+        # A held run (no final Codex review, or findings held) always goes to the owner.
+        if ($intentWait.held) { $ownerOn = $true }
         $intentWait | Add-Member -NotePropertyName ownerReview -NotePropertyValue $ownerOn -Force
         if ($Verdict -eq 'met') {
             Emit ([ordered]@{kind='intent';state='met';revision=$Revision;by=$who;text='Checked against the request: this is what was asked.'})
             $logged = AddLogLine $sessionFolder 'decision' "Intent check, revision ${Revision}: met."
             if ($logged) { Emit ([ordered]@{kind='log';entry='decision';text=$logged}) }
             if ($intentWait.ownerReview) {
-                Emit ([ordered]@{kind='owner';state='waiting';revision=$Revision;text='Passed, waiting for your review.';proof=$intentWait.proof})
-                VibeNotify $PSScriptRoot $dir "waiting/$Revision" 'Vibe Loop: waiting for your review' 'The run passed and does what was asked. Accept it, or say what is wrong.'
-                Write-Output "Session $Session | revision $Revision met the request | Passed, waiting for your review"
+                Emit ([ordered]@{kind='owner';state='waiting';revision=$Revision;text=$(if ($intentWait.held) { "$($intentWait.held) Waiting for your review." } else { 'Passed, waiting for your review.' });held="$($intentWait.held)";proof=$intentWait.proof})
+                VibeNotify $PSScriptRoot $dir "waiting/$Revision" 'Vibe Loop: waiting for your review' $(if ($intentWait.held) { "Held for you: $($intentWait.held)" } else { 'The run passed and does what was asked. Accept it, or say what is wrong.' })
+                Write-Output "Session $Session | revision $Revision met the request | $(if ($intentWait.held) { $intentWait.held } else { 'Passed' }), waiting for your review"
             } else {
                 VibeNotify $PSScriptRoot $dir "finished/$Revision" 'Vibe Loop: finished' 'The run passed and does what was asked.'
                 Write-Output "Session $Session | revision $Revision met the request | finished (owner review is off)"
@@ -259,7 +339,8 @@ try {
         if ($intentFixes -ge $limit) {
             # The cap is reached: the gap is held for the owner instead of starting another fix.
             Emit ([ordered]@{kind='intent';state='held';revision=$Revision;by=$who;text=$gap})
-            Emit ([ordered]@{kind='owner';state='waiting';revision=$Revision;text="Passed its checks, but the orchestrator found a gap it could not close in $limit fix(es): $gap";proof=$intentWait.proof})
+            $heldText = "Held for the owner: the orchestrator found a gap it could not close in $limit fix(es): $gap$(if ($intentWait.held) { " Also: $($intentWait.held)" })"
+            Emit ([ordered]@{kind='owner';state='waiting';revision=$Revision;text=$heldText;held=$heldText;proof=$intentWait.proof})
             VibeNotify $PSScriptRoot $dir "waiting/$Revision" 'Vibe Loop: waiting for your review' "A gap is left for you: $gap"
             Write-Output "Session $Session | revision $Revision held for your review | intent fixes used: $intentFixes of $limit"
             return
@@ -277,6 +358,7 @@ try {
         if ($By -eq 'orchestrator') { throw 'Only the owner can accept a run or send it back.' }
         # With owner review off a passing run is finished, and the owner can still send it back.
         if ($phase -notin 'review','intent' -and !($Action -eq 'SendBack' -and $phase -eq 'finished')) { throw 'No run is waiting for your review in this session.' }
+        if ($Action -eq 'Accept' -and $phase -eq 'intent') { throw 'The orchestrator has not checked this run against the request yet. Accept after the intent check; you can send it back now.' }
     } elseif ($phase -eq 'review') { throw 'The run is waiting for your review. Accept it or send it back first.' }
     elseif ($phase -eq 'intent') { throw 'The run passed and waits for the intent check. Record it with -Action Intent first.' }
     elseif ($phase -eq 'stopped' -and $Action -ne 'Propose') { throw 'The last run stopped. Propose the next revision in this session, then approve it.' }
@@ -318,10 +400,17 @@ try {
         $proposalPath = (Resolve-Path -LiteralPath $ProposalFile).Path
         if ($proposalPath.StartsWith($projectPath.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Save the proposal file outside the project, for example in the system temp folder.' }
         $p = (FileText $proposalPath) | ConvertFrom-Json
-        foreach ($field in 'task','criteria','reason','builder','tester','reviewer') {
+        # Session mode (contract section 1): the graph names the agents; no builder/tester/reviewer briefs.
+        $runSession = $false
+        if ($p.PSObject.Properties['run']) {
+            if ($p.run -cnotin 'session','background') { throw 'run must be session or background.' }
+            $runSession = $p.run -eq 'session'
+        }
+        $required = if ($runSession) { 'task','criteria','reason','graph' } else { 'task','criteria','reason','builder','tester','reviewer' }
+        foreach ($field in $required) {
             if ($p.$field -isnot [string] -or !$p.$field.Trim()) { throw "Proposal requires text for $field." }
         }
-        if ($p.criteria -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION|OWNERFIX|INTENTFIX|MODE|TEAM)\s*:') { throw 'Reserved control line in acceptance criteria.' }
+        if ($p.criteria -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION|OWNERFIX|INTENTFIX|MODE|TEAM|RUN|GRAPH|SKILLS)\s*:') { throw 'Reserved control line in acceptance criteria.' }
         # Contract A13: autonomous (default) or review-first, bound by a MODE plan line.
         # A later revision keeps its session's mode unless it says otherwise (a review-first session stays review-first).
         $mode = if ($p.PSObject.Properties['mode']) { $p.mode } elseif ($latest.mode) { $latest.mode } else { 'autonomous' }
@@ -380,6 +469,20 @@ try {
             }
         }
         $team.size = $size; $team.teamReason = $teamReason
+        # D10: fewer helpers, a review turned off or fewer fix rounds than the size default needs the owner's own words.
+        $teamCut = $null
+        if ($p.PSObject.Properties['teamCut']) {
+            $words = if ($p.teamCut -is [Management.Automation.PSCustomObject] -and $p.teamCut.ownerWords -is [string]) { $p.teamCut.ownerWords.Trim() } else { '' }
+            if (!$words -or $words -match '[\r\n]' -or $words.Length -gt 300 -or !(LogText $words)) { throw "teamCut needs ownerWords: the owner's own words asking for a smaller team, one line of at most 300 characters." }
+            $teamCut = [ordered]@{ownerWords=$words}
+        }
+        $cuts = @()
+        if (!$runSession) {
+            foreach ($i in 0,1) { $lead = @('builder','tester')[$i]; if ($team[$lead].scouts -lt $row[$i]) { $cuts += "$lead helpers $($team[$lead].scouts) of $($row[$i])" }; if (!$team[$lead].review) { $cuts += "$lead review off" } }
+            if ($team.reviewer.scouts -lt $row[2]) { $cuts += "reviewer helpers $($team.reviewer.scouts) of $($row[2])" }
+        }
+        if ($team.fixRounds -lt $row[3]) { $cuts += "fix rounds $($team.fixRounds) of $($row[3])" }
+        if ($cuts.Count -and !$teamCut) { throw "This plan is smaller than the $size team ($($cuts -join '; ')). That needs the owner's own words: add teamCut.ownerWords, or keep the default team." }
         $team.source = if ($p.PSObject.Properties['team']) { 'proposal' } else { 'default' }
         # The fewest model calls this plan can make: each lead's call, its plan call and scouts, its review, and the final review.
         $minimum = 1
@@ -463,7 +566,41 @@ try {
                 $lessonsUsed += [ordered]@{id=$id;store=$(if ($id -like 'L-*') { 'project' } else { 'global' });text=(LessonText (($row -split '\|')[4].Trim()) '(not shown: the stored text looks sensitive)')}
             }
         }
+        if ($runSession) {
+            . (Join-Path $PSScriptRoot 'codex\session.ps1')
+            $skills = SkillChoices $p
+            $resolved = ResolveGraph $p.graph
+            $graphSpec = NormalizeGraph $resolved.graph ((FileText $checks) | ConvertFrom-Json) $size $(if ($resolved.file) { 'project' } else { '' })
+            $cuts = @(TeamCuts $graphSpec)
+            if ($cuts.Count -and !$teamCut) { throw "This graph is smaller than the $size team ($($cuts -join '; ')). That needs the owner's own words: add teamCut.ownerWords, or raise the helpers." }
+            if ($teamCut) { $team.teamCut = $teamCut }
+            $next = $Revision + 1
+            $intentFix = if ($intentGap) { [ordered]@{gap=$intentGap.text;revision=[int]$intentGap.revision;passed=@($intentGap.passed)} } else { $null }
+            $planPath = Join-Path $dir "plan-$next.txt"
+            [IO.File]::WriteAllText($planPath, $p.criteria.Trim() + [Environment]::NewLine + 'RUN: session' + [Environment]::NewLine + 'SKILLS: ' + ($skills | ConvertTo-Json -Compress -Depth 4) + [Environment]::NewLine + 'GRAPH: ' + ($graphSpec | ConvertTo-Json -Compress -Depth 8) +
+                [Environment]::NewLine + 'AMBITION: ' + ($ambition | ConvertTo-Json -Compress -Depth 4) +
+                $(if ($ownerFix) { [Environment]::NewLine + 'OWNERFIX: ' + ($ownerFix | ConvertTo-Json -Compress -Depth 5) } else { '' }) +
+                $(if ($intentFix) { [Environment]::NewLine + 'INTENTFIX: ' + ($intentFix | ConvertTo-Json -Compress) } else { '' }) +
+                [Environment]::NewLine + "MODE: $mode" + [Environment]::NewLine + 'TEAM: ' + ($team | ConvertTo-Json -Compress -Depth 4),$utf8)
+            $event = [ordered]@{kind='proposal';revision=$next;task=$p.task;text=$p.criteria;checksHash=$checksHash;planHash=(Get-FileHash -LiteralPath $planPath).Hash;run='session';graph=$p.graph;reason=$p.reason;graphSpec=$graphSpec}
+            if ($resolved.file) { $event.graphFile = $resolved.file; $event.graphHash = $resolved.hash }
+            $event.origin = switch ($graphSpec.source) { 'catalog' { 'default' } 'project' { 'custom' } default { 'built-in' } }
+            $event.defaultId = $graphSpec.defaultId
+            if ($ambition.Count) { $event.ambition = $ambition }
+            if ($ownerFix) { $event.ownerFix = $ownerFix }
+            if ($intentFix) { $event.intentFix = $intentFix }
+            if ($lessonsUsed.Count) { $event.lessonsUsed = $lessonsUsed }
+            if ($teamCut) { $event.teamCut = $teamCut }
+            $event.skills = $skills
+            $event.mode = $mode; $event.team = $team; $event.title = $title
+            if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) { Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'}) }
+            Emit $event
+            Write-Output "Session $Session | revision $next | awaiting approval | session mode, graph $($graphSpec.id): $(@($graphSpec.nodes | ForEach-Object { $_.label }) -join ', ')"
+            if ($env:VIBE_LOOP_VIEWER -ne 'none') { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1) }
+            return
+        }
         if ($p.graph -cnotin 'standard','investigate-first' -or $p.workOrder -cnotin 'parallel','test-first','build-first' -or $p.allowSpecialist -isnot [bool]) { throw 'Unsupported graph, order or specialist setting.' }
+        if ($teamCut) { $team.teamCut = $teamCut }
         # Plan origin describes the proposal for the viewer only; it never enters plan-<n>.txt or planHash.
         $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
         # Windows PowerShell decodes native output with the console code page; node writes UTF-8.
@@ -501,6 +638,7 @@ try {
         $event.mode = $mode
         $event.team = $team
         $event.title = $title
+        if ($teamCut) { $event.teamCut = $teamCut }
         if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) {
             Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'})
         }
@@ -521,14 +659,19 @@ try {
     $startedText = if ($By -eq 'orchestrator') { "Started by the orchestrator under the owner's standing instruction" } else { 'Approved by the owner' }
     # Contract A14: a readable plan.md beside the session log; the bound plan stays plan-<n>.txt.
     $cfgNow = (FileText $checks) | ConvertFrom-Json
-    $models = foreach ($role in 'builder','tester','reviewer','investigator','specialist') {
+    $sessionPlan = $latest.run -eq 'session'
+    $models = if ($sessionPlan) {
+        foreach ($n in @($latest.graphSpec.nodes)) { "- $($n.label) ($($n.kind), Opus session, $($n.helpers) Sonnet helper(s), Codex review $(if ($n.review) { 'on' } else { 'off' })): owns $(if (@($n.paths).Count) { @($n.paths) -join ', ' } else { 'no project files' }). $($n.job)" }
+        "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)"
+    } else { foreach ($role in 'builder','tester','reviewer','investigator','specialist') {
         $model = if ($Engine -eq 'claude' -and ((FileText (Join-Path $PSScriptRoot "claude\headers\$role.yml")) -match '(?m)^model:\s*(\S+)')) { $Matches[1] } else { 'the Codex CLI default' }
         "- $role ($model): $(if ($latest.$role) { $latest.$role } else { 'consulted only when the graph calls for it' })"
-    }
+    } }
     $planText = @(
         "# Plan, session $Session, revision $Revision", '',
         "Goal: $($latest.task)", '', '## Acceptance criteria', $latest.text, '',
-        "Mode: $mode. $startedText.", "Route: $($latest.graph), work order $($latest.workOrder), specialist $(if ($latest.allowSpecialist) { 'allowed' } else { 'not allowed' }).", '',
+        "Mode: $mode. $startedText.",
+        $(if ($sessionPlan) { "Run: session mode. Every agent is a real Claude Code session opened by the orchestrator. Graph: $($latest.graphSpec.label) ($($latest.graphSpec.source)$(if ($latest.graphSpec.reason) { ": $($latest.graphSpec.reason)" }))." } else { "Run: background mode. The kit's script runs the agents as one-shot calls; they are not sessions. Route: $($latest.graph), work order $($latest.workOrder), specialist $(if ($latest.allowSpecialist) { 'allowed' } else { 'not allowed' })." }), '',
         '## Roles', ($models -join [Environment]::NewLine), '',
         "Limits: maxRounds $($cfgNow.maxRounds), $($cfgNow.minutesPerCall) minutes per call, $($cfgNow.minutesTotal) minutes in total.", '',
         '## Stop conditions (the only reasons an autonomous run returns early)',
@@ -540,9 +683,26 @@ try {
     ) -join [Environment]::NewLine
     [void][IO.Directory]::CreateDirectory($sessionFolder)
     [IO.File]::WriteAllText((Join-Path $sessionFolder 'plan.md'),$planText + [Environment]::NewLine,$utf8)
-    Emit ([ordered]@{kind='approved';revision=$Revision;by=$By;text=$startedText;utc=[DateTime]::UtcNow.ToString('o')})
+    if ($sessionPlan -and $latest.graphFile -and (![IO.File]::Exists($latest.graphFile) -or (Get-FileHash -LiteralPath $latest.graphFile).Hash -ne $latest.graphHash)) { throw 'Graph changed. Propose again.' }
+    $approvedEvent = [ordered]@{kind='approved';revision=$Revision;by=$By;text=$startedText;utc=[DateTime]::UtcNow.ToString('o')}
+    if ($sessionPlan -and !$env:CLAUDE_CODE_SESSION_ID -and !$env:CLAUDE_CODE_HOST_SESSION_ID) { throw 'Approve a session-mode run from the orchestrator chat itself: no Claude Code session id was found in this shell.' }
+    if ($sessionPlan) { $approvedEvent.run = 'session'; $approvedEvent.orchestratorSessionId = "$env:CLAUDE_CODE_SESSION_ID"; $approvedEvent.orchestratorHostId = "$env:CLAUDE_CODE_HOST_SESSION_ID" }
+    Emit $approvedEvent
     $logged = AddLogLine $sessionFolder 'plan' "Revision $Revision approved: $startedText."
     if ($logged) { Emit ([ordered]@{kind='log';entry='plan';text=$logged}) }
+    if ($latest.team.teamCut) { $logged = AddLogLine $sessionFolder 'decision' "Team smaller than the size default, by the owner's words: $($latest.team.teamCut.ownerWords)" @($projectPath,$Session); if ($logged) { Emit ([ordered]@{kind='log';entry='decision';text=$logged}) } }
+    if ($sessionPlan) {
+        # Session mode starts nothing: the orchestrator opens the sessions the Next actions name.
+        . (Join-Path $PSScriptRoot 'codex\session.ps1')
+        $history = @(ReadEvents); $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
+        SessionApprove
+        $history = @(ReadEvents)
+        $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
+        Write-Output "Session $Session | revision $Revision approved | session mode | plan: $(Join-Path $sessionFolder 'plan.md')"
+        JsonOut (NextActions)
+        if ($env:VIBE_LOOP_VIEWER -ne 'none') { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser | Out-Null }
+        return
+    }
 } finally { $lock.Dispose() }
 if ($Detach) {
     # Contract A20: the host tracks the run through Status and Wait, never through a long foreground command.

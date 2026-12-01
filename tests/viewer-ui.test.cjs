@@ -1025,4 +1025,156 @@ test('Plain: names, times, headline and the runner report stay out of sight', ()
   assert.ok(P.happened.length && P.happened.every(x => !offending(x.t)), 'What happened is plain: ' + P.happened.map(x => x.t).filter(offending).join(' | '))
 })
 
+// ---------- session mode (D12, specs/session-agents/contract.md section 10) ----------
+const SA = require('../viewer/app.js')
+const apart = (M, W, st) => {
+  const L = layoutGraph(M, W, st), bad = [], hit = (A, B) => A.x0 < B.x1 && B.x0 < A.x1 && A.y0 < B.y1 && B.y0 < A.y1
+  for (const a of M.roles) for (const b of M.roles) if (a < b) {
+    if (Math.hypot(L.pos[a].x - L.pos[b].x, L.pos[a].y - L.pos[b].y) < L.keep(a) + L.keep(b)) bad.push(`${a} x ${b}`)
+    if (hit(L.labBox(a), L.labBox(b))) bad.push(`${a} label x ${b} label`)
+  }
+  return bad
+}
+test('Session graph: a custom graph with a kind the viewer does not know draws every node once, apart, under its own label', () => {
+  const M = model(fixture('s-custom-graph')), ids = ['designer', 'builder', 'tester', 'a11y']
+  for (const id of ids) assert.equal(M.roles.filter(r => r === id).length, 1, id)
+  assert.deepEqual(M.roles.filter(r => !ids.includes(r)), ['planner', 'checks', 'reviewer', 'codex-review'], 'the fixed gates and nothing else')
+  assert.deepEqual(edges(M).filter(e => e.endsWith(':plan')).slice(0, 6), ['planner>designer:plan', 'designer>builder:plan', 'planner>tester:plan', 'builder>a11y:plan', 'tester>checks:plan', 'a11y>checks:plan'])
+  assert.equal(TYPE['accessibility-check'], undefined); assert.equal(agentName(M, 'a11y'), 'Accessibility checker'); assert.equal(agentName(M, 'designer'), 'Visual designer')
+  for (const [W, st] of [[1005, false], [700, false], [390, true]]) assert.deepEqual(apart(M, W, st), [], `@${W}`)
+})
+test('Session graph: the two built-in shapes as graph files draw exactly the lines they drew before', () => {
+  const spec = (nodes) => ({ ...base, run: 'session', graph: 'x', graphSpec: { id: 'x', label: 'X', source: 'built-in', nodes, gates: [] } })
+  const std = model([spec([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }, { id: 'tester', kind: 'tester', label: 'Tester', paths: ['test'], after: [] }])])
+  assert.deepEqual(edges(std), edges(model([base])))
+  const inv = model([spec([{ id: 'investigator', kind: 'investigator', label: 'Investigator', paths: [], after: [] }, { id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: ['investigator'] }, { id: 'tester', kind: 'tester', label: 'Tester', paths: ['test'], after: ['investigator'] }])])
+  assert.deepEqual(edges(inv), edges(model([{ ...base, graph: 'investigate-first' }])))
+  assert.deepEqual(inv.roles, model([{ ...base, graph: 'investigate-first' }]).roles)
+})
+test('Session graph: each agent node carries its real session name and state, and its panel says how to open it', () => {
+  const M = model(fixture('s-custom-graph'))
+  assert.equal(SA.sessionOf(M, 'builder'), 'VL Site with visuals: Builder'); assert.equal(SA.sessionOf(M, 'a11y'), '', 'no name before the agent registers')
+  assert.deepEqual([M.status.builder, nodeWord(M, 'builder'), M.status.designer, nodeWord(M, 'designer')], ['working', 'Working', 'done', 'Done'])
+  const L = layoutGraph(M, 1005, false), M0 = { ...M, node: {} }, L0 = layoutGraph(M0, 1005, false)
+  assert.ok(L.labBox('builder').y1 - L.labBox('builder').y0 > L0.labBox('builder').y1 - L0.labBox('builder').y0, 'the name line is part of the label box')
+  assert.ok(appSrc.includes("el('span', { class: 'sess' }, lab, sessionOf(M, r))"), 'the label draws the session name')
+  assert.ok(appSrc.includes("el('p', { class: 'session' }, d, sessionOf(M, r)); el('p', {}, d, SESSION_LINE)"), 'the panel names the session and how to open it')
+  assert.equal(SA.SESSION_LINE, 'You can open this session in the Claude app sidebar to read it or talk to it.')
+  const S = model(fixture('s-standard-session'))
+  assert.equal(SA.sessionOf(S, 'reviewer'), 'VL Standard: Reviewer'); assert.equal(nodeWord(S, 'you'), 'Your turn')
+})
+test('Session graph: helper points are exactly the helper records, never the plan\'s helper count', () => {
+  for (const fx of ['s-custom-graph', 's-standard-session']) {
+    const ev = fixture(fx), M = model(ev), L = layoutGraph(M, 1005, false)
+    for (const r of M.roles) {
+      const want = [...new Set(ev.filter(e => e.kind === 'helper' && e.node === r && /^(started|finished)$/.test(e.state)).map(e => e.helper))]
+      const o = orbitOf(L, r); assert.deepEqual(o ? o.sc.map(x => x.id) : [], want, `${fx} ${r}`)
+    }
+  }
+  const S = model(fixture('s-standard-session')); assert.match(S.helperNone.tester, /nothing wide/); assert.equal(orbitOf(layoutGraph(S, 1005, false), 'tester'), null)
+  assert.deepEqual(model(fixture('s-custom-graph')).scouts.builder.map(x => x.status), ['working', 'working'])
+})
+test('Session graph: the run mode is said plainly; background mode says its agents cannot be opened', () => {
+  assert.equal(SA.BACKGROUND_LINE, 'Background mode: these agents cannot be opened.')
+  assert.equal(sessionView(model(fixture('j-team'))).run + '.', SA.BACKGROUND_LINE)
+  assert.match(sessionView(model(fixture('s-custom-graph'))).run, /^Session mode/)
+  for (const fx of ['s-custom-graph', 's-standard-session']) { const P = plain(model(fixture(fx))); assert.ok(!atRest(P).concat(P.happened.map(x => x.t)).some(offending), fx + ': ' + atRest(P).concat(P.happened.map(x => x.t)).filter(offending).join(' | ')) }
+})
+// Codex review sa-viewer-1: each confirmed mistake as a check
+test('Session graph review fixes: wide parallel fits a phone, kind beats id, bans fail the tests, held findings kept, nothing drawn without a record', () => {
+  const g = (nodes, extra = []) => model([{ ...base, run: 'session', graph: 'x', graphSpec: { id: 'x', label: 'X', nodes } }, { kind: 'approved', revision: 1, run: 'session' }, ...extra])
+  const four = g(['a', 'b', 'c', 'd'].map(id => ({ id, kind: 'researcher', label: 'R ' + id, paths: [], after: [] })))
+  const L = layoutGraph(four, 390, true); for (const r of four.roles) assert.ok(L.pos[r].x - L.rad(r) >= 0 && L.pos[r].x + L.rad(r) <= 390, r + ' on screen')
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(r => [L.side(r), L.labBox(r).x0 >= 0 && L.labBox(r).x1 <= 390]), Array(4).fill(['below', true])); assert.deepEqual(apart(four, 390, true), [])
+  // round 2: a helper's finish keeps its job; a stall's id never reads as an Object method; a broken rule fails the tests only once they ran
+  const hj = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'helper', node: 'builder', helper: 'h', state: 'started', job: 'Read the cart.' }, { kind: 'helper', node: 'builder', helper: 'h', state: 'finished', job: 'Two callers.', text: 'Two callers.' }])
+  assert.deepEqual([hj.scouts.builder[0].text, hj.scouts.builder[0].result], ['Read the cart.', 'Two callers.'])
+  assert.doesNotThrow(() => model([{ kind: 'stalled', role: 'constructor', attempt: 1 }]))
+  const bf = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'gate', gate: 'checks', state: 'running' }, { kind: 'gate', gate: 'bans', state: 'fail' }])
+  assert.equal(bf.status.checks, 'working'); assert.equal(model([...bf.events, { kind: 'gate', gate: 'checks', state: 'pass' }]).status.checks, 'failed')
+  const named = g([{ id: 'maker', kind: 'tester', label: 'Cart checker', paths: ['t'], after: [] }], [{ kind: 'node', node: 'maker', state: 'working', session: 's' }]); assert.equal(plain(named).now, 'The Cart checker is writing tests.')
+  const swap = g([{ id: 'builder', kind: 'tester', label: 'Checker', paths: ['t'], after: [] }]); assert.equal(layoutGraph(swap, 1005, false).symbol('builder'), layoutGraph(model([base]), 1005, false).symbol('tester'))
+  const odd = g([{ id: 'constructor', kind: 'constructor', label: 'C', paths: [], after: [] }, { id: 'maker', kind: 'constructor', label: 'M', paths: ['src'], after: [] }], [{ kind: 'node', node: 'maker', state: 'working', session: 'VL X: M' }])
+  assert.ok(!odd.roles.includes('constructor')); assert.match(plain(odd).now, /The M is working/)
+  assert.deepEqual(g([]).roles, ['planner'], 'a session graph with no usable node never falls back to the old shapes')
+  const custom = model(fixture('s-custom-graph')); assert.ok(edges(custom).includes('checks>builder:revise'), 'a failed test goes back to the maker')
+  const bans = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'gate', gate: 'checks', state: 'pass' }, { kind: 'gate', gate: 'bans', state: 'fail', findings: ['x'] }, { kind: 'gate', gate: 'checks', state: 'odd' }])
+  assert.equal(bans.status.checks, 'failed'); assert.equal(plain(bans).happened.filter(x => x.t === 'Your tests passed.').length, 1, 'an unknown gate state says nothing')
+  const held = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'review', node: 'builder', state: 'held', findings: ['src/a.js:1 - x'] }])
+  assert.deepEqual([held.peer.builder.held, held.peer.builder.findings], [true, ['src/a.js:1 - x']])
+  const skip = model(fixture('s-standard-session').filter(e => !(e.kind === 'gate' && e.gate === 'final-review')).concat([{ kind: 'review', node: 'final-review', state: 'unavailable', text: 'no CLI' }]))
+  assert.equal(skip.edgeState['reviewer>codex-review'], undefined, 'a review that never ran is not a line crossed')
+  const quiet = g([{ id: 'designer', kind: 'visual-design', label: 'Visual designer', paths: ['a'], after: [] }], [{ kind: 'node', node: 'designer', state: 'working', session: 's' }, { kind: 'stalled', node: 'designer', role: 'designer', attempt: 1, text: 'quiet' }])
+  assert.match(plain(quiet).now, /The Visual designer has gone quiet/)
+  const back = model([...quiet.events, { kind: 'node', node: 'designer', state: 'done', session: 's' }]); assert.equal(back.stall, null)
+  const fix = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'node', node: 'builder', state: 'fixing', session: 's' }]); assert.equal(plain(fix).now, 'The Builder is fixing what was found.')
+  const rev = g([{ id: 'tester', kind: 'tester', label: 'Tester', paths: ['t'], after: [] }], [{ kind: 'node', node: 'tester', state: 'reviewing', session: 's' }]); assert.match(plain(rev).now, /reviewing the Tester's work/)
+  const ended = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'node', node: 'builder', state: 'working', session: 's', utc: '2026-11-30T10:00:00Z' }, { kind: 'helper', node: 'builder', helper: 'h', state: 'started' }, { kind: 'end', status: 'STOP', text: 'Stopped.', utc: '2026-11-30T10:05:00Z' }])
+  assert.equal(ended.scouts.builder[0].status, 'stopped'); assert.deepEqual(ended.intervals.map(x => [x.until, x.open]), [['2026-11-30T10:05:00Z', false]])
+  assert.match(plain(model(fixture('s-standard-session'))).plan.team.join(' '), /Builder: 1 helper, and its work gets a second review/)
+})
+test('Session graph: a real session-mode run from the controller suite draws its graph, sessions and helpers', () => {
+  const ev = fixture('s-real-run1'), M = model(ev), spec = ev.filter(e => e.kind === 'proposal').pop().graphSpec
+  assert.deepEqual(M.roles.filter(r => spec.nodes.some(n => n.id === r)), spec.nodes.map(n => n.id))
+  for (const r of M.roles) { const s = ev.filter(e => e.kind === 'node' && e.node === r && e.session).pop(); assert.equal(SA.sessionOf(M, r), s ? s.session : '', r) }
+  const L = layoutGraph(M, 1005, false)
+  for (const r of M.roles) { const o = orbitOf(L, r); assert.deepEqual(o ? o.sc.map(x => x.id) : [], [...new Set(ev.filter(e => e.kind === 'helper' && e.node === r && e.state !== 'none').map(e => e.helper))], r) }
+  assert.equal(nodeWord(M, 'planner'), 'Done', 'the orchestrator planned it; no planner events in session mode')
+  // opened at Approve but not sent its go: drawn as not started (no word), its session name already known
+  const early = model(ev.slice(0, ev.findIndex(e => e.kind === 'node' && e.node === 'builder' && e.go === true)))
+  assert.deepEqual([early.status.builder, nodeWord(early, 'builder'), SA.sessionOf(early, 'builder'), SA.sessionOf(early, 'reviewer')], ['idle', '', 'VL builder', 'VL reviewer'])
+  assert.equal(early.edgeState['designer>builder'], undefined, 'no line crossed before the go')
+  assert.deepEqual(apart(M, 1005, false), []); assert.deepEqual(apart(M, 390, true), [])
+})
+test('Held (F1, F3): a held run never reads as passed on the card, the end mark or the line to You; it says what is held', () => {
+  const ev = fixture('s-held-session'), M = model(ev), P = plain(M), passedWords = /\b(Everything passed|Everything that ran passed|It passed|tests and reviews passed)\b/
+  assert.equal(P.heading, 'Held for you to check'); assert.equal(P.now, '1 review point left open: Tester (1).'); assert.deepEqual(P.extra, ["The second review didn't run: it ran out of time."])
+  assert.ok(!atRest(P).some(t => passedWords.test(t)), atRest(P).join(' | '))
+  assert.ok(!P.happened.some(x => passedWords.test(x.t) || /^Passed\./.test(x.t)), P.happened.map(x => x.t).join(' | '))
+  assert.ok(!atRest(P).concat(P.happened.map(x => x.t)).some(offending), atRest(P).concat(P.happened.map(x => x.t)).filter(offending).join(' | '))
+  const checking = plain(model(ev.slice(0, ev.findIndex(e => e.kind === 'owner')))); assert.equal(checking.heading, 'Checking it against your request'); assert.ok(!passedWords.test(checking.now))
+  // a node's latest review held is enough, even with a plain PASS end
+  const review = plain(model(fixture('s-standard-session').map(e => e.kind === 'review' && e.node === 'tester' ? { ...e, state: 'held', findings: ['x'] } : e))); assert.equal(review.heading, 'Held for you to check'); assert.equal(review.now, '1 review point left open: Tester (1).')
+  assert.ok(appSrc.includes("M.held && /^(PASS|HELD)$/.test(M.outcome.status) ? 'Held'") && appSrc.includes("M.held ? 'Held for you to check.'"), 'the end mark and the line to You say Held')
+  assert.equal(plain(model(fixture('s-standard-session'))).heading, 'Ready for you to check', 'a clean run is unchanged')
+})
+test('Held, real run 2 from the controller suite: held card in plain words; a reviewer stall reads the session way', () => {
+  const ev = fixture('s-real-run2-held'), M = model(ev), P = plain(M)
+  assert.equal(P.heading, 'Held for you to check'); assert.equal(P.now, '1 review point left open: Tester (1).')
+  // fix round 2: a gap the request check could not close is held too; a stale review does not count
+  const gap = 'Held for the owner: the orchestrator found a gap it could not close in 2 fixes: no total for a missing cart. Also: the final Codex review did not run (x).'
+  const G = plain(model(fixture('s-standard-session').map(e => e.kind === 'owner' ? { ...e, held: gap, text: gap } : e)))
+  assert.equal(G.now, "The final review didn't run. Your request isn't fully met after 2 tries.")
+  const st = model([...fixture('s-standard-session').slice(0, 8), { kind: 'review', node: 'builder', state: 'stale', findings: [] }])
+  assert.deepEqual([st.peer.builder.status, st.peer.builder.fixes], ['findings', 1]); assert.equal(plain(st).happened.pop().t, "The review of the Builder's work didn't count: files changed while it was reading them.")
+  assert.ok(!atRest(P).some(t => /\b(Everything passed|It passed)\b|VIBE_|Codex/.test(t)), atRest(P).join(' | '))
+  assert.ok(!P.happened.some(x => /the run stopped/.test(x.t)), 'a session stall never claims the run stopped')
+  assert.ok(!P.happened.some(x => /VIBE_|Codex|intent check/.test(x.t)), 'the held log entry is said plainly: ' + P.happened.map(x => x.t).filter(t => /VIBE_|Codex|intent check/.test(t)).join(' | '))
+  // the You panel (Your reviews) on a held run: Codex check on F1/F3, viewer/app.js "It passed and waited for you."
+  assert.ok(appSrc.includes("o.state === 'waiting' ? (o.held ? 'It waited for you, with something left for you to judge. ' + heldPlain(o.held) : 'It passed and waited for you.')"))
+  assert.deepEqual([SA.sessionOf(M, 'tester'), nodeWord(M, 'codex-review')], ['VL tester 2', 'Skipped'])
+  assert.deepEqual(apart(M, 1005, false), []); assert.deepEqual(apart(M, 390, true), [])
+})
+test('Defect K: review notes reach the owner\'s panel as "Noticed, not acted on", closed, never as findings', () => {
+  const ev = fixture('s-real-run1'), M = model(ev)
+  assert.deepEqual(M.noticed, ['inputs above 1e308 are not covered'])
+  assert.ok(appSrc.includes("const x = el('details', { class: 'noticed' }, d); el('summary', {}, x, `Noticed, not acted on (${M.noticed.length})`)"), 'a closed <details> in the You panel')
+  assert.ok(!plain(M).happened.some(x => /1e308/.test(x.t)) && !Object.values(M.peer).some(v => v.status === 'findings' && /1e308/.test(v.text)), 'a note is not a finding')
+  assert.deepEqual(model(fixture('s-standard-session')).noticed, [], 'no notes, no section')
+})
+test('Real trial 1 (owner-started run): three agents, two held findings in plain words, notes kept apart', () => {
+  const ev = fixture('s-real-trial1'), M = model(ev), P = plain(M)
+  assert.deepEqual(M.roles, ['planner', 'builder', 'tester', 'docs-writer', 'checks', 'reviewer', 'codex-review', 'you'])
+  for (const r of ['builder', 'tester', 'docs-writer', 'reviewer']) assert.equal(SA.sessionOf(M, r), ev.filter(e => e.kind === 'node' && e.node === r && e.session).pop().session)
+  const L = layoutGraph(M, 1005, false); for (const r of ['builder', 'tester', 'docs-writer']) assert.deepEqual(orbitOf(L, r).sc.map(x => x.id), ['h1'])
+  assert.equal(P.heading, 'Held for you to check')
+  // R20: at rest only how many review points were left open and for whom, inside the 45-word budget; the finding text is behind a click
+  assert.equal(P.now, '2 review points left open: Tester (1), Docs writer (review unreadable).')
+  const FX = new Set(['Vibe Loop', 'Say this in your chat', 'Type it in the chat where you asked for this. This window only shows progress.']), words = atRest(P).filter(x => !FX.has(x)).join(' ').split(/\s+/).filter(Boolean).length
+  assert.ok(words <= 45, words + ' words at rest')
+  assert.ok(appSrc.includes("'It waited for you, with something left for you to judge. ' + heldPlain(o.held)") && M.peer.tester.findings.some(x => /convert\.test\.js:\d+/.test(x)), 'the full text is in the You panel; file and line in the agent panel')
+  assert.ok(!atRest(P).some(t => /\b(Everything passed|It passed)\b|Codex|REVISE|FINDING|\.md\b/.test(t)), atRest(P).join(' | '))
+  assert.equal(M.noticed.length, 4); assert.deepEqual(apart(M, 1005, false), []); assert.deepEqual(apart(M, 390, true), [])
+})
+
 console.log(`${passed} viewer UI checks passed`)

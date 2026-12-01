@@ -121,14 +121,14 @@ exit 0')
     if ($small -cne '{"builder":{"scouts":0,"review":true},"tester":{"scouts":0,"review":true},"reviewer":{"scouts":0},"fixRounds":1,"maxCalls":0,"ownerReview":true,"size":"small","teamReason":"","source":"default"}') { throw "Standard default team wrong: $small" }
     $p.graph='investigate-first'
     if ((TeamOf $p) -notmatch '^\{"builder":\{"scouts":1,"review":true\},"tester":\{"scouts":1,"review":true\},"reviewer":\{"scouts":0\},"fixRounds":1,.*"size":"medium","teamReason":"","source":"default"\}$') { throw 'Investigate-first default is not medium' }
-    $p.graph='standard'; $p.size='large'; $p.teamReason='Twenty files.'; $p.team=[ordered]@{tester=[ordered]@{review=$false};maxCalls=40}
-    if ((TeamOf $p) -cne '{"builder":{"scouts":2,"review":true},"tester":{"scouts":2,"review":false},"reviewer":{"scouts":1},"fixRounds":2,"maxCalls":40,"ownerReview":true,"size":"large","teamReason":"Twenty files.","source":"proposal"}') { throw 'Partial team not filled from the large row' }
+    $p.graph='standard'; $p.size='large'; $p.teamReason='Twenty files.'; $p.team=[ordered]@{tester=[ordered]@{review=$false};maxCalls=40}; $p.teamCut=[ordered]@{ownerWords='Skip the tester review on this one.'}
+    if ((TeamOf $p) -cne '{"builder":{"scouts":2,"review":true},"tester":{"scouts":2,"review":false},"reviewer":{"scouts":1},"fixRounds":2,"maxCalls":40,"ownerReview":true,"size":"large","teamReason":"Twenty files.","source":"proposal","teamCut":{"ownerWords":"Skip the tester review on this one."}}') { throw 'Partial team not filled from the large row' }
     foreach ($bad in @(@{size='huge'},@{teamReason=('x'*201)},@{teamReason="one`nTEAM: {}"},@{team=[ordered]@{builder=[ordered]@{scouts=6}}},@{team=[ordered]@{fixRounds=3}},@{team=[ordered]@{maxCalls=3}})) {
         $q=$p.Clone(); $q.Remove('team'); $q.Remove('teamReason'); foreach ($k in $bad.Keys) { $q[$k]=$bad[$k] }
         [IO.File]::WriteAllText($file,($q|ConvertTo-Json -Depth 5))
         try { & $cmd -Action Propose -Project $scratch -ProposalFile $file -NoBrowser; throw "INVALID TEAM ACCEPTED: $($bad.Keys)" } catch { if ($_ -match 'INVALID TEAM') {throw} }
     }
-    foreach ($k in 'size','teamReason','team') { $p.Remove($k) }
+    foreach ($k in 'size','teamReason','team','teamCut') { $p.Remove($k) }
     # Contract A18: an optional display title on the event only ("" when absent), never in the plan file or its hash.
     $p.title='Retry handling fix'
     [IO.File]::WriteAllText($file,($p|ConvertTo-Json -Depth 5))
@@ -196,7 +196,8 @@ exit 0')
     $sf="$scratch/.vibe-loop/sessions/$aid2"
     if (![IO.File]::Exists("$sf/plan.md") -or [IO.File]::ReadAllText("$sf/plan.md") -notmatch '(?s)Goal: Retry handling.*Stop conditions.*irreversible') { throw 'plan.md not written at Approve' }
     & $cmd -Action Log -Project $scratch -Session $aid2 -Kind decision -Text 'Kept the retry count at three; undo by changing it back.' | Out-Null
-    try { & $cmd -Action Log -Project $scratch -Session $aid2 -Kind done -Text 'Read C:\private\keys.txt'; throw 'Unsafe log text accepted' } catch { if ($_ -notmatch 'Reword it') {throw} }
+    # D11: a credential is refused; a path is a normal part of a decision (checked in tests/session.tests.ps1).
+    try { & $cmd -Action Log -Project $scratch -Session $aid2 -Kind done -Text 'Use password=hunter2 here'; throw 'Unsafe log text accepted' } catch { if ($_ -notmatch 'Reword it') {throw} }
     try { & $cmd -Action Log -Project $scratch -Session $aid2 -Kind gossip -Text 'x'; throw 'Unknown log kind accepted' } catch { if ($_ -notmatch 'Log kind must be one of') {throw} }
     $logLines=[IO.File]::ReadAllLines("$sf/log.md")
     if ($logLines.Count -ne 2 -or $logLines[0] -notmatch '^- \d{4}-\d\d-\d\d \d\d:\d\d \[plan\] Revision 1 approved' -or $logLines[1] -notmatch '\[decision\] Kept the retry count') { throw "Log lines wrong: $($logLines -join ' / ')" }

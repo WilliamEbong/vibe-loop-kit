@@ -1,0 +1,765 @@
+# Session mode (specs/session-agents/contract.md). Dot-sourced by loop.ps1 after it has read the session's events.
+# Uses loop.ps1's script state: $projectPath, $Session, $dir, $sessionFolder, $history, $latest, $approved, $phase,
+# $utf8, $lock, $kit, Emit, FileText, NodeText, and the parameters ($Node, $Name, $Helper, $State, $Text, ...).
+$SessionReserved = 'reviewer','orchestrator','owner','checks','final-review','intent','planner','you','codex-review','constructor','values','keys','count','item'
+$SessionProtected = '.vibe-loop','.git','.claude','.codex','.agents','.specify'
+$SessionSizeRow = @{small=@(0,0,0,1);medium=@(1,1,0,1);large=@(2,2,1,2);research=@(2,1,2,2)}
+
+function NowUtc { [DateTime]::UtcNow.ToString('o') }
+function JsonOut($value) { $value | ConvertTo-Json -Depth 10 }
+function WriteText([string]$path,[string]$text) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path)); [IO.File]::WriteAllText($path,$text,$utf8) }
+function Has($o,[string]$key) { $o -and $o.PSObject.Properties[$key] }
+
+# One line of safe text that may name paths (D11 screen); throws with the field name.
+function OneLine($value,[string]$field,[int]$max,[switch]$Optional) {
+    if ($null -eq $value -or ($value -is [string] -and !$value.Trim())) { if ($Optional) { return '' }; throw "$field needs text." }
+    if ($value -isnot [string]) { throw "$field must be text." }
+    if ($value -match '[\r\n]') { throw "$field must be one line." }
+    $probe = $value -replace '(?i)\b(tokens?|secrets?|passwords?)\b(?!\s*[:=])','word'
+    if (!(LogText $probe @($projectPath))) { throw "$field holds a secret or credential. Reword it." }
+    $clean = ($value -replace $VibeControl,' ' -replace '\s+',' ').Trim()
+    if ($clean.Length -gt $max) { throw "$field is longer than $max characters." }
+    return $clean
+}
+# A finding keeps its paths (the kit routes on them); a credential in it hides the risky words instead.
+function FindingText([string]$text,[int]$max) { $clean = LogText $text @($projectPath); if (!$clean) { $clean = HideSensitive $text $max }; if ($clean.Length -gt $max) { $clean = $clean.Substring(0,$max) }; $clean }
+function SkillChoices($p) {
+    $sk = $p.skills
+    $need = 'A session-mode proposal needs skills (R23). Add this key to the proposal JSON and propose again: "skills": {"ponytail": "use", "specKit": "skip: <reason>", "graphify": "skip: not installed", "others": ["<installed skill>: use", "<installed skill>: skip: <reason>"]}. Each of ponytail, specKit and graphify is exactly "use" or "skip: <reason>"; a skill not installed on this machine is "skip: not installed"; others may be [].'
+    if ($sk -isnot [Management.Automation.PSCustomObject]) { throw $need }
+    $out = [ordered]@{}
+    foreach ($key in 'ponytail','specKit','graphify') {
+        $value = if (Has $sk $key) { $sk.$key } else { $null }
+        if ($value -isnot [string] -or $value.Trim() -cnotmatch '^(use|skip: \S.*)$') { throw "skills.$key must be `"use`" or `"skip: <reason>`". $need" }
+        $out[$key] = OneLine $value.Trim() "skills.$key" 300
+    }
+    $others = if (Has $sk 'others') { @($sk.others | Where-Object { $null -ne $_ }) } else { $null }
+    if ($null -eq $others -or ((Has $sk 'others') -and $sk.others -isnot [array])) { throw "skills.others must be a list (it may be empty). $need" }
+    $out.others = @(foreach ($o in $others) {
+        if ($o -isnot [string] -or $o.Trim() -cnotmatch '^[^:]+: (use|skip: \S.*)$') { throw "Each skills.others item must be `"<skill>: use`" or `"<skill>: skip: <reason>`": $o" }
+        OneLine $o.Trim() 'skills.others' 300
+    })
+    foreach ($k in $sk.PSObject.Properties.Name) { if ($k -cnotin 'ponytail','specKit','graphify','others') { throw "Unsupported skills key: $k." } }
+    return $out
+}
+function SlugOk([string]$s,[int]$max) { $s -cmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -and $s.Length -le $max }
+
+function RelPath([string]$p,[string]$field) {
+    $segments = @(($p.Trim() -replace '\\','/') -split '/+' | Where-Object { $_ -and $_ -ne '.' })
+    $r = $segments -join '/'
+    if (!$r) { throw "$field may not own the whole project; name folders or files." }
+    if ($r -match '^[a-zA-Z]:' -or ($segments -contains '..') -or $r -match '[*?<>|":]' -or @($segments | Where-Object { $_ -match '^\s|\s$|\.$' }).Count) { throw "$field has an invalid project path: $p" }
+    $top = ($r -split '/')[0]
+    if ($top -in $SessionProtected) { throw "$field may not own $top." }
+    return $r
+}
+function Under([string]$path,[string]$owned) { $a = $path.ToLowerInvariant(); $b = $owned.ToLowerInvariant(); $a -eq $b -or $a.StartsWith("$b/") }
+
+# --- Graphs -----------------------------------------------------------------------------------------------------
+# Validate a graph object and return the normalised form. Paths for empty builder/tester nodes come from checks.json.
+function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
+    if ($g -isnot [Management.Automation.PSCustomObject]) { throw 'The graph must be a JSON object.' }
+    foreach ($prop in $g.PSObject.Properties) { if ($prop.Name -cnotin 'id','label','source','reason','defaultId','nodes','reviewer','gates') { throw "Unsupported graph key: $($prop.Name)." } }
+    if ($g.id -isnot [string] -or !(SlugOk $g.id 40)) { throw 'Graph id must be lower-case words joined by hyphens, at most 40 characters.' }
+    $source = if ($forceSource) { $forceSource } else { "$($g.source)" }
+    if ($source -cnotin 'built-in','catalog','project') { throw 'Graph source must be built-in, catalog or project.' }
+    $out = [ordered]@{id=$g.id;label=(OneLine $g.label 'Graph label' 60);source=$source;reason=(OneLine $g.reason 'Graph reason' 300 -Optional);defaultId="$(if (Has $g 'defaultId') { $g.defaultId })";nodes=@();reviewer=$null;gates=@('checks','reviewer','final-review','intent','owner')}
+    if ($source -eq 'project' -and !$out.reason) { throw 'A project graph needs reason: why no default fitted.' }
+    if ($out.defaultId -and !(SlugOk $out.defaultId 80)) { throw 'Graph defaultId is not a catalog id.' }
+    $nodes = @($g.nodes)
+    if (!(Has $g 'nodes') -or $g.nodes -isnot [array] -or $nodes.Count -lt 1 -or $nodes.Count -gt 8) { throw 'A graph needs 1 to 8 nodes.' }
+    $row = $SessionSizeRow[$size]
+    $ids = @{}
+    foreach ($n in $nodes) {
+        if ($n -isnot [Management.Automation.PSCustomObject]) { throw 'Each node must be an object.' }
+        foreach ($prop in $n.PSObject.Properties) { if ($prop.Name -cnotin 'id','kind','label','job','paths','helpers','review','after') { throw "Unsupported node key: $($prop.Name)." } }
+        if ($n.id -isnot [string] -or !(SlugOk $n.id 30) -or $n.id -in $SessionReserved) { throw "Invalid node id: $($n.id). Use lower-case words joined by hyphens, not a gate name." }
+        if ($ids[$n.id]) { throw "Duplicate node id: $($n.id)." }
+        $ids[$n.id] = $true
+        if ($n.kind -isnot [string] -or !(SlugOk $n.kind 30)) { throw "Node $($n.id) needs a kind (lower-case words joined by hyphens)." }
+        $paths = @(foreach ($p in @($n.paths | Where-Object { $null -ne $_ })) { if ($p -isnot [string]) { throw "Node $($n.id) paths must be text." }; RelPath $p "Node $($n.id)" })
+        if (!$paths.Count -and $n.kind -eq 'builder') { $paths = @($cfg.sourcePaths | ForEach-Object { RelPath $_ 'checks.json sourcePaths' }); if (!$paths.Count) { throw 'The builder owns sourcePaths, but checks.json has none. Set sourcePaths or give the node paths.' } }
+        if (!$paths.Count -and $n.kind -eq 'tester') { $paths = @($cfg.testPaths | ForEach-Object { RelPath $_ 'checks.json testPaths' }); if (!$paths.Count) { throw 'The tester owns testPaths, but checks.json has none. Set testPaths or give the node paths.' } }
+        $helpers = if (Has $n 'helpers') { $n.helpers } else { $null }
+        $default = if ($n.kind -eq 'tester') { $row[1] } else { $row[0] }
+        if ($null -eq $helpers) { $helpers = $default }
+        if (!(($helpers -is [int] -or $helpers -is [long]) -and $helpers -ge 0 -and $helpers -le 5)) { throw "Node $($n.id) helpers must be a whole number from 0 to 5." }
+        # Built-in shapes and catalog drafts are starting points: they never cut below the proposal's size.
+        if ($source -ne 'project') { $helpers = [Math]::Max([int]$helpers,$default) }
+        $review = if (Has $n 'review') { $n.review } else { $true }
+        if ($review -isnot [bool]) { throw "Node $($n.id) review must be true or false." }
+        $after = @($n.after | Where-Object { $null -ne $_ })
+        $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;after=@($after);defaultHelpers=$default}
+    }
+    foreach ($n in $out.nodes) { foreach ($a in $n.after) { if ($a -isnot [string] -or !$ids[$a] -or $a -eq $n.id) { throw "Node $($n.id) follows an unknown node: $a." } } }
+    # No cycles: repeatedly remove nodes whose predecessors are gone.
+    $left = @($out.nodes); $doneIds = @{}
+    while ($left.Count) {
+        $ready = @($left | Where-Object { $n = $_; !@($n.after | Where-Object { !$doneIds[$_] }).Count })
+        if (!$ready.Count) { throw 'The graph has a cycle in its after lists.' }
+        foreach ($n in $ready) { $doneIds[$n.id] = $true }
+        $left = @($left | Where-Object { !$doneIds[$_.id] })
+    }
+    # Agents share the folder: no two nodes may own the same path or one inside another.
+    for ($i = 0; $i -lt $out.nodes.Count; $i++) { for ($j = $i + 1; $j -lt $out.nodes.Count; $j++) {
+        foreach ($a in $out.nodes[$i].paths) { foreach ($b in $out.nodes[$j].paths) {
+            if ((Under $a $b) -or (Under $b $a)) { throw "Nodes $($out.nodes[$i].id) and $($out.nodes[$j].id) both own $a / $b. Give each node its own paths." }
+        } }
+    } }
+    $rv = if (Has $g 'reviewer') { $g.reviewer } else { $null }
+    $rvHelpers = if ($rv -and (Has $rv 'helpers')) { $rv.helpers } else { $row[2] }
+    if (!(($rvHelpers -is [int] -or $rvHelpers -is [long]) -and $rvHelpers -ge 0 -and $rvHelpers -le 5)) { throw 'reviewer.helpers must be a whole number from 0 to 5.' }
+    if ($source -ne 'project') { $rvHelpers = [Math]::Max([int]$rvHelpers,$row[2]) }
+    $rvJob = if ($rv -and (Has $rv 'job')) { OneLine $rv.job 'reviewer.job' 600 } else { 'Judge the proof against the criteria first and the diff second; record a verdict.' }
+    $out.reviewer = [ordered]@{job=$rvJob;helpers=[int]$rvHelpers;defaultHelpers=$row[2]}
+    return $out
+}
+function GraphFolder { Join-Path $projectPath '.vibe-loop\graphs' }
+# Resolve a proposal's graph name to its raw object and, for a project graph, its file hash.
+function ResolveGraph([string]$name) {
+    if ($name -in 'standard','investigate-first' -or $name -like 'catalog:*') {
+        $id = $name -replace '^catalog:',''
+        if (!(SlugOk $id 80)) { throw "Unknown graph: $name." }
+        $json = NodeText (Join-Path $kit 'defaults\catalog.cjs') @('graph',$id)
+        return @{graph=($json | ConvertFrom-Json);hash='';file=''}
+    }
+    if (!(SlugOk $name 40)) { throw "Unknown graph: $name. Use standard, investigate-first, catalog:<id> or a saved project graph id." }
+    $file = Join-Path (GraphFolder) "$name.json"
+    if (![IO.File]::Exists($file)) { throw "No saved project graph $name. Save it first with -Action SaveGraph." }
+    return @{graph=((FileText $file) | ConvertFrom-Json);hash=(Get-FileHash -LiteralPath $file).Hash;file=$file}
+}
+function SaveGraphAction([string]$graphFile) {
+    $raw = (FileText (Resolve-Path -LiteralPath $graphFile).Path) | ConvertFrom-Json
+    $cfg = (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json
+    $norm = NormalizeGraph $raw $cfg 'small' 'project'
+    if ($norm.id -in 'standard','investigate-first') { throw "$($norm.id) is a built-in graph. Give the custom graph its own id." }
+    $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $said = (& $node (Join-Path $kit 'defaults\catalog.cjs') show $norm.id 2>&1 | Out-String); $isCatalog = $LASTEXITCODE -eq 0 } finally { $ErrorActionPreference = $saved }
+    if (!$isCatalog -and $said -notmatch 'Use list \[pack\]') { throw "The catalog could not be checked, so the graph was not saved: $(($said.Trim() -split '\r?\n')[0])" }
+    if ($isCatalog) { throw "$($norm.id) is a catalog default. Give the custom graph its own id." }
+    $save = [ordered]@{id=$norm.id;label=$norm.label;source='project';reason=$norm.reason;defaultId=$norm.defaultId;nodes=@($raw.nodes);reviewer=$(if (Has $raw 'reviewer') { $raw.reviewer } else { $null })}
+    if (!$save.reviewer) { $save.Remove('reviewer') }
+    $file = Join-Path (GraphFolder) "$($norm.id).json"
+    WriteText $file (JsonOut $save)
+    return $file
+}
+
+# Team cut (D10): a node below its size default, a review turned off, or fewer reviewer helpers.
+function TeamCuts($graph) {
+    $cuts = @()
+    foreach ($n in $graph.nodes) {
+        if ($n.helpers -lt $n.defaultHelpers) { $cuts += "$($n.id) helpers $($n.helpers) of $($n.defaultHelpers)" }
+        if (!$n.review) { $cuts += "$($n.id) review off" }
+    }
+    if ($graph.reviewer.helpers -lt $graph.reviewer.defaultHelpers) { $cuts += "reviewer helpers $($graph.reviewer.helpers) of $($graph.reviewer.defaultHelpers)" }
+    return $cuts
+}
+
+# --- State from the records -------------------------------------------------------------------------------------
+function SinceApproval {
+    if (!$approved) { return @() }
+    $at = -1; for ($i = 0; $i -lt @($history).Count; $i++) { $e = @($history)[$i]; if ($e.kind -eq 'approved' -and [int]$e.revision -eq [int]$approved.revision) { $at = $i } }
+    $out = @(); foreach ($e in @($history | Select-Object -Skip ($at + 1))) { if ($e.kind -eq 'approved') { break }; $out += $e }
+    return $out
+}
+# The graph and team the run executes are the ones bound into plan-<n>.txt (planHash), not the event's copy.
+function BoundLine([string]$name) {
+    $plan = Join-Path $dir "plan-$([int]$approved.revision).txt"
+    if ((Get-FileHash -LiteralPath $plan).Hash -ne (ApprovedProposal).planHash) { throw 'The approved plan file changed. Propose again.' }
+    $line = @(Get-Content -LiteralPath (Join-Path $dir "plan-$([int]$approved.revision).txt") -Encoding UTF8 | Where-Object { $_ -like "${name}: *" } | Select-Object -First 1)
+    if (!$line.Count) { throw "The approved plan has no $name line." }
+    return ($line[0].Substring($name.Length + 2) | ConvertFrom-Json)
+}
+function ApprovedProposal { $history | Where-Object { $_.kind -eq 'proposal' -and [int]$_.revision -eq [int]$approved.revision } | Select-Object -Last 1 }
+function ParseUtc($s) { if ($s) { try { return [DateTime]::Parse($s,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { } }; return [DateTime]::MinValue }
+# The confirmed checks as they were at Approve (kept outside the project, so an agent cannot swap them).
+function BoundChecks { $f = Join-Path $dir "checks-r$([int]$approved.revision).json"; if (![IO.File]::Exists($f)) { throw 'The checks bound at Approve are missing. Propose again.' }; $list = (FileText $f) | ConvertFrom-Json; @($list | ForEach-Object { $_ }) }
+function SessionCfg { (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json }
+function StallSeconds($cfg) { 60 * $(if (Has $cfg 'stallMinutes') { [double]$cfg.stallMinutes } else { 10 }) }
+
+function View {
+    $prop = ApprovedProposal
+    $g = BoundLine 'GRAPH'
+    $v = [ordered]@{revision=[int]$approved.revision;graph=$g;team=(BoundLine 'TEAM');round=1;nodes=[ordered]@{};gates=@{};gateFiles=@{};gateFindings=@{};end=$null;proposal=$prop}
+    $specs = @($g.nodes) + @([pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()})
+    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0} }
+    # A registration in an earlier revision of this graph session still names the node's session (fix rounds and
+    # later revisions go back to the same session).
+    foreach ($e in $history) {
+        if ($e.kind -eq 'node' -and $e.registered -and $v.nodes.Contains("$($e.node)")) { $n = $v.nodes["$($e.node)"]; $n.session = $e.session; $n.hostId = "$($e.hostId)"; $n.claudeId = "$($e.claudeSessionId)"; $n.transcript = "$($e.transcript)" }
+    }
+    foreach ($e in (SinceApproval)) {
+        if ($e.round -and [int]$e.round -gt $v.round -and $e.kind -in 'node','gate') { $v.round = [int]$e.round }
+        $n = if ($e.node -and $v.nodes.Contains("$($e.node)")) { $v.nodes["$($e.node)"] } else { $null }
+        switch ($e.kind) {
+            'node' { if ([int]$e.round -lt $n.round) { continue }; if ($e.briefed) { $n.briefed = $true }; if ($e.go) { $n.go = $true; $n.goRound = [int]$e.round }; $n.state = $e.state; $n.sent = [bool]$e.sent; $n.round = [int]$e.round; if ($e.file) { $n.file = $e.file }; if ($e.state -ne 'stalled') { $n.lastUtc = ParseUtc $e.utc }; if ($e.registered) { $n.regUtc = ParseUtc $e.utc } }
+            'helper' { $n.helpers += $e; $n.lastUtc = ParseUtc $e.utc }
+            'review' { if ($n) { $n.reviews += $e; $n.lastUtc = ParseUtc $e.utc } }
+            'stalled' { if ($n) { $n.stalls += $e } }
+            'gate' {
+                if ($e.state -in 'fail','blocked') { $v.gateFindings["$($e.gate)/$($e.round)"] = @($e.findings) }
+                # A gate left 'running' by a process that is gone (a host tool timeout) counts as not started.
+                $st = $e.state
+                if ($st -eq 'running' -and !($e.pid -and (Get-Process -Id ([int]$e.pid) -ErrorAction SilentlyContinue))) {
+                    $st = $null
+                    if ($e.gate -eq 'final-review' -and $e.file -and [IO.File]::Exists($e.file)) { $saved = (FileText $e.file) | ConvertFrom-Json; if ($saved.state -eq 'revise') { $st = 'fail'; $v.gateFindings["final-review/$($e.round)"] = @($saved.findings) } }
+                }
+                $v.gates["$($e.gate)/$($e.round)"] = $st; if ($e.file) { $v.gateFiles["$($e.gate)/$($e.round)"] = $e.file }
+            }
+            'end' { $v.end = $e }
+        }
+    }
+    return $v
+}
+function NodeOf($v,[string]$id) { if (!$id -or !$v.nodes.Contains($id)) { throw "Unknown node: $id. Nodes: $(@($v.nodes.Keys) -join ', ')." }; $v.nodes[$id] }
+function WorkNodes($v) { @($v.nodes.Values | Where-Object { $_.spec.id -ne 'reviewer' }) }
+function RevFolder { Join-Path $sessionFolder "r$([int]$approved.revision)" }
+function Brief([string]$id) { Join-Path (RevFolder) "briefs\$id.md" }
+function ReportFile([string]$id) { Join-Path (RevFolder) "reports\$id.md" }
+function BaselineDir { Join-Path $dir "baseline-r$([int]$approved.revision)" }
+function Q([string]$text) { "'" + $text.Replace("'","''") + "'" }
+function KitLine([string]$action,[string]$rest) { "& $(Q "$kit\loop.ps1") -Action $action -Project $(Q $projectPath) -Engine $Engine -Session $Session$(if ($rest) { " $rest" })" }
+function SessionName($v,$spec) { $t = "VL $($v.graph.label): $($spec.label)"; if ($t.Length -gt 60) { $t = $t.Substring(0,60).TrimEnd() }; $t }
+function NodeEvent($v,$n,[string]$state,[string]$text,$extra=@{}) {
+    $e = [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state=$state;session=$n.session;hostId=$n.hostId;round=$v.round;text=$text;utc=(NowUtc)}
+    foreach ($k in $extra.Keys) { $e[$k] = $extra[$k] }
+    Emit $e
+}
+function Log2([string]$kind,[string]$text) { if ($NoEmit) { return } $clean = AddLogLine $sessionFolder $kind $text @($projectPath,$Session); if ($clean) { Emit ([ordered]@{kind='log';entry=$kind;text=$clean}) } }
+
+# --- Files: baseline, diffs, snapshots ---------------------------------------------------------------------------
+function FilesUnder([string]$root,[string[]]$rels) {
+    $found = @{}
+    foreach ($r in $rels) {
+        $full = Join-Path $root ($r -replace '/','\')
+        $linked = $false
+        for ($at = $full; $at -and $at.Length -gt $root.TrimEnd('\').Length; $at = [IO.Path]::GetDirectoryName($at)) { $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue; if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $linked = $true } }
+        if ($linked) { continue }
+        if ([IO.File]::Exists($full)) { $found[$r] = $full }
+        elseif ([IO.Directory]::Exists($full) -and !((Get-Item -LiteralPath $full -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            $stack = New-Object Collections.Generic.Stack[string]; $stack.Push($full)
+            while ($stack.Count) {
+                $d = $stack.Pop()
+                foreach ($f in [IO.Directory]::GetFiles($d)) { if (!((Get-Item -LiteralPath $f -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { $found[($f.Substring($root.TrimEnd('\').Length + 1) -replace '\\','/')] = $f } }
+                foreach ($sub in [IO.Directory]::GetDirectories($d)) {
+                    if ([IO.Path]::GetFileName($sub) -in 'node_modules','.git' -or ((Get-Item -LiteralPath $sub -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                    $stack.Push($sub)
+                }
+            }
+        }
+    }
+    return $found
+}
+function CopySnapshot([string[]]$rels,[string]$target) {
+    foreach ($kv in (FilesUnder $projectPath $rels).GetEnumerator()) {
+        $to = Join-Path $target ($kv.Key -replace '/','\')
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
+        [IO.File]::Copy($kv.Value,$to,$true)
+    }
+    WriteText (Join-Path $target '.paths.json') (JsonOut @($rels))
+}
+function AllPaths($graph) { @($graph.nodes | ForEach-Object { $_.paths }) | Sort-Object -Unique }
+function DiffOf([string[]]$rels,[int]$max=150000) { (DiffChunks $rels $max) -join "`n" }
+# A list of chunks of at most $max characters, split between files (a larger file's diff is split in parts).
+function DiffChunks([string[]]$rels,[int]$max=150000) {
+    $base = BaselineDir
+    $old = FilesUnder $base $rels; $new = FilesUnder $projectPath $rels
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $parts = New-Object Collections.Generic.List[string]
+    foreach ($rel in (@($old.Keys) + @($new.Keys) | Sort-Object -Unique)) {
+        $a = $old[$rel]; $b = $new[$rel]
+        if ($a -and $b -and (Get-FileHash -LiteralPath $a).Hash -eq (Get-FileHash -LiteralPath $b).Hash) { continue }
+        if ($git -and $a -and $b) {
+            $d = & $git.Source -c core.autocrlf=false diff --no-index --no-color -- $a $b 2>$null | Out-String
+            $global:LASTEXITCODE = 0
+            $d = $d.Replace(($a -replace '\\','/'),"a/$rel").Replace(($b -replace '\\','/'),"b/$rel")
+            $parts.Add("=== $rel (changed)`n$d")
+        } elseif ($b) {
+            $size = (Get-Item -LiteralPath $b).Length
+            $head = [IO.File]::ReadAllBytes($b) | Select-Object -First 8000
+            if ($head -contains 0) { $parts.Add("=== $rel ($(if ($a) { 'changed' } else { 'new' }), binary file of $size bytes: not reviewed as text; judge it from its name, size and the agent's report)") }
+            else { $parts.Add("=== $rel ($(if ($a) { 'changed' } else { 'new' }))`n$([IO.File]::ReadAllText($b))") }
+        }
+        else { $parts.Add("=== $rel (deleted)") }
+    }
+    if (!$parts.Count) { return @('(no changes in these paths)') }
+    $chunks = @(); $cur = ''
+    foreach ($p in $parts) {
+        $pieces = @(); for ($i = 0; $i -lt $p.Length; $i += $max) { $pieces += $p.Substring($i,[Math]::Min($max,$p.Length - $i)) }
+        foreach ($piece in $pieces) {
+            if ($cur -and ($cur.Length + $piece.Length + 1) -gt $max) { $chunks += $cur; $cur = '' }
+            $cur = if ($cur) { "$cur`n$piece" } else { $piece }
+        }
+    }
+    if ($cur) { $chunks += $cur }
+    return $chunks
+}
+# One Codex review per chunk; every chunk must pass. The record keeps every chunk's process evidence.
+function KitCodexChunked([string]$head,[string[]]$chunks,[string]$tail,[string]$recordBase) {
+    $all = [ordered]@{state='pass';reason='';verdict='PASS';findings=@();bans=@();tests=@();notes=@();process=$null;processes=@()}
+    for ($i = 0; $i -lt $chunks.Count; $i++) {
+        $part = if ($chunks.Count -gt 1) { "This is part $($i + 1) of $($chunks.Count) of the changes; the other parts are reviewed separately.`n" } else { '' }
+        $rec = KitCodex "$head`n$part$($chunks[$i])`n$tail" $(if ($chunks.Count -gt 1) { "$recordBase-part$($i + 1)" } else { $recordBase })
+        if ($rec.process) { $all.processes += @($rec.processes | Where-Object { $_ }); if (!@($rec.processes).Count) { $all.processes += $rec.process }; $all.process = $rec.process }
+        $all.findings += @($rec.findings); $all.bans += @($rec.bans); $all.tests += @($rec.tests); $all.notes += @($rec.notes)
+        if ($rec.state -eq 'revise') { $all.state = 'revise'; $all.verdict = 'REVISE' }
+        elseif ($rec.state -eq 'unavailable' -and $all.state -ne 'revise') { $all.state = 'unavailable'; $all.reason = $rec.reason }
+    }
+    return $all
+}
+
+# --- Codex, run by the kit (D2, D6) ------------------------------------------------------------------------------
+function QuoteArgument([string]$s) { '"' + (($s -replace '(\\*)"','$1$1\"') -replace '(\\+)$','$1$1') + '"' }
+function FindCodexCli {
+    $native = Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($native) { return @{exe=$native.Source;prefix=@()} }
+    $shim = Get-Command codex.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$shim) { return $null }
+    $entry = Join-Path (Split-Path $shim.Source) 'node_modules\@openai\codex\bin\codex.js'
+    if (![IO.File]::Exists($entry)) { return $null }
+    return @{exe=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source;prefix=@($entry)}
+}
+# Run one process with stdin text and a time limit; returns exit, output and process evidence.
+function RunProcess([string]$exe,[string[]]$argv,[string]$stdin,[int]$seconds,[string]$cwd=$projectPath) {
+    $psi = New-Object Diagnostics.ProcessStartInfo $exe
+    $psi.Arguments = (@($argv) | ForEach-Object { QuoteArgument $_ }) -join ' '
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirectory = $cwd
+    $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8
+    $start = NowUtc
+    $p = [Diagnostics.Process]::Start($psi)
+    $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
+    try { $bytes = $utf8.GetBytes("$stdin"); $p.StandardInput.BaseStream.Write($bytes,0,$bytes.Length); $p.StandardInput.Close() } catch { }
+    $timedOut = !$p.WaitForExit($seconds * 1000)
+    if ($timedOut) { & taskkill.exe /T /F /PID $p.Id 2>$null | Out-Null; [void]$p.WaitForExit(5000) }
+    $p.WaitForExit()
+    return [ordered]@{exe=$exe;args=@($argv);pid=$p.Id;startUtc=$start;endUtc=(NowUtc);exit=$(if ($timedOut) { $null } else { $p.ExitCode });timedOut=$timedOut;stdout=$so.Result;stderr=$se.Result}
+}
+function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
+    $rec = [ordered]@{state='unavailable';reason='';verdict='';findings=@();bans=@();tests=@();notes=@();process=$null}
+    if ($env:VIBE_LOOP_CODEX_REVIEW -eq 'off') { $rec.reason = 'turned off by VIBE_LOOP_CODEX_REVIEW=off'; return $rec }
+    $cli = FindCodexCli
+    if (!$cli) { $rec.reason = 'codex CLI not found'; return $rec }
+    $out = "$recordBase.md"
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
+    $argv = @($cli.prefix) + @('exec','--ephemeral','--disable','shell_tool','--disable','unified_exec','--ignore-user-config','--skip-git-repo-check','-s','read-only','-C',$projectPath,'-o',$out,'-')
+    $minutes = [double]((SessionCfg).minutesPerCall); if ($minutes -le 0) { $minutes = 15 }
+    $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60))
+    $text = if ([IO.File]::Exists($out)) { [IO.File]::ReadAllText($out,$utf8).Trim() } else { '' }
+    $rec.process = [ordered]@{exe=$r.exe;args=$r.args;pid=$r.pid;startUtc=$r.startUtc;endUtc=$r.endUtc;exit=$r.exit;outFile=$out;outSha256=$(if ([IO.File]::Exists($out)) { (Get-FileHash -LiteralPath $out).Hash } else { '' })}
+    if ($r.timedOut) { $rec.reason = "codex did not finish in $minutes minutes"; return $rec }
+    if ($r.exit -ne 0) { $rec.reason = "codex exited $($r.exit)"; return $rec }
+    $lines = @($text -split '\r?\n' | ForEach-Object { $_.TrimEnd() } | Where-Object { $_.Trim() })
+    if (@($lines | Where-Object { $_ -cmatch '^VERDICT: ' }).Count -ne 1 -or !$lines.Count -or $lines[-1] -cnotmatch '^VERDICT: (PASS|REVISE)$') { $rec.reason = 'codex returned no single last VERDICT line'; return $rec }
+    $rec.verdict = $Matches[1]
+    $rec.findings = @($lines | Where-Object { $_ -cmatch '^(FINDING|CLAIM): \S' } | ForEach-Object { FindingText ($_ -creplace '^FINDING:\s*','') 400 })
+    $rec.notes = @($lines | Where-Object { $_ -cmatch '^NOTE: \S' } | ForEach-Object { FindingText ($_ -creplace '^NOTE:\s*','') 300 })
+    $rec.tests = @($lines | Where-Object { $_ -cmatch '^TEST: \S' } | ForEach-Object { FindingText ($_ -creplace '^TEST:\s*','') 300 })
+    $rec.bans = @($lines | Where-Object { $_ -cmatch '^BAN: (.+?) :: (.+)$' } | ForEach-Object { $null = $_ -cmatch '^BAN: (.+?) :: (.+)$'; [ordered]@{pattern=$Matches[1].Trim();message=$Matches[2].Trim()} })
+    # REVISE with no FINDING line: ask once more, with a short repair prompt. A second REVISE without a FINDING is a
+    # pass with notes when it has notes, otherwise unavailable (held for the owner).
+    if (!$rec.findings.Count -and $rec.verdict -eq 'REVISE') {
+        if (!$Repair) {
+            $again = KitCodex ($prompt + "`n`nYour answer said VERDICT: REVISE but gave no FINDING line. Give each blocking problem as a FINDING line tied to a numbered criterion, or end with VERDICT: PASS.") "$recordBase-repair" -Repair
+            $again.processes = @($rec.process) + @($again.process | Where-Object { $_ })
+            $again.notes = @(@($rec.notes) + @($again.notes) | Select-Object -Unique)
+            return $again
+        }
+        if ($rec.notes.Count) { $rec.state = 'pass'; $rec.reason = 'pass with notes: REVISE twice without a FINDING line' } else { $rec.state = 'unavailable'; $rec.reason = 'codex said REVISE twice without a FINDING line' }
+        return $rec
+    }
+    if ($rec.findings.Count) { $rec.state = 'revise' } else { $rec.state = 'pass' }
+    $rec.processes = @($rec.process)
+    return $rec
+}
+function NodeHashes($v) { $h = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $h[$n.spec.id] = WorkHash $n }; $h }
+function ChangedNodes($v,$was,$now) { @(WorkNodes $v | Where-Object { "$($was.($_.spec.id))" -ne "$($now[$_.spec.id])" }) }
+function GapNoteText {
+    $gapFile = Join-Path $projectPath '.vibe-loop\review-gaps.md'
+    if (![IO.File]::Exists($gapFile)) { return '' }
+    $rows = @([IO.File]::ReadAllLines($gapFile,$utf8) | Where-Object { $_ -match '^\|\s*R-\d+\s*\|' } | Select-Object -Last 5)
+    if (!$rows.Count) { return '' }
+    $items = foreach ($row in $rows) { $c = $row -split '\|'; "$(LessonText $c[2].Trim() 'a miss' 60) (passed by $(LessonText $c[3].Trim() 'earlier gates' 80)): $(LessonText $c[4].Trim() 'text withheld')" }
+    return "`nEarlier gates in this project let these problems through; look for misses like them: $($items -join '; ')."
+}
+$ReviewProtocol = 'Raise FINDING only for something that breaks a numbered acceptance criterion, the request of this round (the findings it was reopened for), or the agent''s own paths. Report any other behaviour change or edge case the criteria do not ask about as "NOTE: <text>"; notes are reported to the owner and are never sent back as work. Never ask to remove or weaken an existing test. Report each problem as "FINDING: <project-relative path>:<line> - <problem, the criterion it breaks, and proof>". Report a pattern agents must never write as "BAN: <regular expression> :: <message>". Report a test that would have caught a problem as "TEST: <what the test checks>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+
+# --- Learning (D8): same files and formats as the runner ----------------------------------------------------------
+function WithLearnLock([scriptblock]$body) {
+    $path = Join-Path $projectPath '.vibe-loop\learn.lock'
+    for ($try = 0; ; $try++) { try { $h = [IO.File]::Open($path,'OpenOrCreate','ReadWrite','None'); break } catch [IO.IOException] { if ($try -ge 240) { throw 'The learning files stayed busy for a minute.' }; Start-Sleep -Milliseconds 250 } }
+    try { & $body } finally { $h.Dispose() }
+}
+function AddGapRow([string]$category,[string]$finding,$passed,[string]$caughtBy) { WithLearnLock { AddGapRowLocked $category $finding $passed $caughtBy } }
+function AddGapRowLocked([string]$category,[string]$finding,$passed,[string]$caughtBy) {
+    $gapFile = Join-Path $projectPath '.vibe-loop\review-gaps.md'
+    $body = if ([IO.File]::Exists($gapFile)) { [IO.File]::ReadAllText($gapFile,$utf8) } else { "| ID | Missed | Passed by | Finding | When | Caught by |`r`n|---|---|---|---|---|---|`r`n" }
+    $rows = @($body -split '\r?\n' | Where-Object { $_ -match '^\|\s*R-\d+\s*\|' })
+    $next = [int](1 + (@($rows | ForEach-Object { [int]([regex]::Match($_,'R-(\d+)').Groups[1].Value) }) + 0 | Measure-Object -Maximum).Maximum)
+    $category = LessonText $category 'uncategorised' 60
+    $said = LessonText $finding 'A problem the earlier gates passed.'
+    $gates = (@($passed) | ForEach-Object { LessonText $_ '' 40 }) -join ', '
+    $id = 'R-{0:D3}' -f $next
+    $rows = @($rows | Select-Object -Last 19) + "| $id | $category | $gates | $said | $([DateTime]::UtcNow.ToString('yyyy-MM-dd')) | $caughtBy |"
+    $header = @($body -split '\r?\n' | Where-Object { $_ -and $_ -notmatch '^\|\s*R-\d+\s*\|' })
+    WriteText $gapFile (((@($header) + $rows) -join "`r`n") + "`r`n")
+    Emit ([ordered]@{kind='gap';id=$id;category=$category;passed=@($passed);caughtBy=$caughtBy;text=$said;utc=(NowUtc)})
+}
+function LearnedItems { $f = Join-Path $projectPath '.vibe-loop\learned.json'; if ([IO.File]::Exists($f)) { @(((FileText $f) | ConvertFrom-Json).items | Where-Object { $_ }) } else { @() } }
+function NextId($items,[string]$prefix) { $high = (@($items | ForEach-Object { if ($_.id -match "^$prefix-(\d+)$") { [int]$Matches[1] } }) + 0 | Measure-Object -Maximum).Maximum; '{0}-{1:D3}' -f $prefix,([int]$high + 1) }
+function RecordLearnedItem($item) {
+    if ($item.type -eq 'test') { WithLearnLock { $item.id = NextId @(LearnedItems) 'T'; RecordLearnedLocked $item }; return }
+    RecordLearnedLocked $item
+}
+function RecordLearnedLocked($item) {
+    $items = @(LearnedItems) + $item
+    WriteText (Join-Path $projectPath '.vibe-loop\learned.json') ([ordered]@{items=@($items)} | ConvertTo-Json -Depth 8)
+    Emit ([ordered]@{kind='learned';id=$item.id;type=$item.type;state=$item.state;text=$item.text;proof=$item.proof;finding=$item.finding;caughtBy=$item.caughtBy;utc=(NowUtc)})
+}
+function BanHits([string]$pattern,[string[]]$rels,[string]$root=$projectPath) {
+    $rx = New-Object Text.RegularExpressions.Regex($pattern,[Text.RegularExpressions.RegexOptions]::Multiline,[TimeSpan]::FromSeconds(1))
+    $hits = @()
+    foreach ($kv in ((FilesUnder $root $rels).GetEnumerator() | Sort-Object Key)) {
+        $n = 0
+        foreach ($line in ([IO.File]::ReadAllText($kv.Value) -split '\r?\n')) { $n++; if ($rx.IsMatch($line)) { $hits += "$($kv.Key):$n" } }
+    }
+    return $hits
+}
+# A BAN idea from a review is proven when it matched the reviewed text and matches nothing in scope now.
+function ProveBans($candidates,[string[]]$rels,[string]$caughtBy) { WithLearnLock { ProveBansLocked $candidates $rels $caughtBy } }
+function ProveBansLocked($candidates,[string[]]$rels,[string]$caughtBy) {
+    foreach ($b in @($candidates)) {
+        $items = @(LearnedItems)
+        $known = @($items | Where-Object { $_.type -eq 'ban' -and $_.pattern -ceq $b.pattern } | Select-Object -Last 1)
+        if ($known.Count) {
+            $hitsNow = @(); try { $hitsNow = @(BanHits $b.pattern $rels) } catch { continue }
+            if ($known[0].state -eq 'proposed' -and $known[0].matchedBefore -and !$hitsNow.Count) {
+                $bansFile = Join-Path $projectPath '.vibe-loop\bans.json'
+                $raw = (FileText $bansFile) | ConvertFrom-Json
+                foreach ($ban in @($raw.bans)) { if ($ban.id -ceq $known[0].id) { $ban.state = 'on'; $ban.proof = [ordered]@{before="matched $($known[0].matchedBefore) when the review found it";after='matches no line in scope after the fix'} } }
+                WriteText $bansFile ($raw | ConvertTo-Json -Depth 6)
+                $all = @(LearnedItems); foreach ($it in $all) { if ($it.id -ceq $known[0].id) { $it.state = 'adopted' } }
+                WriteText (Join-Path $projectPath '.vibe-loop\learned.json') ([ordered]@{items=@($all)} | ConvertTo-Json -Depth 8)
+                Emit ([ordered]@{kind='learned';id=$known[0].id;type='ban';state='adopted';text=$known[0].text;proof=[ordered]@{before="matched $($known[0].matchedBefore)";after='matches nothing now'};caughtBy=$caughtBy;utc=(NowUtc)})
+            }
+            continue
+        }
+        $id = NextId $items 'B'
+        if (!(SafeCommandText $b.pattern)) { RecordLearnedItem ([ordered]@{id=$id;type='ban';state='note-only';text='A suggested ban held a credential or link and was not kept.';proof=$null;finding='';caughtBy=$caughtBy}); continue }
+        try { $now = @(BanHits $b.pattern $rels) } catch { RecordLearnedItem ([ordered]@{id=$id;type='ban';state='note-only';text="The suggested ban is not a usable pattern: $(LessonText $b.message 'no message')";proof=$null;finding='';caughtBy=$caughtBy}); continue }
+        $entry = [ordered]@{id=$id;pattern=$b.pattern;paths=@($rels);message=(LessonText $b.message 'A banned pattern.' 200);fix='Write it the way the fix did.';state='proposed';source='learned';proof=$null}
+        if ($b.matchedBefore -and !$now.Count) { $entry.state = 'on'; $entry.proof = [ordered]@{before="matched $($b.matchedBefore) when the review found it";after='matches no line in scope after the fix'} }
+        $bansFile = Join-Path $projectPath '.vibe-loop\bans.json'
+        $raw = if ([IO.File]::Exists($bansFile)) { (FileText $bansFile) | ConvertFrom-Json } else { [pscustomobject]@{bans=@()} }
+        $raw.bans = @($raw.bans | Where-Object { $_ }) + $entry
+        WriteText $bansFile ($raw | ConvertTo-Json -Depth 6)
+        RecordLearnedItem ([ordered]@{id=$id;type='ban';state=$(if ($entry.state -eq 'on') { 'adopted' } else { 'proposed' });matchedBefore=$b.matchedBefore;pattern=$b.pattern;text="Ban: $($entry.message)";proof=$entry.proof;finding='';caughtBy=$caughtBy})
+    }
+}
+function ActiveBans {
+    $list = @()
+    $f = Join-Path $projectPath '.vibe-loop\bans.json'
+    if ([IO.File]::Exists($f)) { $list += @(((FileText $f) | ConvertFrom-Json).bans | Where-Object { $_ -and $_.state -eq 'on' }) }
+    $vibeHome = if ($env:VIBE_LOOP_HOME) { $env:VIBE_LOOP_HOME } else { Join-Path $HOME '.vibe-loop' }
+    $g = Join-Path $vibeHome 'bans.json'
+    if ([IO.File]::Exists($g)) { try { $list += @(((FileText $g) | ConvertFrom-Json).bans | Where-Object { $_ -and $_.state -eq 'on' }) } catch { } }
+    return $list
+}
+function RunOneCheck($check,[string]$root=$projectPath) {
+    $name = [string]$check.exe; $argv = @($check.args)
+    if ($name -eq 'npm') {
+        $shim = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+        $name = 'node.exe'; $argv = @((Join-Path (Split-Path $shim) 'node_modules\npm\bin\npm-cli.js')) + $argv
+    }
+    $exe = (Get-Command $name -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $minutes = [double]((SessionCfg).minutesPerCall); if ($minutes -le 0) { $minutes = 15 }
+    return (RunProcess $exe $argv '' ([int]($minutes * 60)) $root)
+}
+# Learned test (NodeDone -Test): fails on a copy of the project with the node's files as they were when the finding
+# was raised, passes in the project. The live project is never touched by the proof.
+function ProveTest($v,$n,[string]$testRel) {
+    $cfg = SessionCfg
+    $rel = RelPath $testRel 'Test'
+    if (!@($cfg.testPaths | Where-Object { Under $rel (RelPath $_ 'testPaths') }).Count) { throw "The test $rel is not inside checks.json testPaths." }
+    if (![IO.File]::Exists((Join-Path $projectPath ($rel -replace '/','\')))) { throw "The test $rel does not exist." }
+    if ([IO.File]::Exists((Join-Path (BaselineDir) ($rel -replace '/','\')))) { throw "The test $rel existed before this run; name a test you added for the finding." }
+    $prefix = @(Get-ChildItem -LiteralPath (Join-Path $dir "prefix-r$($v.revision)") -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$($n.spec.id)-*" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1)
+    $items = @(LearnedItems); $id = NextId $items 'T'
+    $finding = LessonText "$(@($n.reviews | Where-Object { $_.state -in 'revise','held' } | Select-Object -Last 1).findings | Select-Object -First 1)" ''
+    if (!$prefix.Count) { RecordLearnedItem ([ordered]@{id=$id;type='test';state='note-only';path=$rel;text="No finding was raised for $($n.spec.id) in this run, so $rel stays an ordinary test.";proof=$null;finding='';caughtBy="$($n.spec.id)-review"}); return "Test $rel kept as an ordinary test (no finding to prove it against)." }
+    $copy = Join-Path ([IO.Path]::GetTempPath()) ('vibe-proof-' + [guid]::NewGuid().ToString('N'))
+    try {
+        & robocopy.exe $projectPath $copy /E /XD .git node_modules .vibe-loop /NFL /NDL /NJH /NJS /NP | Out-Null
+        if (Test-Path -LiteralPath (Join-Path $projectPath 'node_modules')) { [void](New-Item -ItemType Junction -Path (Join-Path $copy 'node_modules') -Value (Join-Path $projectPath 'node_modules')) }
+        $snap = $prefix[0].FullName
+        $relList = (FileText (Join-Path $snap '.paths.json')) | ConvertFrom-Json
+        $rels = @($relList | ForEach-Object { $_ })
+        foreach ($kv in (FilesUnder $copy $rels).GetEnumerator()) { if ($kv.Key -ne $rel) { [IO.File]::Delete($kv.Value) } }
+        foreach ($kv in (FilesUnder $snap $rels).GetEnumerator()) { if ($kv.Key -ne $rel) { $to = Join-Path $copy ($kv.Key -replace '/','\'); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [IO.File]::Copy($kv.Value,$to,$true) } }
+        $with = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $copy; if ($r.exit -ne 0) { $c.id } })
+        [IO.File]::Delete((Join-Path $copy ($rel -replace '/','\')))
+        $without = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $copy; if ($r.exit -ne 0) { $c.id } })
+        $before = @($with | Where-Object { $_ -notin $without })
+        $after = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $projectPath; if ($r.exit -ne 0) { $c.id } })
+    } finally {
+        # Unlink the node_modules junction first, so the recursive delete can never reach the project's own folder.
+        $junction = Join-Path $copy 'node_modules'
+        if ((Test-Path -LiteralPath $junction) -and ((Get-Item -LiteralPath $junction -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($junction) }
+        if (Test-Path -LiteralPath $junction) { throw "Could not unlink $junction; remove $copy by hand." }
+        Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    if ($before.Count -and !$after.Count) {
+        RecordLearnedItem ([ordered]@{id=$id;type='test';state='adopted';path=$rel;checks=@($before);text="Test $rel, run by check $($before -join ', '), enforces: $(if ($finding) { $finding } else { 'the reviewed fix' })";proof=[ordered]@{before="check $($before -join ', ') failed on the code before the fix with this test";after='all confirmed checks pass with the fix'};finding=$finding;caughtBy="$($n.spec.id)-review"})
+        return "Learned test $id adopted: $rel fails before the fix and passes after it."
+    }
+    RecordLearnedItem ([ordered]@{id=$id;type='test';state='note-only';path=$rel;text="The test $rel did not fail on the code before the fix (or a check fails now), so it stays an ordinary test.";proof=$null;finding=$finding;caughtBy="$($n.spec.id)-review"})
+    return "Test $rel did not prove itself (failed before: $(if ($before.Count) { $before -join ', ' } else { 'none' }); failing now: $(if ($after.Count) { $after -join ', ' } else { 'none' })); kept as an ordinary test."
+}
+
+# --- Findings go back to the node that owns the path (contract section 4) ----------------------------------------
+function RouteFindings($v,[string[]]$findings,[string]$gate,$passed) {
+    $r = $v.round
+    $cfg = SessionCfg
+    foreach ($f in @($findings | Select-Object -First 3)) { AddGapRow "missed before $gate" $f $passed $gate }
+    if ($r -ge [int]$cfg.maxRounds) {
+        $why = "The $gate found problems in round $r, and the project's limit is $($cfg.maxRounds) round(s)."
+        Emit ([ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)})
+        Log2 'failed' $why
+        WriteMeasurement $v 'STOP'
+        VibeNotify $kit $dir "stopped/$($v.revision)" 'Vibe Loop: stopped' $why
+        return "STOP. $why"
+    }
+    $work = @(WorkNodes $v)
+    $byNode = [ordered]@{}
+    foreach ($f in $findings) {
+        $owner = $null
+        # "[node:<id>]" names the owner directly (the kit's own findings, such as files changed after the checks).
+        if ($f -match '^\[node:([a-z0-9-]+)\]' -and $v.nodes.Contains($Matches[1])) { $owner = $v.nodes[$Matches[1]] }
+        if (!$owner) { foreach ($m in [regex]::Matches($f,'([\w.\-]+(?:[\\/][\w.\-]+)+|[\w\-]+\.\w{1,6})(?::\d+)?')) {
+            $p = ($m.Groups[1].Value -replace '\\','/') -replace '^(\./)+',''
+            $owner = $work | Where-Object { $n = $_; @($n.spec.paths | Where-Object { Under $p $_ }).Count } | Select-Object -First 1
+            if ($owner) { break }
+        } }
+        if (!$owner) { $owner = @($work)[0] }
+        if (!$byNode.Contains($owner.spec.id)) { $byNode[$owner.spec.id] = @() }
+        $byNode[$owner.spec.id] += $f
+    }
+    $v.round = $r + 1
+    $batch = @()
+    foreach ($id in $byNode.Keys) {
+        $n = $v.nodes[$id]
+        $file = Join-Path (RevFolder) "findings\$id-r$($v.round).md"
+        WriteText $file ((@("# Findings for $($n.spec.label), round $($v.round)", '', "Found by: $gate in round $r.", '') + @($byNode[$id] | ForEach-Object { "- $_" }) + @('', 'Fix each one you confirm in your own paths, then run Review and NodeDone again (the lines are in your brief).')) -join "`r`n")
+        CopySnapshot @($n.spec.paths) (Join-Path $dir "prefix-r$($v.revision)\$id-r$($v.round)-gate")
+        $batch += [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state='fixing';session=$n.session;hostId=$n.hostId;round=$v.round;text="$gate found $(@($byNode[$id]).Count) problem(s); sent back.";utc=(NowUtc);sent=$false;file=$file;findings=@($byNode[$id])}
+    }
+    Emit @($batch)
+    Log2 'failed' "$gate failed in round ${r}: $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ')."
+    return "FAIL. $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ') for round $($v.round)."
+}
+
+function WriteMeasurement($v,[string]$outcome) {
+    try {
+        $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
+        $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
+        $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
+        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session'})
+    } catch { }
+}
+
+# --- Approve (session mode) ---------------------------------------------------------------------------------------
+# roles/lead.md, then roles/<kind>.md for a known kind, else roles/custom.md (custom kinds such as visual-design).
+function RoleText([string]$kind) {
+    $roles = Join-Path $kit 'roles'
+    $file = if ($kind -in 'builder','tester','investigator','specialist','reviewer') { Join-Path $roles "$kind.md" } else { Join-Path $roles 'custom.md' }
+    (@((Join-Path $roles 'lead.md'),$file) | Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [IO.File]::ReadAllText($_,$utf8).Trim() }) -join "`r`n`r`n"
+}
+function WriteBriefs($v) {
+    $prop = $v.proposal
+    foreach ($n in $v.nodes.Values) {
+        $s = $n.spec
+        $isReviewer = $s.id -eq 'reviewer'
+        $others = @(foreach ($o in (WorkNodes $v)) { if ($o.spec.id -ne $s.id) { "- $($o.spec.label) ($($o.spec.id)): $(if (@($o.spec.paths).Count) { @($o.spec.paths) -join ', ' } else { 'no project files' }). $($o.spec.job)" } })
+        $upstream = @(foreach ($a in @($s.after)) { "- $(ReportFile $a)" })
+        $need = [Math]::Max(1,[int]$s.helpers)
+        $lines = @(
+            "# $($s.label)", '',
+            "You are an Opus lead in a Vibe Loop run (graph $($v.graph.id), revision $($v.revision)). Node id: $($s.id). Session name: $(SessionName $v $s).",
+            $(if ($isReviewer -or @($s.after).Count) { "You are opened early so the run never waits on a new session. Read this brief and register now, then do nothing else until you receive the kit's go message: $(if ($isReviewer) { 'it comes when every agent is done and the checks pass' } else { "it comes when $(@($s.after) -join ', ') $(if (@($s.after).Count -gt 1) { 'are' } else { 'is' }) done" })." } else { 'Start as soon as you have registered.' }),
+            'First, register this session with the kit (run it from your shell tool exactly as written):', '',
+            '```powershell', (KitLine 'Register' "-Node $($s.id) -Name $(Q (SessionName $v $s))"), '```', '',
+            '## Your job', '', $s.job, '', "Task: $($prop.task)", '', 'Acceptance criteria:', '', $prop.text, '',
+            "$(if ($prop.skills) { "## Skills for this run`n`nThe plan chose: ponytail $($prop.skills.ponytail); Spec Kit $($prop.skills.specKit); graphify $($prop.skills.graphify)$(if (@($prop.skills.others).Count) { '; ' + (@($prop.skills.others) -join '; ') }).`nUse the chosen skills in your own work, and consider any other installed skill that fits your job. Put one line in your report: 'SKILLS: <skills you used>; skipped: <skill: reason, ...>'. NodeDone refuses a report without it.`n" })",
+            "$(if ($prop.ownerFix) { "This revision fixes what the owner sent back: $($prop.ownerFix.feedback)`n" })$(if ($prop.intentFix) { "This revision fixes a gap the orchestrator found against the request: $($prop.intentFix.gap)`n" })",
+            '## How you work', '', (RoleText $s.kind), '',
+            '## Your paths', '',
+            $(if ($isReviewer) { 'You edit no project files. You judge the whole change.' } elseif (@($s.paths).Count) { "You own: $(@($s.paths) -join ', '). Edit nothing else." } else { 'You edit no project files; your report is your output.' }),
+            "Write your report to $(ReportFile $s.id): what you did, what is left, and for each check you ran one line 'CHECK: <command> -> <result>' (or one line 'NOCHECK: <reason>' when none can run). NodeDone refuses a report without one.",
+            $(if ($upstream.Count) { "Read these reports first:`n$($upstream -join "`n")" } else { '' }), '',
+            '## Do not cover', '', $(if ($others.Count) { $others -join "`n" } else { '- Nothing else is assigned.' }), 'Do not edit files you do not own.', '',
+            '## Helpers', '',
+            $(if ([int]$s.helpers -ge 1) { "This plan gives you $($s.helpers) Sonnet helper(s). Use them for wide reading or mapping (at least one before NodeDone): the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one:" } else { 'This plan gives you no helper. Use a Sonnet helper if the job needs wide reading (Agent tool, model sonnet), or record why not. Record each one:' }), '',
+            '```powershell', (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State started -Text '<what the helper does>'"), (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State finished -Text '<what it found, one line>'"), '```', '',
+            $(if ([int]$s.helpers -lt 1) { "If you use none, record why:`n`n``````powershell`n$(KitLine 'Helper' "-Node $($s.id) -State none -Text '<reason>'")`n``````" } else { '' }), ''
+        )
+        if ($isReviewer) {
+            $lines += @('## Verdict', '', 'Wait until the kit says the checks passed (the orchestrator sends you here then). Judge the proof against the criteria first and the diff second. Write your verdict file; for a fail, one line per problem as FINDING: <path>:<line> - <problem>. Then record it:', '',
+                '```powershell', (KitLine 'ReviewerVerdict' "-Verdict pass -TextFile '<your verdict file>'"), (KitLine 'ReviewerVerdict' "-Verdict fail -TextFile '<your verdict file>'"), '```', '')
+        } else {
+            $lines += @('## Review and done', '',
+                $(if ($s.review) { 'When your work and report are ready, ask the kit for your Codex review. It runs Codex itself and prints the findings:' } else { 'Your Codex review is off for this plan (the owner asked for it).' }), '',
+                '```powershell', $(if ($s.review) { KitLine 'Review' "-Node $($s.id)" } else { '# (review is off for this plan)' }), (KitLine 'NodeDone' "-Node $($s.id) -Text '<one-line summary>'"), '```', '',
+                'Confirm each finding against the code, fix what is real, and run Review again until it passes. If you add a test that catches a finding, name it so the kit can prove it: add -Test <test file> to NodeDone.', '')
+        }
+        $lines += @('## Fix rounds', '', 'Findings may arrive later as a message naming a findings file. Fix them in this same session, then run Review and NodeDone again.', '',
+            '## Rules', '', '- Do not commit, push, publish or message any person. Purchases, posts and sends are only drafted and proposed.',
+            "- Record an obstacle with: $(KitLine 'Log' "-Kind tried -Text '<what happened>'")",
+            "- If you are truly blocked, record it with -Kind blocker and say why in your last message.")
+        WriteText (Brief $s.id) (($lines | Where-Object { $null -ne $_ }) -join "`r`n")
+    }
+}
+function SessionApprove {
+    $prop = ApprovedProposal
+    if ($prop.graphFile) {
+        $file = Join-Path (GraphFolder) "$($prop.graph).json"
+        if (![IO.File]::Exists($file) -or (Get-FileHash -LiteralPath $file).Hash -ne $prop.graphHash) { throw 'Graph changed. Propose again.' }
+    }
+    # The baseline every review diffs against.
+    CopySnapshot @(@(AllPaths (View).graph) + @((SessionCfg).testPaths | ForEach-Object { RelPath $_ 'testPaths' }) | Sort-Object -Unique) (BaselineDir)
+    WriteText (Join-Path $dir "checks-r$([int]$approved.revision).json") (ConvertTo-Json -InputObject @((SessionCfg).checks) -Depth 6)
+    $v = View
+    WriteBriefs $v
+    foreach ($n in $v.nodes.Values) { if ($n.spec.id -ne 'reviewer') { NodeEvent $v $n 'waiting' 'Not opened yet.' } }
+    if ($prop.ownerFix) { FileOwnerFix $prop.ownerFix }
+    if ($prop.intentFix) { AddGapRow 'missed the request' $prop.intentFix.gap @($prop.intentFix.passed) 'orchestrator' }
+}
+function FileOwnerFix($fix) {
+    $lesson = "$($fix.lesson)"
+    $memory = Join-Path $projectPath '.vibe-loop\lessons.md'
+    if ($lesson -cmatch '^Global: (.+)$') {
+        try { $id = NodeText (Join-Path $kit 'notes.cjs') @('propose','--text',$Matches[1],'--applies','Owner review','--evidence',"Owner review $([DateTime]::UtcNow.ToString('yyyy-MM-dd'))",'--project',$projectPath); Emit ([ordered]@{kind='note';scope='global';id=$id.Trim();state='proposed';source='owner';needsOwner=$true;text=$Matches[1];utc=(NowUtc)}) } catch { }
+    } elseif ([IO.File]::Exists($memory)) {
+        $body = [IO.File]::ReadAllText($memory)
+        $high = (@([regex]::Matches($body,'(?m)^\|\s*L-(\d+)') | ForEach-Object { [int]$_.Groups[1].Value }) + 0 | Measure-Object -Maximum).Maximum
+        $id = 'L-{0:D3}' -f ($high + 1)
+        $obs = LessonText $lesson 'The owner found a defect that every gate passed.'
+        [IO.File]::AppendAllText($memory,"$(if ($body -and $body -notmatch '[\r\n]\z') { "`r`n" })| $id | proposed | Owner review | $obs | Owner sent back a passing revision (session $Session). | The owner changes it |`r`n",$utf8)
+        Emit ([ordered]@{kind='note';scope='project';id=$id;state='proposed';source='owner';needsOwner=$true;text=$obs;utc=(NowUtc)})
+    }
+    if ($fix.check) {
+        $cfgFile = Join-Path $projectPath '.vibe-loop\checks.json'
+        $cfg = (FileText $cfgFile) | ConvertFrom-Json
+        if (!@($cfg.proposedChecks | Where-Object { $_ -and $_.id -ceq $fix.check.id }).Count) {
+            $cfg.proposedChecks = @($cfg.proposedChecks | Where-Object { $_ }) + ([ordered]@{id=$fix.check.id;exe=$fix.check.exe;args=@($fix.check.args);expect='exit 0'})
+            WriteText $cfgFile ($cfg | ConvertTo-Json -Depth 6)
+        }
+        Emit ([ordered]@{kind='proposed-check';id=$fix.check.id;state='proposed';text="Proposed after an owner review: $(LessonText $fix.category 'a miss every gate passed')";utc=(NowUtc)})
+    }
+    AddGapRow $fix.category $fix.feedback @($fix.passed) 'owner'
+}
+
+# --- Next (D5) --------------------------------------------------------------------------------------------------------
+function TranscriptTime($n) { if ($n.transcript -and [IO.File]::Exists($n.transcript)) { [IO.File]::GetLastWriteTimeUtc($n.transcript) } else { [DateTime]::MinValue } }
+function StallAction($v,$n,$cfg) {
+    $limit = StallSeconds $cfg
+    $last = @($n.lastUtc,(TranscriptTime $n) | Where-Object { $_ } | Sort-Object | Select-Object -Last 1)[0]
+    if (!$last) { $last = ParseUtc $approved.utc }
+    $running = @($n.reviews | Select-Object -Last 1 | Where-Object { $_.state -eq 'running' -and $_.pid -and (Get-Process -Id ([int]$_.pid) -ErrorAction SilentlyContinue) })
+    if ($running.Count) { $limit = [Math]::Max($limit,60 * ([double]$cfg.minutesPerCall + 2)) }
+    $quiet = ([DateTime]::UtcNow - $last).TotalSeconds
+    $stalls = @($n.stalls | Where-Object { (ParseUtc $_.utc) -gt $last })
+    $who = if ($n.session) { $n.session } else { "the $($n.spec.label) session" }
+    $base = [ordered]@{node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId}
+    if (@($stalls | Where-Object { [int]$_.attempt -ge 2 }).Count) { $base.do = 'report-stall'; $base.say = "$who is still quiet after a nudge. Tell the owner; the kit has logged it."; return $base }
+    if ($stalls.Count -and ([DateTime]::UtcNow - (ParseUtc $stalls[-1].utc)).TotalSeconds -gt $limit) {
+        $text = "$who stayed quiet after a nudge, for $([int]($quiet / 60)) minutes."
+        Emit ([ordered]@{kind='stalled';role=$n.spec.id;node=$n.spec.id;attempt=2;text=$text;utc=(NowUtc)})
+        NodeEvent $v $n 'stalled' $text
+        Log2 'blocker' $text
+        if (!$NoEmit) { VibeNotify $kit $dir "stalled/$($v.revision)/$($n.spec.id)" 'Vibe Loop: an agent went quiet' $text }
+        $base.do = 'report-stall'; $base.say = "$text Tell the owner. You may open a new session for this node; it can register because the old one stalled."; return $base
+    }
+    if (!$stalls.Count -and $quiet -gt $limit) {
+        $text = "$who has been quiet for $([int]($quiet / 60)) minutes."
+        Emit ([ordered]@{kind='stalled';role=$n.spec.id;node=$n.spec.id;attempt=1;text=$text;utc=(NowUtc)})
+        Log2 'tried' "$text Nudged once."
+        $base.do = 'nudge'; $base.say = "$text Send it the nudge."
+        $base.prompt = if ($n.session) { "Vibe Loop: the kit has had no news from you for $([int]($quiet / 60)) minutes. Carry on with your brief ($(Brief $n.spec.id)); if you are blocked, record it with -Action Log -Kind blocker and say why." } else { "The session for $($n.spec.label) has not registered. Check that it started, or open it again with the same brief." }
+        return $base
+    }
+    $base.do = 'wait'; $base.say = "Waiting for $who."; $base.checkAfterSeconds = [int][Math]::Max(30,[Math]::Min(300,$limit - $quiet)); return $base
+}
+# Every session is opened in the first batch, on the owner's own turn: the desktop app may refuse start_session on a
+# later turn started by a timer or a message. A node that must wait is briefed and told to wait for the kit's go.
+function OpenOrSend($v,$n,[bool]$go) {
+    $a = [ordered]@{node=$n.spec.id;label=$n.spec.label;brief=(Brief $n.spec.id)}
+    $state = if ($go) { 'opening' } else { 'waiting' }
+    $text = if ($go) { 'The orchestrator was told to open this session.' } else { 'Opened early; it waits for the go message.' }
+    if (!$n.session) {
+        NodeEvent $v $n $state $text @{sent=$true;briefed=$true;go=$go}
+        $a.do = 'open'; $a.name = SessionName $v $n.spec; $a.model = 'opus'
+        $a.prompt = "Read $(Brief $n.spec.id) and do what it says."
+        $a.say = "Open a new session for $($n.spec.label) on Opus in the project folder (not a worktree) named '$($a.name)', with the prompt given."
+    } else {
+        NodeEvent $v $n $state "Revision $($v.revision): sent its new brief." @{sent=$true;briefed=$true;go=$go}
+        $a.do = 'send'; $a.session = $n.session; $a.hostId = $n.hostId
+        $a.prompt = "Vibe Loop revision $($v.revision) needs you again. Read $(Brief $n.spec.id) and do what it says."
+        $a.say = "Send the prompt to the existing session '$($n.session)'."
+    }
+    $a.go = $go
+    return $a
+}
+function GoAction($v,$n,[string]$prompt) {
+    NodeEvent $v $n 'working' 'The kit sent the go message.' @{sent=$true;go=$true}
+    return [ordered]@{do='send';node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId;go=$true;prompt=$prompt;say="Send the go message to the existing session '$($n.session)'."}
+}
+function NextActions {
+    $cfg = SessionCfg
+    $v = View
+    $r = $v.round
+    $acts = @()
+    $work = @(WorkNodes $v)
+    $rv = $v.nodes['reviewer']
+    foreach ($g in 'checks','reviewer','final-review') {
+        if ($v.gates["$g/$r"] -eq 'fail' -and !$v.end -and !$NoEmit) {
+            $earlier = @{checks=@();reviewer=@('checks');'final-review'=@('checks','reviewer')}[$g]
+            $passedBy = @(@($work | Where-Object { $_.spec.review } | ForEach-Object { "$($_.spec.id)-review" }) + @($earlier))
+            $said = RouteFindings $v @($v.gateFindings["$g/$r"] | Where-Object { $_ }) $g $passedBy
+            return [ordered]@{session=$Session;revision=$v.revision;round=$v.round;state='running';actions=@([ordered]@{do='wait';say="Recovered a $g failure that was never sent back: $said Run Next again.";checkAfterSeconds=1})}
+        }
+    }
+    # First batch: every node and the reviewer that has not been briefed in this revision.
+    foreach ($n in @($work) + @($rv)) {
+        if ($n.briefed) { continue }
+        $ready = $n.spec.id -ne 'reviewer' -and !@($n.spec.after).Count
+        $acts += OpenOrSend $v $n $ready
+    }
+    if ($acts.Count) { return [ordered]@{session=$Session;revision=$v.revision;round=$r;state='running';actions=@($acts)} }
+    foreach ($n in $work) {
+        if ($n.state -eq 'done') { continue }
+        $ready = !@($n.spec.after | Where-Object { $v.nodes[$_].state -ne 'done' }).Count
+        if (!$ready) { if (!$n.session) { $acts += StallAction $v $n $cfg }; continue }
+        if (!$n.go) {
+            if (!$n.session) { $acts += StallAction $v $n $cfg }
+            else { $acts += GoAction $v $n "Vibe Loop: go. The work you follow is done; read the reports your brief names, then do your job ($(Brief $n.spec.id))." }
+        } elseif ($n.state -eq 'fixing' -and !$n.sent) {
+            NodeEvent $v $n 'fixing' 'Findings sent to this session.' @{sent=$true;file=$n.file}
+            $acts += [ordered]@{do='send';node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId;file=$n.file;prompt="Vibe Loop round ${r}: findings for you are in $($n.file). Fix them in your paths, then run Review and NodeDone again (your brief: $(Brief $n.spec.id)).";say="Send the findings to the existing session '$($n.session)'."}
+        } else { $acts += StallAction $v $n $cfg }
+    }
+    if (!@($work | Where-Object { $_.state -ne 'done' }).Count) {
+        if (!$v.gates["checks/$r"] -or $v.gates["checks/$r"] -eq 'running') {
+            $acts += if ($v.gates["checks/$r"] -eq 'running') { [ordered]@{do='wait';say='The checks are running.';checkAfterSeconds=30} } else { [ordered]@{do='checks';say='Every agent is done. Run the checks.';command=(KitLine 'Checks' '')} }
+        } elseif ($v.gates["checks/$r"] -eq 'blocked') {
+            $acts += [ordered]@{do='report-stall';say="The checks could not run: $(@($v.gateFindings["checks/$r"]) -join '; '). Tell the owner; after the tool is installed, run the checks again.";command=(KitLine 'Checks' '')}
+        } elseif ($v.gates["checks/$r"] -eq 'pass' -and !$v.gates["reviewer/$r"]) {
+            if (!$rv.session -or $rv.state -eq 'stalled' -or ($rv.go -and $rv.goRound -eq $r)) { $acts += StallAction $v $rv $cfg }
+            else { $acts += GoAction $v $rv "Vibe Loop round ${r}: go. The checks passed. Review the whole change and record your verdict (your brief: $(Brief 'reviewer'))." }
+        } elseif ($v.gates["reviewer/$r"] -eq 'pass') {
+            if ($v.gates["final-review/$r"] -eq 'running') { $acts += [ordered]@{do='wait';say='The final Codex review is running.';checkAfterSeconds=60} }
+            else { $acts += [ordered]@{do='final-review';say='The reviewer passed it. Run the final Codex review.';command=(KitLine 'FinalReview' '')} }
+        }
+    } elseif (!$rv.session) { $acts += StallAction $v $rv $cfg }
+    return [ordered]@{session=$Session;revision=$v.revision;round=$r;state='running';actions=@($acts)}
+}

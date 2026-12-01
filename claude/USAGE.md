@@ -1,5 +1,7 @@
 # Running the vibe loop in Claude Code
 
+This page describes the legacy native Claude workflow, kept only for existing scripts. To run Vibe Loop, use the `vibe-loop` skill: in the Claude desktop app each agent runs as its own session (session mode); see the kit's README.
+
 The vibe loop takes one task and works through it in fixed steps. A planner writes the plan. A builder and a tester then work at the same time, the builder on the code and the tester on the tests. After that your confirmed checks run, and a separate reviewer looks at the result. If something fails, the loop tries again, up to a set number of rounds: problems in the code go back to the builder, and problems the reviewer finds in the tests go back to the tester. The run ends with PASS, STOP or SETUP NEEDED.
 
 The loop never commits, pushes, opens a pull request or sends a message. You do those yourself after a PASS.
@@ -25,7 +27,7 @@ Open Claude Code in the project folder and type `/vibe-loop` followed by the tas
 /vibe-loop add a dark mode switch to the settings page
 ```
 
-Claude asks whether to run the workflow. Choose **Yes, run it**. If you reinstalled or updated the kit while Claude Code was open, start a new session first: an open session keeps running the copy of the workflow it loaded when it started. If the project is in another folder, say so in the same message:
+With the kit's skill installed, this starts the `vibe-loop` skill, which runs in session mode in the Claude desktop app; the rest of this page applies only to the legacy workflow. If you reinstalled or updated the kit while Claude Code was open, start a new session first: an open session keeps the copy it loaded when it started. If the project is in another folder, say so in the same message:
 
 ```text
 /vibe-loop add a dark mode switch to the settings page, project C:\path\to\my-app

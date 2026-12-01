@@ -1,6 +1,6 @@
 # Vibe Loop catalog
 
-Start by checking the skip condition. Each ID opens a full recipe with `node defaults/catalog.cjs show ID`. A route describes the initial graph. The work order controls the builder and tester. Every preset runs as a team: each lead that produces work has its own Codex review, helpers are sized to the work, and the final review and project checks run afterward. The planner may change the team and says why.
+A default is a starting graph: the orchestrator may add agents the job needs, and saves the result as a project graph. The team shown is the minimum; it is never cut without the owner's own words. Each ID opens a full recipe with `node defaults/catalog.cjs show ID`. A route describes the initial graph. The work order controls the builder and tester. Every preset runs as a team: each lead that produces work has its own Codex review, helpers are sized to the work, and the final review and project checks run afterward.
 
 ## Ten conditional playbooks
 
@@ -89,7 +89,7 @@ Start with `citation-retrieval-regression`. A ranking-only failure ends with the
 
 A review is being updated or a collaborator needs to reproduce its search. Dated search manifest, source-preserving deduplicated ledger and queue of new citations.
 
-**Skip or simplify.** With unchanged export hashes and no new search date, reuse the search log.
+**When this default does not apply.** With unchanged export hashes and no new search date, reuse the search log.
 
 **Acceptance.** Raw totals reconcile to unique records plus duplicate occurrences; rerunning on the same export yields the same identifiers.
 
@@ -101,7 +101,7 @@ A review is being updated or a collaborator needs to reproduce its search. Dated
 
 Several reports may describe different follow-ups or subgroups of one cohort. Publication-to-study crosswalk with evidence and unresolved overlap flags.
 
-**Skip or simplify.** Skip extra review for exact duplicate identifiers; retain distinct follow-ups.
+**When this default does not apply.** Not needed for exact duplicate identifiers; retain distinct follow-ups.
 
 **Acceptance.** Every report is accounted for; a companion follow-up stays linked while its distinct endpoint and time point remain recoverable.
 
@@ -113,7 +113,7 @@ Several reports may describe different follow-ups or subgroups of one cohort. Pu
 
 A synthesis draws numerical findings from multiple observational studies. Evidence matrix with source locations and a discrepancy ledger.
 
-**Skip or simplify.** For one clearly labelled value, use one extraction and manually inspect the source cell.
+**When this default does not apply.** For one clearly labelled value, use one extraction and manually inspect the source cell.
 
 **Acceptance.** Every reported estimate has a locator; crude and adjusted estimates, odds ratios and risk ratios stay individually labelled. Record the adjustment set and appraisal status. Mark risk of bias unassessed unless separately appraised.
 
@@ -125,7 +125,7 @@ A synthesis draws numerical findings from multiple observational studies. Eviden
 
 Draft inclusion criteria or analysis-denominator changes could affect an observational result. Flow table, denominator dictionary and questions for the project owner.
 
-**Skip or simplify.** When exclusions and outputs are unchanged, rerun the reconciliation script only.
+**When this default does not apply.** When exclusions and outputs are unchanged, rerun the reconciliation script only.
 
 **Acceptance.** Initial total minus unique exits equals the final total; overlapping reasons are explicitly separated from counts of unique exits. Check complementary disclosure through totals and differences before including derived cells.
 
@@ -137,7 +137,7 @@ Draft inclusion criteria or analysis-denominator changes could affect an observa
 
 The sibling team wants a comparison across geography, years or public data releases. Versioned comparison crosswalk with row-level comparability decisions.
 
-**Skip or simplify.** If both extracts use the same unchanged indicator definition, reference period and geography, compare through the existing script.
+**When this default does not apply.** If both extracts use the same unchanged indicator definition, reference period and geography, compare through the existing script.
 
 **Acceptance.** A changed denominator or boundary is flagged on a fixture; incompatible observations never enter a combined trend.
 
@@ -149,7 +149,7 @@ The sibling team wants a comparison across geography, years or public data relea
 
 A new Canadian public-statistics release feeds a chart, dashboard or briefing. Refreshed table with release notes and a machine-readable revision ledger.
 
-**Skip or simplify.** Unchanged checksums and metadata require no new model call.
+**When this default does not apply.** Unchanged checksums and metadata require no new model call.
 
 **Acceptance.** Suppressed, unreliable, unavailable and genuine zero values stay distinct through CSV export and charts; missing confidential values remain missing. Check complementary disclosure through totals and differences before including derived cells.
 
@@ -161,7 +161,7 @@ A new Canadian public-statistics release feeds a chart, dashboard or briefing. R
 
 Different population age structures may explain a geographic or time-period comparison. Crude and standardized comparison table with weight version and excluded comparisons.
 
-**Skip or simplify.** Use the published rates directly when both share the same definition, standard and age bands and no recalculation is needed.
+**When this default does not apply.** Use the published rates directly when both share the same definition, standard and age bands and no recalculation is needed.
 
 **Acceptance.** All target weights are represented and sum to one within declared precision; independent calculation agrees to published rounding for an aligned benchmark. Hold the affected comparison if its required strata cannot be reconstructed from released data. Check complementary disclosure through totals and differences before including derived cells.
 
@@ -173,7 +173,7 @@ Different population age structures may explain a geographic or time-period comp
 
 A human-gene results table uses legacy, mixed or ambiguous identifiers. Versioned ID crosswalk with ambiguity states and join diagnostics.
 
-**Skip or simplify.** Stable identifiers matched uniquely against the same pinned release can use the deterministic join alone.
+**When this default does not apply.** Stable identifiers matched uniquely against the same pinned release can use the deterministic join alone.
 
 **Acceptance.** Each input row is accounted for; ambiguous aliases produce no silent assignment and duplicates cannot inflate downstream counts.
 
@@ -185,7 +185,7 @@ A human-gene results table uses legacy, mixed or ambiguous identifiers. Versione
 
 A collaborator brings human expression counts and wonders whether groups can be compared. Study-design audit, sample alignment report and go/hold decision for the proposed contrast.
 
-**Skip or simplify.** Skip model review when only a verified file-format conversion is requested.
+**When this default does not apply.** Not needed when only a verified file-format conversion is requested.
 
 **Acceptance.** A fixture with group perfectly confounded with batch yields hold; duplicate samples and missing design variables are explicitly reported. Verify assay input type, pairing and repeat observations locally; avoid fitting when a contrast is confounded.
 
@@ -197,7 +197,7 @@ A collaborator brings human expression counts and wonders whether groups can be 
 
 An approved observational human expression analysis has produced a candidate results table. Annotated result table and a concise limitations note for collaborators.
 
-**Skip or simplify.** For a pure table reformat, run schema, order and checksum checks only.
+**When this default does not apply.** For a pure table reformat, run schema, order and checksum checks only.
 
 **Acceptance.** A direction-reversed fixture fails; missing adjusted values remain distinguishable from evidence of no effect; counts reconcile after filters.
 
@@ -209,7 +209,7 @@ An approved observational human expression analysis has produced a candidate res
 
 the two collaborators need an inspectable account of an aggregate observational result. Local collaboration brief, annotated evidence table and a list of decisions for the next meeting.
 
-**Skip or simplify.** A copy-edit with unchanged numbers can use one editor and a table-to-text check.
+**When this default does not apply.** A copy-edit with unchanged numbers can use one editor and a table-to-text check.
 
 **Acceptance.** Each headline result reproduces from its linked row; the population, period and uncertainty appear alongside its interpretation. Check complementary disclosure through totals and differences before including derived cells.
 
@@ -221,7 +221,7 @@ the two collaborators need an inspectable account of an aggregate observational 
 
 Several biomedical or population-health questions compete for limited analysis time. Shortlist of research questions with evidence, dataset fit, unresolved gaps and first falsification checks.
 
-**Skip or simplify.** A single prespecified question with a verified dataset and outcome can go straight to the analysis plan.
+**When this default does not apply.** A single prespecified question with a verified dataset and outcome can go straight to the analysis plan.
 
 **Acceptance.** Each shortlisted question names an observable outcome and comparator; a missing endpoint forces a hold and a narrow search is never used as proof of novelty.
 
@@ -235,7 +235,7 @@ Several biomedical or population-health questions compete for limited analysis t
 
 A new US issuer filing appears to change a metric or the explanation for it. A dated change bridge with comparable values, source locations and open questions.
 
-**Skip or simplify.** Use a direct table lookup for a single unchanged definition.
+**When this default does not apply.** Use a direct table lookup for a single unchanged definition.
 
 **Acceptance.** Reconcile comparable totals to both filings within their stated rounding precision. A missing segment breakdown remains unresolved. Match each figure to its accession and acceptance timestamp; flag later amendments and restated comparatives explicitly.
 
@@ -247,7 +247,7 @@ A new US issuer filing appears to change a metric or the explanation for it. A d
 
 A macro signal seems predictive using historical data downloaded today. A point-in-time panel and a revision-impact table for research.
 
-**Skip or simplify.** Use the existing as-of extractor directly if the same series and release schedule already have verified coverage.
+**When this default does not apply.** Use the existing as-of extractor directly if the same series and release schedule already have verified coverage.
 
 **Acceptance.** Every used observation has a release at or before its cutoff. Exclude ambiguous same-day releases unless publication time is known.
 
@@ -259,7 +259,7 @@ A macro signal seems predictive using historical data downloaded today. A point-
 
 A candidate financial forecast needs an honest out-of-sample comparison. A paired loss table by origin and horizon with the untouched final-period result.
 
-**Skip or simplify.** Use the existing report if only a new prediction date changed and data definitions are identical.
+**When this default does not apply.** Use the existing report if only a new prediction date changed and data definitions are identical.
 
 **Acceptance.** No training label became observable after its fold cutoff. Report the benchmark winner even when the candidate loses. Exclude training labels whose target windows overlap held-out outcomes. Tune only within the training window, lock an untouched final period and disclose all candidates tried. Use an appropriate naive forecast for the target and evaluate paired errors by horizon.
 
@@ -271,7 +271,7 @@ A candidate financial forecast needs an honest out-of-sample comparison. A paire
 
 A paper forecaster produces probabilities for a precisely resolvable event. A reliability diagram, score differences, sample sizes and a settlement-exceptions list.
 
-**Skip or simplify.** Compute the score directly when only one forecast is due for settlement.
+**When this default does not apply.** Compute the score directly when only one forecast is due for settlement.
 
 **Acceptance.** Each scored forecast predates resolution. Report event-level counts and show empty or sparse bins explicitly. Reject predictions after the outcome became knowable even if formal resolution was later. Weight repeated predictions per event under a declared horizon rule.
 
@@ -283,7 +283,7 @@ A paper forecaster produces probabilities for a precisely resolvable event. A re
 
 A proposed backtest looks compelling before realistic trading costs or trade timing. A gross-to-net return bridge, paper drawdowns and unresolved coverage gaps.
 
-**Skip or simplify.** Use the cost calculator alone for a one-off sensitivity at a known turnover.
+**When this default does not apply.** Use the cost calculator alone for a one-off sensitivity at a known turnover.
 
 **Acceptance.** Reconcile one period by hand, include a no-trade control and label any missing delisting history. The output is a paper evaluation.
 
@@ -295,7 +295,7 @@ A proposed backtest looks compelling before realistic trading costs or trade tim
 
 A research memo rests on assumptions that can be challenged against public disclosures. A paper research memo separating reported facts, interpretation and falsification conditions.
 
-**Skip or simplify.** For a single disclosed fact, quote its dated filing and stop.
+**When this default does not apply.** For a single disclosed fact, quote its dated filing and stop.
 
 **Acceptance.** Each material factual premise traces to the correct page, date, entity and accounting period. No invented forecasts or trades. Match each figure to its accession and acceptance timestamp; flag later amendments and restated comparatives explicitly.
 
@@ -307,7 +307,7 @@ A research memo rests on assumptions that can be challenged against public discl
 
 A scoring change may reorder YYC weekend trips in the dry-run radar. A local replay report listing changed ranks, reasons and unresolved quotes.
 
-**Skip or simplify.** Skip the review if a frozen quote replay yields identical rankings and eligibility decisions.
+**When this default does not apply.** Not needed when a frozen quote replay yields identical rankings and eligibility decisions.
 
 **Acceptance.** Use only prior route history at each score date. Check a cross-midnight itinerary and a missing hotel quote. Preserve the dry-run boundary.
 
@@ -319,7 +319,7 @@ A scoring change may reorder YYC weekend trips in the dry-run radar. A local rep
 
 A retriever or ranking change might improve citations on some question types while degrading others. A per-query retrieval delta and a separate claim-support error table.
 
-**Skip or simplify.** If only citation rendering changed, use a UI fixture with fixed evidence.
+**When this default does not apply.** If only citation rendering changed, use a UI fixture with fixed evidence.
 
 **Acceptance.** Use identical corpus IDs and query versions. Report retrieval relevance and answer support separately, with unjudged passages labeled. Report judged coverage for both systems and inspect paired per-query changes; unjudged material remains unknown.
 
@@ -331,7 +331,7 @@ A retriever or ranking change might improve citations on some question types whi
 
 A dashboard count changed after an upstream file format or data release changed. A schema change note, reconciled counts and a fixture for the failing case.
 
-**Skip or simplify.** For a known header rename, update the mapping and run the existing contract fixture.
+**When this default does not apply.** For a known header rename, update the mapping and run the existing contract fixture.
 
 **Acceptance.** Account for every input row as accepted or quarantined. Preserve genuine zeros and distinguish them from missing values.
 
@@ -343,7 +343,7 @@ A dashboard count changed after an upstream file format or data release changed.
 
 An ArtCraft/GridCraft or other tabular export must feed a second application. A compatibility matrix, minimal failing fixture and explicit export settings.
 
-**Skip or simplify.** If the same format and schema already have a green fixture, rerun it without model calls.
+**When this default does not apply.** If the same format and schema already have a green fixture, rerun it without model calls.
 
 **Acceptance.** Compare parsed cell values, identifiers and row counts. Use the agreed mapping for blanks; report unsupported formulas or formatting separately.
 
@@ -355,7 +355,7 @@ An ArtCraft/GridCraft or other tabular export must feed a second application. A 
 
 A known theme, locale string or icon changed in two releases of an application you maintain. A versioned asset lineage note with confirmed and unresolved mappings.
 
-**Skip or simplify.** Compare source manifests directly if the built asset provenance is already documented.
+**When this default does not apply.** Compare source manifests directly if the built asset provenance is already documented.
 
 **Acceptance.** Both package hashes match the supplied originals. A same-release negative control yields no semantic asset change; timestamp-only differences are ignored.
 
@@ -367,7 +367,7 @@ A known theme, locale string or icon changed in two releases of an application y
 
 A small interaction in your own or licensed tool needs an independently implemented counterpart. A behavior specification, isolated prototype and parity report.
 
-**Skip or simplify.** Implement from the public specification if a representative acceptance fixture already exists.
+**When this default does not apply.** Implement from the public specification if a representative acceptance fixture already exists.
 
 **Acceptance.** Replay normal, empty and keyboard-only examples. Every parity claim names the input, observed transition and remaining discrepancy.
 
@@ -379,7 +379,7 @@ A small interaction in your own or licensed tool needs an independently implemen
 
 A PhotoCraft or VectorCraft PNG looks different after export or in another renderer. A before/after visual diff, measured pixel deltas, metadata summary and repeatable export recipe.
 
-**Skip or simplify.** Run a pixel checksum if identical decoded pixels are the entire requirement.
+**When this default does not apply.** Run a pixel checksum if identical decoded pixels are the entire requirement.
 
 **Acceptance.** Compare equivalent color spaces and alpha handling. Preserve source bytes and report any expected quantization separately.
 
@@ -393,7 +393,7 @@ A PhotoCraft or VectorCraft PNG looks different after export or in another rende
 
 Several takes cover the same answer and the strongest concise cut needs editorial judgment. Edit decision list and review MP4.
 
-**Skip or simplify.** The user already supplied an approved edit decision list. Render it directly.
+**When this default does not apply.** The user already supplied an approved edit decision list. Render it directly.
 
 **Acceptance.** Every range exists in the source, the output meets the agreed runtime, and the reviewer identifies the source interval for each retained statement.
 
@@ -405,7 +405,7 @@ Several takes cover the same answer and the strongest concise cut needs editoria
 
 A transcript exists, but retiming, speaker changes or meaningful sounds affect understanding. Corrected caption track and timestamped list of any uncertain words.
 
-**Skip or simplify.** A verified caption file already matches this exact cut and only needs format conversion.
+**When this default does not apply.** A verified caption file already matches this exact cut and only needs format conversion.
 
 **Acceptance.** All cue times fit the locked cut. Verify flagged cues, proper nouns, and any captions covering essential on-screen content.
 
@@ -417,7 +417,7 @@ A transcript exists, but retiming, speaker changes or meaningful sounds affect u
 
 A multiclip edit has uneven dialogue, music masking, or multiple delivery targets. Delivery master and before-and-after measurement sheet.
 
-**Skip or simplify.** A clean single-source master already has a verified measurement report for the same delivery brief.
+**When this default does not apply.** A clean single-source master already has a verified measurement report for the same delivery brief.
 
 **Acceptance.** Measured output meets the supplied targets, channel layout and duration; spot-listen for distortion and pumping at the loudest transitions.
 
@@ -429,7 +429,7 @@ A multiclip edit has uneven dialogue, music masking, or multiple delivery target
 
 One long interview or essay needs several clips with different self-contained audience promises. Draft clip pack with source timecodes, proposed captions and platform-specific previews.
 
-**Skip or simplify.** One exact excerpt and caption have already been approved. Use the normal export path.
+**When this default does not apply.** One exact excerpt and caption have already been approved. Use the normal export path.
 
 **Acceptance.** Each clip is intelligible alone; source quotes retain their qualifiers and important faces, labels and captions remain inside the chosen crop. Deliver drafts locally and leave posting to the owner.
 
@@ -441,7 +441,7 @@ One long interview or essay needs several clips with different self-contained au
 
 Audience retention has unexpected dips or spikes and the next edit needs a testable change. Annotated timeline and one local experiment brief.
 
-**Skip or simplify.** Only total views are available, or the edit decision is already specified.
+**When this default does not apply.** Only total views are available, or the edit decision is already specified.
 
 **Acceptance.** Each proposed edit cites a timestamp, visible or audible event, and comparison. Label interpretations as hypotheses until comparable follow-up data exists.
 
@@ -453,7 +453,7 @@ Audience retention has unexpected dips or spikes and the next edit needs a testa
 
 A layout or motion treatment needs an original visual direction supported by actual reference images. Contact sheet with source IDs, observation notes and two comparable local studies.
 
-**Skip or simplify.** The project already has an approved direction and the task is a mechanical resize or token change.
+**When this default does not apply.** The project already has an approved direction and the task is a mechanical resize or token change.
 
 **Acceptance.** Every reference has an allowed review state for its intended use; every observation points to a visible feature; the selected study works with the actual content.
 
@@ -465,7 +465,7 @@ A layout or motion treatment needs an original visual direction supported by act
 
 A video, course or visual essay combines images, music or footage from multiple collections. Asset ledger, draft credits and a short list of items requiring owner resolution.
 
-**Skip or simplify.** Every asset is owner-created and that provenance is already recorded against this edit.
+**When this default does not apply.** Every asset is owner-created and that provenance is already recorded against this edit.
 
 **Acceptance.** Each used asset maps to a source record and the ledger distinguishes verified terms from unknowns. Check generated credits against the exact item and licence.
 
@@ -477,7 +477,7 @@ A video, course or visual essay combines images, music or footage from multiple 
 
 A draft course explains a topic but it is unclear whether its assessments test the decisions learners need to make. Objective-to-assessment map and proposed revisions for the current CourseForge stage.
 
-**Skip or simplify.** Only a cosmetic revision is requested and objectives or assessments are untouched.
+**When this default does not apply.** Only a cosmetic revision is requested and objectives or assessments are untouched.
 
 **Acceptance.** Every required objective has a scored or observable action, a success criterion and a source-backed feedback explanation. Preserve stage locks and existing approvals.
 
@@ -489,7 +489,7 @@ A draft course explains a topic but it is unclear whether its assessments test t
 
 Branching interactions, quiz retries or completion changes could strand a learner in a published course. Replayable path matrix, evidence and a short repair list.
 
-**Skip or simplify.** The existing rehearsal already covers this unchanged package and delivery target.
+**When this default does not apply.** The existing rehearsal already covers this unchanged package and delivery target.
 
 **Acceptance.** A fresh session reaches the intended ending by keyboard. Expected score and completion agree with the test environment on each path; offline Web results alone cannot establish LMS behavior.
 
@@ -501,7 +501,7 @@ Branching interactions, quiz retries or completion changes could strand a learne
 
 A researched essay blends quotation, historical claims and interpretation that might drift apart during editing. Annotated draft with pinpoint citations and proposed edits preserving the author’s voice.
 
-**Skip or simplify.** The requested edit concerns typography or spacing only.
+**When this default does not apply.** The requested edit concerns typography or spacing only.
 
 **Acceptance.** Each quotation and material factual claim has a retrievable locator or an explicit unresolved flag. Metadata verifies the work’s identity; verify quoted wording from the text.
 
@@ -513,7 +513,7 @@ A researched essay blends quotation, historical claims and interpretation that m
 
 A scene revision changes who knew what, where a character was, or the order of events. Contradiction ledger linked to scenes and a minimal proposed continuity patch.
 
-**Skip or simplify.** Only spelling changes and the existing continuity check is green.
+**When this default does not apply.** Only spelling changes and the existing continuity check is green.
 
 **Acceptance.** Each issue cites two conflicting passages or timeline records. Unapproved retcons remain proposals, and the rerun introduces no new affected-record failures.
 
@@ -525,7 +525,7 @@ A scene revision changes who knew what, where a character was, or the order of e
 
 A batch of saved videos contains spoken and visual information to route into the knowledge system. Source-linked raw notes, duplicate manifest and proposed wiki changes.
 
-**Skip or simplify.** A content hash and matching note already exist for every file.
+**When this default does not apply.** A content hash and matching note already exist for every file.
 
 **Acceptance.** Re-running unchanged input creates zero duplicate notes. Each accepted note has traceable speech or frame evidence, and only the designated maintainer writes curated pages.
 
@@ -537,7 +537,7 @@ A batch of saved videos contains spoken and visual information to route into the
 
 A new source conflicts with an existing wiki entry or a private note overlaps a shareable topic. Proposed wiki patch with a conflict note and source links.
 
-**Skip or simplify.** The item is an exact duplicate with no changed evidence or privacy state.
+**When this default does not apply.** The item is an exact duplicate with no changed evidence or privacy state.
 
 **Acceptance.** Every changed claim points to a permitted source. Check links from shareable pages against the protected paths and preserve meaningful uncertainty.
 
@@ -549,7 +549,7 @@ A new source conflicts with an existing wiki entry or a private note overlaps a 
 
 An essay or lesson needs footage that illustrates its argument without turning analogy into apparent evidence. Timed animatic and a shot list with claim mappings, provenance and gaps.
 
-**Skip or simplify.** The approved shot list already has material, rights and timing for every beat.
+**When this default does not apply.** The approved shot list already has material, rights and timing for every beat.
 
 **Acceptance.** A documentary claim is supported by its cited evidence; illustrations are identifiable as such. Every placed shot has a source ID and every beat fits the intended duration.
 
@@ -561,7 +561,7 @@ An essay or lesson needs footage that illustrates its argument without turning a
 
 An authoritative source changed after a course was approved and its effect on lessons and assessments is unclear. Versioned impact ledger and proposed edits at the appropriate course stage.
 
-**Skip or simplify.** The change is metadata-only and no course claim or assessment references that field.
+**When this default does not apply.** The change is metadata-only and no course claim or assessment references that field.
 
 **Acceptance.** Every changed passage has a disposition. Recheck any answer key or feedback tied to a superseded claim and preserve approval gates for locked content.
 
@@ -575,7 +575,7 @@ An authoritative source changed after a course was approved and its effect on le
 
 A revised codebook or new interview batch may change how the same passage is coded. Change matrix with passage IDs, definition versions and unresolved decisions.
 
-**Skip or simplify.** Only labels were renamed with a verified one-to-one map.
+**When this default does not apply.** Only labels were renamed with a verified one-to-one map.
 
 **Acceptance.** Same sampled IDs under both versions; one row per passage/code pair; report per-code counts and counterexamples. Treat agreement as agreement, not truth. Blind the second pass to first-pass decisions or describe anchoring as a limitation.
 
@@ -587,7 +587,7 @@ A revised codebook or new interview batch may change how the same passage is cod
 
 An answer combines retrieved passages and numbered citations. Claim-to-passage table and a corrected local answer draft.
 
-**Skip or simplify.** An exact lookup already returns the original passage verbatim.
+**When this default does not apply.** An exact lookup already returns the original passage verbatim.
 
 **Acceptance.** Verify every cited ID resolves and manually inspect the strongest contradictory passage; report coverage and unsupported claims separately.
 
@@ -599,7 +599,7 @@ An answer combines retrieved passages and numbered citations. Claim-to-passage t
 
 A learner can pass a lesson by memorizing the wording. Assessment, answer rationale and objective-to-item map.
 
-**Skip or simplify.** The objective only asks for recall and the existing item already measures it.
+**When this default does not apply.** The objective only asks for recall and the existing item already measures it.
 
 **Acceptance.** Every distractor has an explanatory rationale; a changed scenario cannot be solved solely by matching the lesson wording.
 
@@ -611,7 +611,7 @@ A learner can pass a lesson by memorizing the wording. Assessment, answer ration
 
 A tailored application introduces claims about experience, metrics or tools. Local application draft and claim ledger ready for owner review.
 
-**Skip or simplify.** Simple formatting change with a verified identical claim set.
+**When this default does not apply.** Simple formatting change with a verified identical claim set.
 
 **Acceptance.** Every factual claim resolves to supplied evidence; unsupported requirements remain gaps; produce no submission.
 
@@ -623,7 +623,7 @@ A tailored application introduces claims about experience, metrics or tools. Loc
 
 An unusually cheap trip survives the deterministic schedule and fare filters. Local shortlist with evidence time, uncertainty and rejected candidates.
 
-**Skip or simplify.** Ordinary fares or incomplete return legs can be removed by a filter.
+**When this default does not apply.** Ordinary fares or incomplete return legs can be removed by a filter.
 
 **Acceptance.** Test timezone cutoffs at both boundaries; an expired quote, one-way price or one-person fare cannot pass as a verified two-person trip.
 
@@ -635,7 +635,7 @@ An unusually cheap trip survives the deterministic schedule and fare filters. Lo
 
 A local project log needs a separate reviewable version for another audience. Local preview and field inclusion ledger.
 
-**Skip or simplify.** The target is private and shares the source permissions.
+**When this default does not apply.** The target is private and shares the source permissions.
 
 **Acceptance.** Run forbidden-field sentinel tests on the exported artifact and inspect one nested path; preserve private original; no publication.
 
@@ -647,7 +647,7 @@ A local project log needs a separate reviewable version for another audience. Lo
 
 Capture imports fragment one concept into near-duplicate notes. Reversible merge map and local patch proposal.
 
-**Skip or simplify.** Exact duplicate hashes or broken links can be handled by a script.
+**When this default does not apply.** Exact duplicate hashes or broken links can be handled by a script.
 
 **Acceptance.** Every original ID resolves; conflicting definitions remain explicit; simulate redirects before writing any note.
 
@@ -659,7 +659,7 @@ Capture imports fragment one concept into near-duplicate notes. Reversible merge
 
 A learning plan advances because a polished project shipped, but independent transfer has not been tested. Unseen exercise and rubric, followed by an evidence row only after the learner attempts it.
 
-**Skip or simplify.** Reuse a recent blind probe when it used the same objective, an unseen task and a recorded rubric.
+**When this default does not apply.** Reuse a recent blind probe when it used the same objective, an unseen task and a recorded rubric.
 
 **Acceptance.** Withhold the solution from the learner packet. If no learner attempt exists, report assessment pending and do not advance the competency.
 
@@ -671,7 +671,7 @@ A learning plan advances because a polished project shipped, but independent tra
 
 A goal board has many active subgoals but little progress on its parent outcome. Revised local goal-map proposal and a short blocked list.
 
-**Skip or simplify.** Reordering cards or checking off known actions is enough. Run cycle and orphan checks directly first; involve a planner only for a remaining prioritization decision.
+**When this default does not apply.** Reordering cards or checking off known actions is enough. Run cycle and orphan checks directly first; involve a planner only for a remaining prioritization decision.
 
 **Acceptance.** No cycles or orphan actions; respect stated capacity; leave prioritization assumptions visible for owner review.
 
@@ -683,7 +683,7 @@ A goal board has many active subgoals but little progress on its parent outcome.
 
 An existing clip note from intake has a disputed number, quotation, visual claim or timestamp that requires targeted verification. Timestamp-linked Markdown note and unresolved excerpt list.
 
-**Skip or simplify.** A high-confidence transcript alone already answers the capture question.
+**When this default does not apply.** A high-confidence transcript alone already answers the capture question.
 
 **Acceptance.** Check every number, quotation and attribution against its modality and time range; preserve the source identifier for deduplication.
 
@@ -697,7 +697,7 @@ An existing clip note from intake has a disputed number, quotation, visual claim
 
 Turn a bug report into a minimal reproduction, a failing test, a fix, and proof the test now passes. Use when: A bug is reported with enough detail to try reproducing it. A minimal reproduction note, a regression test, a fix, and test output before and after. The owner reviews: The failing and passing test runs and the diff.
 
-**Skip or simplify.** Skip if the cause and fix are obvious from the report and a test already covers the area.
+**When this default does not apply.** Skip if the cause and fix are obvious from the report and a test already covers the area.
 
 **Acceptance.** The new test fails on the original code and passes on the fix; the full suite passes; the diff touches only files related to the cause.
 
@@ -711,7 +711,7 @@ Turn a bug report into a minimal reproduction, a failing test, a fix, and proof 
 
 Upgrade one library or tool version, fix what breaks, and show the project still works, with a way back. Use when: A dependency is out of date, has a security fix, or blocks other work. The upgrade diff, a list of breaking changes handled, before and after test runs, and rollback steps. The owner reviews: Baseline and after test summaries and the breaking-change checklist.
 
-**Skip or simplify.** Skip patch releases with no breaking notes when automated updates already handle them.
+**When this default does not apply.** Skip patch releases with no breaking notes when automated updates already handle them.
 
 **Acceptance.** Test results after the upgrade match or beat the baseline; every listed breaking change that touches the code is handled; the lockfile changes only for this dependency and its required updates.
 
@@ -725,7 +725,7 @@ Upgrade one library or tool version, fix what breaks, and show the project still
 
 Move data to a new schema or system with a dry run, row-level checks and a tested way back. Use when: A table, file format or store must change shape and the data matters. Migration and rollback scripts, a dry-run report on a copy, verification results and a run order. The owner reviews: The dry-run report with counts, checksums and a successful rollback.
 
-**Skip or simplify.** Skip for disposable data that can be regenerated.
+**When this default does not apply.** Skip for disposable data that can be regenerated.
 
 **Acceptance.** On the copy: row counts match the mapping, keys stay unique, unchanged fields checksum equal, and running rollback restores a byte-equal or checksum-equal source.
 
@@ -739,7 +739,7 @@ Move data to a new schema or system with a dry run, row-level checks and a teste
 
 Write or refresh user and developer docs from what the code actually does, with every example run. Use when: Docs are missing or stale, or before handing a project to someone new. Doc pages, a list of examples with their run results, and a list of code behaviour the docs could not explain. The owner reviews: The example run table and the walkthrough notes.
 
-**Skip or simplify.** Skip if docs are generated and current.
+**When this default does not apply.** Skip if docs are generated and current.
 
 **Acceptance.** Every code example runs and matches its shown output; every option or function named in the docs exists in the code.
 
@@ -753,7 +753,7 @@ Write or refresh user and developer docs from what the code actually does, with 
 
 Turn meeting notes or a transcript into decisions and actions with an owner and a due date, and list what is unclear. Use when: After a meeting where decisions or tasks were agreed. A decisions list, an action table (action, owner, due, source line, status) and a draft follow-up summary marked not sent. The owner reviews: The action table with source lines and the unclear-items list.
 
-**Skip or simplify.** Skip for meetings with no decisions or tasks.
+**When this default does not apply.** Skip for meetings with no decisions or tasks.
 
 **Acceptance.** Every action and decision cites a source line; no action has an invented owner or date; unclear items are listed separately.
 
@@ -765,7 +765,7 @@ Turn meeting notes or a transcript into decisions and actions with an owner and 
 
 List the clauses in a contract or policy that matter for a stated concern, compare them with your checklist, and flag questions for a qualified reviewer. Use when: Before signing or renewing an agreement, or when a policy change may affect you. A clause table (checklist item, section, quoted text, plain summary), a change list against the previous version, and questions for a lawyer. The owner reviews: The clause table with exact quotes and the question list.
 
-**Skip or simplify.** Skip if a lawyer is already reviewing the document for the same concern.
+**When this default does not apply.** Skip if a lawyer is already reviewing the document for the same concern.
 
 **Acceptance.** Every checklist item has a section reference or is marked not found; every quoted clause matches the document text exactly; the output states it is not legal advice.
 
@@ -777,7 +777,7 @@ List the clauses in a contract or policy that matter for a stated concern, compa
 
 Compare actual spending and income with the budget, explain the biggest differences, and propose next-period changes. Use when: At month or quarter end, or when spending looks off track. A variance table, a reconciliation note, explanations for large variances and a proposed reforecast. The owner reviews: The reconciled variance table with explanations.
 
-**Skip or simplify.** Skip if all lines are within the agreed tolerance.
+**When this default does not apply.** Skip if all lines are within the agreed tolerance.
 
 **Acceptance.** Actual totals equal the export total; every export line maps to a budget line or is listed unmapped; every variance above tolerance has an explanation or is marked unknown.
 
@@ -789,7 +789,7 @@ Compare actual spending and income with the budget, explain the biggest differen
 
 Group a pile of reviews, survey answers or support tickets into themes with counts and quotes, so the owner sees what matters most. Use when: Feedback has piled up from several sources and you need to decide what to fix or build next. A theme table (theme, definition, count, share, example quotes) and a ranked summary. The owner reviews: The theme table with counts, agreement figure and quotes.
 
-**Skip or simplify.** Skip with fewer than about 30 items; read them directly.
+**When this default does not apply.** Skip with fewer than about 30 items; read them directly.
 
 **Acceptance.** Every item is coded; theme counts add up to coded items; sample agreement is reported; each quote is verbatim from an item.
 
@@ -803,7 +803,7 @@ Group a pile of reviews, survey answers or support tickets into themes with coun
 
 Rebuild the timeline of something that went wrong, find the contributing causes, and propose fixes with owners. Use when: After an outage, data mistake, missed delivery or any incident worth not repeating. A timeline with sources, a contributing-causes list and proposed fixes, written without blame. The owner reviews: The sourced timeline and the fix list with checks.
 
-**Skip or simplify.** Skip for trivial incidents with an obvious one-line fix already applied.
+**When this default does not apply.** Skip for trivial incidents with an obvious one-line fix already applied.
 
 **Acceptance.** Every timeline entry has a source; gaps are marked; every proposed fix names a measurable check; no individual is named as a cause.
 
@@ -817,7 +817,7 @@ Rebuild the timeline of something that went wrong, find the contributing causes,
 
 Build a first-week checklist for a new team member or contributor from the real setup steps, tools and contacts, tested on a clean setup. Use when: Someone new is joining, or the last newcomer struggled. An ordered checklist, a dry-run log and a list of steps that depend on others. The owner reviews: The checklist and the clean-setup dry-run log.
 
-**Skip or simplify.** Skip if a current checklist was used successfully recently.
+**When this default does not apply.** Skip if a current checklist was used successfully recently.
 
 **Acceptance.** Every setup step was followed on a clean setup and passed, or its failure is logged; every step that needs access names the role that grants it.
 
@@ -831,7 +831,7 @@ Build a first-week checklist for a new team member or contributor from the real 
 
 Compare a physical count with system stock records, explain each difference and propose adjustments for the owner to approve. Use when: After a cycle count or full count, or when stock records are suspected to be wrong. A variance table with causes, a recount list and a proposed adjustment list with total value impact, all for owner approval. The owner reviews: The variance table, the reconciliation lines and the adjustment proposal with its value impact.
 
-**Skip or simplify.** Skip if counts match records within the agreed tolerance.
+**When this default does not apply.** Skip if counts match records within the agreed tolerance.
 
 **Acceptance.** Sum of variances equals total counted minus total recorded; every variance over the tolerance has a cause or is on the recount list; no adjustment is applied.
 
@@ -845,7 +845,7 @@ Compare a physical count with system stock records, explain each difference and 
 
 Propose reorder points, safety stock and order quantities per SKU from sales history and supplier lead times. Use when: Stockouts or excess stock are recurring, or lead times or demand have changed. A per-SKU table: current and proposed reorder point, safety stock, order quantity, backtest stockouts and average stock, with flags. The owner reviews: The per-SKU proposal with the backtest columns and the flag list.
 
-**Skip or simplify.** Skip SKUs with too little history; set them by hand.
+**When this default does not apply.** Skip SKUs with too little history; set them by hand.
 
 **Acceptance.** Every proposed value is reproducible from the stated formula and inputs; the backtest reports stockouts and average stock for current and proposed settings; SKUs below the history minimum are excluded and listed.
 
@@ -859,7 +859,7 @@ Propose reorder points, safety stock and order quantities per SKU from sales his
 
 Put several supplier quotes on the same footing (unit cost, landed cost, lead time, terms) so the owner can choose. Use when: You have two or more quotes for the same items and they differ in units, terms or extras. A comparison table (supplier, unit, landed cost, lead time, terms, validity, spec gaps) and a short recommendation with reasons. The owner reviews: The normalised comparison table and the tester's recomputation.
 
-**Skip or simplify.** Skip if one supplier is required by contract.
+**When this default does not apply.** Skip if one supplier is required by contract.
 
 **Acceptance.** Every number traces to a quote line or a stated assumption; landed costs recomputed by the tester match within rounding; spec gaps are listed per supplier.
 
@@ -873,7 +873,7 @@ Put several supplier quotes on the same footing (unit cost, landed cost, lead ti
 
 Prepare a complete purchase order from an approved choice of supplier and items, ready for the owner to review and send. Use when: A supplier and items have been chosen and the order needs writing up correctly. A purchase order document marked DRAFT – NOT SENT and a one-page approval summary. The owner reviews: The draft PO and the tester's check list with the budget result.
 
-**Skip or simplify.** Skip if the supplier's portal builds the order for you.
+**When this default does not apply.** Skip if the supplier's portal builds the order for you.
 
 **Acceptance.** Every line price equals the quote price; totals add up; total is at or under the budget limit or the excess is flagged; the document says draft and is not sent.
 
@@ -887,7 +887,7 @@ Prepare a complete purchase order from an approved choice of supplier and items,
 
 Match what was ordered, what arrived and what was invoiced, line by line, and list what to dispute before paying. Use when: Goods have arrived and an invoice is in, before payment is approved. A match table (SKU, ordered, received, invoiced, PO price, invoice price, status) and a pay or hold proposal with dispute points. The owner reviews: The match table and the pay or hold proposal.
 
-**Skip or simplify.** Skip for prepaid or very small orders under your match threshold.
+**When this default does not apply.** Skip for prepaid or very small orders under your match threshold.
 
 **Acceptance.** Every invoice line is matched or flagged unmatched; every mismatch beyond tolerance is listed with its amount; the proposal pays nothing itself.
 
@@ -901,7 +901,7 @@ Match what was ordered, what arrived and what was invoiced, line by line, and li
 
 Find stock that is not selling or is far above need, estimate the cost of holding it, and propose what to do with each item. Use when: Storage is tight, cash is tied up, or before a stocktake or season change. A classified SKU table and an action proposal with expected cash released and margin effect, for owner decision. The owner reviews: The classified table and the action proposal with its cash effect.
 
-**Skip or simplify.** Skip if stock turns are healthy across the range.
+**When this default does not apply.** Skip if stock turns are healthy across the range.
 
 **Acceptance.** Every SKU is classified by the stated thresholds; class values sum to total stock value; items received inside the threshold window are not marked dead.
 
@@ -915,7 +915,7 @@ Find stock that is not selling or is far above need, estimate the cost of holdin
 
 Estimate what a proposed price change does to revenue, margin and units, with the assumptions shown, before the owner decides. Use when: A supplier cost changes, a competitor moves, or you plan a price change on a group of products. A scenario table per product and in total, the break-even demand change, and a decision note. The owner reviews: The scenario table and the break-even figures.
 
-**Skip or simplify.** Skip for one item with negligible sales.
+**When this default does not apply.** Skip for one item with negligible sales.
 
 **Acceptance.** The no-change scenario equals current revenue and margin; every scenario shows its demand assumption; break-even is computed per product.
 
@@ -927,7 +927,7 @@ Estimate what a proposed price change does to revenue, margin and units, with th
 
 Find and propose fixes for duplicate, inconsistent or incomplete product records (names, units, barcodes, categories). Use when: Reports disagree, duplicates appear, or before importing products into a new system. An issue list and a proposed change file (old value, new value, reason) with a rollback copy of the original rows. The owner reviews: The change file grouped by risk and the validation results.
 
-**Skip or simplify.** Skip if the product list is small and already clean.
+**When this default does not apply.** Skip if the product list is small and already clean.
 
 **Acceptance.** Every proposed change has a reason; every barcode in the result passes its check digit; no barcode is shared by two SKUs; the original rows are saved unchanged.
 
@@ -943,7 +943,7 @@ Find and propose fixes for duplicate, inconsistent or incomplete product records
 
 Turn a set of approved source material into a dated posting calendar with one clear idea per slot. Use when: You have a backlog of articles, notes, talks or product updates and need a few weeks of planned posts across channels. A calendar table (CSV or Markdown) with date, channel, idea, source link, format and status=draft for every slot. The owner reviews: The calendar table and the tester's rule report showing zero failing rows.
 
-**Skip or simplify.** Skip if you post fewer than once a week or already have a calendar; just draft the next post.
+**When this default does not apply.** Skip if you post fewer than once a week or already have a calendar; just draft the next post.
 
 **Acceptance.** Every row cites a supplied source; no row falls on a blackout date; each channel matches its stated cadence; no idea repeats within the repeat window.
 
@@ -957,7 +957,7 @@ Turn a set of approved source material into a dated posting calendar with one cl
 
 Rewrite one approved long piece (article, talk, report) into posts that fit each platform's length and format. Use when: A long piece is approved and you want native versions for several platforms rather than one pasted link. A set of draft posts, one file or section per platform, each with character count and the source passage it relies on. The owner reviews: The drafts side by side with their source passages and the limit table.
 
-**Skip or simplify.** Skip for a single platform or a short piece; edit one post by hand.
+**When this default does not apply.** Skip for a single platform or a short piece; edit one post by hand.
 
 **Acceptance.** Each draft is within its platform limit; every factual claim maps to a passage in the long piece; no caveat present in the source is dropped from a claim that depends on it.
 
@@ -971,7 +971,7 @@ Rewrite one approved long piece (article, talk, report) into posts that fit each
 
 Produce several opening hooks and captions for one post and score them against an agreed rubric so the owner picks with reasons. Use when: A post matters enough to test wording, and you can name what a good hook must do. A table of variants with rubric scores, flags and a ranked shortlist of three with reasons. The owner reviews: The locked rubric, the blind score table and the three-variant shortlist.
 
-**Skip or simplify.** Skip for routine posts; one good draft is enough.
+**When this default does not apply.** Skip for routine posts; one good draft is enough.
 
 **Acceptance.** The rubric is recorded before variants; at least five variants differ in approach; every score cites a rubric line; no shortlisted variant contains a banned phrase or an unsupported claim.
 
@@ -985,7 +985,7 @@ Produce several opening hooks and captions for one post and score them against a
 
 Sort a batch of public comments and direct messages by what they need and draft replies for the owner to approve. Use when: A batch of comments or messages has built up and you need to answer the ones that matter first. A triage table (item id, label, priority, action) and a reply draft file keyed by item id, all marked draft. The owner reviews: The triage table, the escalation list and the reply drafts with the tester's zero-violation report.
 
-**Skip or simplify.** Skip for a handful of messages; reply directly.
+**When this default does not apply.** Skip for a handful of messages; reply directly.
 
 **Acceptance.** Every item has one label and an action; every safety or legal item is marked escalate with no draft; no draft contains a commitment outside the guidelines or repeats personal data.
 
@@ -999,7 +999,7 @@ Sort a batch of public comments and direct messages by what they need and draft 
 
 Read exported post metrics, separate signal from noise, and propose a few testable changes for the next cycle. Use when: You have at least a month of exported post data and want to decide what to change next. A short report: group table with counts and rates, flagged small groups, and up to three hypotheses with a test for each. The owner reviews: The reconciled group table and the three hypotheses with their tests.
 
-**Skip or simplify.** Skip with fewer than about 20 posts or when nothing will change next cycle.
+**When this default does not apply.** Skip with fewer than about 20 posts or when nothing will change next cycle.
 
 **Acceptance.** Group totals equal export totals; every rate shows its count; groups under the stated minimum are flagged, not ranked; each hypothesis names a measurable outcome for next cycle.
 
@@ -1013,7 +1013,7 @@ Read exported post metrics, separate signal from noise, and propose a few testab
 
 Collect what peers and the wider field posted recently, with links and dates, and say what is worth responding to. Use when: Before planning a new cycle or when a topic is moving fast in your field. A sourced table of items and a short list of trends, each with supporting links and a respond or ignore recommendation. The owner reviews: The sourced item table and the respond or ignore list.
 
-**Skip or simplify.** Skip if you will not change plans based on the result.
+**When this default does not apply.** Skip if you will not change plans based on the result.
 
 **Acceptance.** Every item has a link and a date inside the window; every listed trend cites at least the stated number of independent sources.
 
@@ -1027,7 +1027,7 @@ Collect what peers and the wider field posted recently, with links and dates, an
 
 Check a set of draft posts against the brand guide and for claims that need evidence or a disclosure before the owner posts them. Use when: Drafts are ready and include product claims, numbers, comparisons, testimonials or paid partnerships. Per draft: claims table (claim, evidence or unsupported, disclosure needed), voice notes and suggested edits. The owner reviews: The claims table per draft with evidence links and disclosure flags.
 
-**Skip or simplify.** Skip for purely personal or factual announcements with no claims.
+**When this default does not apply.** Skip for purely personal or factual announcements with no claims.
 
 **Acceptance.** Every claim in every draft appears in the table; no claim is marked supported without an evidence entry; every paid or affiliate draft has a disclosure flag.
 
@@ -1041,7 +1041,7 @@ Check a set of draft posts against the brand guide and for claims that need evid
 
 Check post images, graphics and captions for alt text, readable contrast, legible text size and accessible hashtags before posting. Use when: Posts include images, text-on-image graphics, video or many hashtags. Per post: alt text, fixed hashtags, contrast and size measurements, and a list of images to redesign. The owner reviews: The per-image table of alt text, contrast ratio and text size.
 
-**Skip or simplify.** Skip for text-only posts.
+**When this default does not apply.** Skip for text-only posts.
 
 **Acceptance.** Every image has alt text within limits; every text-on-image area has a measured contrast ratio with failures under 4.5:1 listed; every multi-word hashtag is camel-case.
 

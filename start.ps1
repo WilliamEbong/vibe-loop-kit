@@ -73,7 +73,12 @@ if (!$NoBrowser) {
     $claimed = $false
     try { $marker = [IO.File]::Open((Join-Path $sessionDir 'opened'),'CreateNew','Write','None'); $marker.Dispose(); $claimed = $true }
     catch [IO.IOException] { }
-    if ($claimed) { & (Join-Path $PSScriptRoot 'open-viewer.ps1') -Url $url } else { Write-Host "Viewer: $url" }
+    if ($claimed) {
+        $viewerMode = if ($env:VIBE_LOOP_VIEWER) { $env:VIBE_LOOP_VIEWER } else { 'app' }
+        & (Join-Path $PSScriptRoot 'open-viewer.ps1') -Url $url -WarningVariable openWarnings
+        $linkOnly = $viewerMode -eq 'none' -or @($openWarnings | Where-Object { "$_" -match 'Open the local viewer at' }).Count
+        [IO.File]::WriteAllText((Join-Path $sessionDir $(if ($linkOnly) { 'link-printed' } else { 'window-opened' })),[DateTime]::UtcNow.ToString('o'))
+    } else { Write-Host "Viewer: $url" }
 }
 if ($PSCmdlet.ParameterSetName -eq 'Preview') {
     Write-Output $url

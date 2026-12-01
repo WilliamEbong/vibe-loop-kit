@@ -1,0 +1,10 @@
+- [x] T1 Contract (contract.md) and A24 pointer (controller).
+- [x] T2 Graph JSON: catalog.cjs graph, SaveGraph, Propose binding (controller).
+- [x] T3 Session Approve, briefs, Next, Wait, Register, Helper (controller).
+- [x] T4 Review, NodeDone, Checks, ReviewerVerdict, FinalReview with kit-run Codex and learning (controller).
+- [x] T5 Audit with transcript helper check (controller).
+- [x] T6 Team cut needs owner words; Log takes paths; "planned" wording (controller).
+- [x] T7 tests/session.tests.ps1; existing suites still exit 0 (controller).
+- [ ] T8 Viewer draws graphSpec, sessions, helpers (viewer).
+- [ ] T9 Skill and docs for session mode (instructions).
+- [ ] T10 Live proof runs 1 and 2 (orchestrator).

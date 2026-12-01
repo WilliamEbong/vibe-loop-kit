@@ -146,6 +146,8 @@ body.stack .state{display:inline}
 .lab.side-left{text-align:right}.lab.side-left b,.lab.side-left span{margin:0 0 0 auto}
 .lab.working b{color:#fff}
 .lab .lessons{color:var(--faint);font-size:11px}   /* the lessons the planner used; the list is in the reveal and the detail */
+.lab .sess{color:var(--faint);font-size:11px}   /* the real session behind an agent node; open it from the Claude app sidebar */
+.lab.tight{font-size:11px;line-height:1.3}.lab.tight b{font-size:12px}.lab.tight b,.lab.tight span{overflow-wrap:anywhere}   /* three or more agents side by side on a phone */
 .lab.working span,.lab.waiting span{color:var(--text)}
 .lab.failed span,.lab.stopped span{color:#fff}
 .term-lab b{font-size:11px;font-weight:500}
