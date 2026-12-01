@@ -232,7 +232,7 @@ More detail, including every message a run can end with and how routing works, i
 | The chat doesn't know what Vibe Loop is | Run `install.ps1` (step 3), then start a **new** Claude Code or Codex session. |
 | The run ends in **SETUP NEEDED** | `.vibe-loop\checks.json` has no confirmed finish line. Fill in `sourcePaths`, `testPaths` and at least one check (step 4). |
 | The window didn't open | The chat prints a local link, so open that. To choose how the window opens, set `VIBE_LOOP_VIEWER` to `app` (the default), `browser` or `none`. |
-| The window went blank after a while | The server stops 5 minutes after no page is showing it, unless a run is in progress. Ask the chat for "the Vibe Loop status" and it restarts it on the same link. |
+| The window went blank after a while | The server stops 5 minutes after no page is showing it, unless a run is in progress. The chat restarts it on the same link at its next step of the run, or when you ask for "the Vibe Loop status". |
 | The window says "The second review didn't run" (the report says "Codex review skipped") | The Codex CLI isn't installed or failed. The run still finishes, but without that cross-check. |
 | The window says "Not responding" | The runner stopped without finishing. Ask the chat "Why did it stop?"; it explains from the session log and can run it again. |
 | The run ends in **STOP** | It needs a decision from you. Read the reason in the window. Changes already made stay in your project. |

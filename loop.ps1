@@ -277,6 +277,8 @@ try {
         . (Join-Path $PSScriptRoot 'codex\session.ps1'); . (Join-Path $PSScriptRoot 'codex\session-actions.ps1'); . (Join-Path $PSScriptRoot 'codex\audit.ps1')
         if ($Action -eq 'Audit') { $out = @(AuditAction); $lock.Dispose(); $out | Select-Object -SkipLast 1; exit [int]$out[-1] }
         if ($Action -eq 'Next') {
+            # Like Status, restart a viewer that stopped mid-run, on its saved address. Wait's peeks never start one.
+            if (!$Peek -and [IO.File]::Exists((Join-Path $dir 'ready')) -and $latest) { try { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser | Out-Null } catch { } }
             if (!$sessionRun -or $phase -ne 'approved') {
                 $say = switch ($phase) { 'planning' { if ($latest -and [int]$latest.revision -ge 1 -and (!$approved -or [int]$latest.revision -gt [int]$approved.revision) -and !($sentBack -and !$fixProposed) -and !($intentGap -and [int]$latest.revision -le [int]$intentGap.revision)) { 'approve' } else { 'propose' } } 'intent' { 'intent' } 'review' { 'wait-owner' } 'stopped' { 'stopped' } default { 'finished' } }
                 $text = @{propose='Propose a revision.';approve='A proposal waits for approval.';intent=$(if ($intentWait.held) { "$($intentWait.held) Check it against the request, then record -Action Intent." } else { 'The run passed. Check it against the request, then record -Action Intent.' });'wait-owner'='Waiting for the owner to accept or send back.';stopped='The run stopped. Read the reason in the log and propose the next revision.';finished='The run is finished. Run -Action Audit and report.'}[$say]

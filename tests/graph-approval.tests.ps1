@@ -61,6 +61,12 @@ exit 0')
     $status=& "$kit/loop.ps1" -Action Status -Project $scratch -Session $vid | Out-String
     if ($status -notmatch ('Viewer: '+[regex]::Escape($url))) { throw "Status did not restore the viewer: $status" }
     if ((Invoke-WebRequest -UseBasicParsing -Uri ($url+'events')).StatusCode -ne 200) { throw 'Restored viewer not serving' }
+    # Backlog 13: Next restarts a stopped viewer too (the orchestrator calls Next far more often than Status).
+    Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like "*$vid*" } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+    $nextOut=& "$kit/loop.ps1" -Action Next -Project $scratch -Session $vid | Out-String
+    if ($nextOut.Substring($nextOut.IndexOf('{')) -notmatch '"do":') { throw "Next output is no longer plain JSON: $nextOut" }
+    try { $code=(Invoke-WebRequest -UseBasicParsing -Uri ($url+'events')).StatusCode } catch { $code=0 }
+    if ($code -ne 200) { throw 'Next did not restart the stopped viewer on its link' }
     [IO.File]::WriteAllText("$vdir/cancel",'test complete')
     # Plan origin (contract A1): scratch, default as drafted, customised, unknown ID refused.
     if ((Get-Content -Encoding UTF8 "$sessionDir/events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object kind -eq proposal | Select-Object -First 1).origin -ne 'scratch') { throw 'Missing scratch origin' }
