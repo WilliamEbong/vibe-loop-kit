@@ -183,7 +183,7 @@ function View {
     $g = BoundLine 'GRAPH'
     $v = [ordered]@{revision=[int]$approved.revision;graph=$g;team=(BoundLine 'TEAM');round=1;nodes=[ordered]@{};gates=@{};gateFiles=@{};gateFindings=@{};end=$null;proposal=$prop}
     $specs = @($g.nodes) + @([pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()})
-    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0} }
+    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue} }
     # A registration in an earlier revision of this graph session still names the node's session (fix rounds and
     # later revisions go back to the same session).
     foreach ($e in $history) {
@@ -195,6 +195,7 @@ function View {
         switch ($e.kind) {
             'node' { if ([int]$e.round -lt $n.round) { continue }; if ($e.briefed) { $n.briefed = $true }; if ($e.go) { $n.go = $true; $n.goRound = [int]$e.round }; $n.state = $e.state; $n.sent = [bool]$e.sent; $n.round = [int]$e.round; if ($e.file) { $n.file = $e.file }; if ($e.state -ne 'stalled') { $n.lastUtc = ParseUtc $e.utc }; if ($e.registered) { $n.regUtc = ParseUtc $e.utc } }
             'helper' { $n.helpers += $e; $n.lastUtc = ParseUtc $e.utc }
+            'busy' { if ($n) { $n.lastUtc = ParseUtc $e.utc; $n.busyUntil = $n.lastUtc.AddMinutes([int]$e.minutes) } }
             'review' { if ($n) { $n.reviews += $e; $n.lastUtc = ParseUtc $e.utc } }
             'stalled' { if ($n) { $n.stalls += $e } }
             'gate' {
@@ -615,6 +616,7 @@ function WriteBriefs($v) {
         $lines += @('## Fix rounds', '', 'Findings may arrive later as a message naming a findings file. Fix them in this same session, then run Review and NodeDone again.', '',
             '## Rules', '', '- Do not commit, push, publish or message any person. Purchases, posts and sends are only drafted and proposed.',
             "- Record an obstacle with: $(KitLine 'Log' "-Kind tried -Text '<what happened>'")",
+            "- Waiting on a long job of your own (speech, a build, a render)? Say when you will next have news (1 to 60 minutes), so the kit does not nudge you as quiet: $(KitLine 'Working' "-Node $($s.id) -Minutes 20 -Text '<what is running>'")",
             "- If you are truly blocked, record it with -Kind blocker and say why in your last message.")
         WriteText (Brief $s.id) (($lines | Where-Object { $null -ne $_ }) -join "`r`n")
     }
@@ -667,6 +669,8 @@ function StallAction($v,$n,$cfg) {
     if (!$last) { $last = ParseUtc $approved.utc }
     $running = @($n.reviews | Select-Object -Last 1 | Where-Object { $_.state -eq 'running' -and $_.pid -and (Get-Process -Id ([int]$_.pid) -ErrorAction SilentlyContinue) })
     if ($running.Count) { $limit = [Math]::Max($limit,60 * ([double]$cfg.minutesPerCall + 2)) }
+    # An agent that reported a long job of its own (Working -Minutes N) is quiet by plan until then.
+    if ($n.busyUntil -gt $last) { $limit = [Math]::Max($limit,($n.busyUntil - $last).TotalSeconds + 60) }
     $quiet = ([DateTime]::UtcNow - $last).TotalSeconds
     $stalls = @($n.stalls | Where-Object { (ParseUtc $_.utc) -gt $last })
     $who = if ($n.session) { $n.session } else { "the $($n.spec.label) session" }

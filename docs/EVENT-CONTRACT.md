@@ -226,3 +226,7 @@ background), the graph file (built-in, catalog and project graphs in one form, b
 size default need `teamCut.ownerWords` in both modes (A17 changes: `teamReason` alone no longer cuts). The session log
 accepts paths and links (A14 changes: only credentials are refused, up to 2000 characters). In background mode a
 lead's planning call is reported as "Planned in N s".
+
+## Session-mode fixes (2026-12-01)
+
+A25. Additive. `busy` {`node`, `minutes` (1 to 60), `text`, `utc`}: written by `-Action Working`; the node is not nudged as quiet until `utc` plus `minutes`.

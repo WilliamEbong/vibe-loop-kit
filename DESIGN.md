@@ -140,3 +140,8 @@ Peers in one column share a position along the flow and sit at equal distances e
 ## Plain window (2026-11-28, opus3 spec)
 
 The reader has never coded. `plain(M)` in `viewer/app.js` turns the model into everything a person reads at rest; `model()` is unchanged. At rest the window shows the header (the words "Vibe Loop", a short headline of the request, and one state chip), an optional demo banner and one status card: a heading, one sentence on what is happening now, the reason when there is one, any skipped review (always said, never hidden), and under "Say this in your chat" a quoted sentence with a Copy button and a muted line saying which chat. Everything else sits in closed native `<details>`: Your request, The plan, What happened, What it learned, Technical details. Raw runner text appears only in Technical details. Node labels are the agent name and one status word. Every Codex review, final or not, is called "Second review", and the Checks node is "Test run". Times are local h:mm. The connection is shown only when it is lost. The word tables (`STOPS`, `SETUPS`, `SKIPS`, `ROLE_LINE`) are exported and checked against every `throw` in `codex/run.ps1`.
+
+## Session-mode fixes from real runs (2026-12-01)
+
+- Next restarts a stopped viewer on its saved address, as Status does. Wait's peeks never start one.
+- An agent waiting on a long job of its own reports it with `-Action Working -Node <id> -Minutes <1-60> -Text <what>`. The kit does not nudge it as quiet until that time has passed (plus a minute), and nudges as usual after that. A later report moves the time again.

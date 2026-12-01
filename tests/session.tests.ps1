@@ -499,6 +499,41 @@ class FakeCodex {
     $sessions += $s4
     $r = Loop $p2 @('-Action','Status','-Session',$s4,'-NoViewer')
     Check ($r.out -match '"run":\s*"background"' -and $r.out -match 'they are not sessions')'A plan without run:session is plainly background mode'
+
+    # ---------------- Run 3: the 1 Dec 2026 backlog (a content agent the builder follows, and a tester) -------------
+    $p3 = "$fixture\run3"
+    $script:engine = 'claude'
+    $script:rev = 1
+    & "$PSScriptRoot\make-trial.ps1" -Path $p3 | Out-Null
+    $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json
+    $cfg3 | Add-Member -NotePropertyName stallMinutes -NotePropertyValue 0.02 -Force
+    $cfg3.maxRounds = 5
+    [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
+    [void][IO.Directory]::CreateDirectory("$p3\docs"); [IO.File]::WriteAllText("$p3\docs\script.md","Line one.`n")
+    $g3 = [ordered]@{id='script-and-cart';label='Script and cart';reason='The builder works from the script the content agent writes.';nodes=@(
+        [ordered]@{id='content';kind='content-architect';label='Content architect';job='Write docs/script.md.';paths=@('docs');helpers=0;review=$true;after=@()},
+        [ordered]@{id='builder';kind='builder';label='Builder';job='Fix src/cart.js from the script.';paths=@('src');helpers=0;review=$true;after=@('content')},
+        [ordered]@{id='tester';kind='tester';label='Tester';job='Write the cart tests.';paths=@('test');helpers=0;review=$true;after=@()})}
+    [IO.File]::WriteAllText("$fixture\g3.json",($g3 | ConvertTo-Json -Depth 6))
+    $null = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g3.json")
+    $prop3 = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';others=@('caveman: use')};task='Fix the cart from the script';criteria='1. total() of an empty cart is 0.';reason='Custom graph';graph='script-and-cart';size='small'}
+    [IO.File]::WriteAllText("$fixture\p7.json",($prop3 | ConvertTo-Json -Depth 4))
+    $r = Loop $p3 @('-Action','Propose','-ProposalFile',"$fixture\p7.json")
+    $s7 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s7
+    $null = Agent $p3 $s7 'claude-orch7' 'local_orch7' @('-Action','Approve','-Revision','1')
+    foreach ($a in 'content','builder','tester','reviewer') { Transcript "claude-$a-7" 0; $null = Agent $p3 $s7 "claude-$a-7" "local_$($a)7" @('-Action','Register','-Node',$a,'-Name',"VL $a") }
+    function Agent7([string]$node,[string[]]$argv) { Agent $p3 $s7 "claude-$node-7" "local_$($node)7" $argv }
+    # Backlog 5: an agent waiting on its own long job says when it will next have news; it is not nudged before then.
+    $r = Agent7 'content' @('-Action','Working','-Node','content','-Minutes','0','-Text','Rendering the audio')
+    Check ($r.out -match 'Minutes must be a whole number from 1 to 60') 'Working refuses 0 minutes (backlog 5)'
+    $r = Agent7 'content' @('-Action','Working','-Node','content','-Minutes','61','-Text','Rendering the audio')
+    Check ($r.out -match 'Minutes must be a whole number from 1 to 60') 'Working caps the minutes at 60 (backlog 5)'
+    $r = Agent7 'content' @('-Action','Working','-Node','content','-Minutes','5','-Text','Rendering the audio')
+    Check ($r.out -match 'next news within 5 minute' -and [IO.File]::ReadAllText("$p3\.vibe-loop\sessions\$s7\r1\briefs\content.md") -match '-Action Working .*-Node content -Minutes') 'An agent can report working with its next news in N minutes, and its brief says how (backlog 5)'
+    Start-Sleep -Seconds 2
+    $n = Next $p3 $s7
+    Check (@($n.actions | Where-Object { $_.node -eq 'content' -and $_.do -eq 'wait' }).Count -eq 1 -and @($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'nudge' }).Count -eq 1) 'A long job reported with Working is not nudged as quiet; a quiet agent still is (backlog 5)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

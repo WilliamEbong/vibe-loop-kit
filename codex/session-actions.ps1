@@ -64,6 +64,18 @@ function HelperAction {
     Emit ([ordered]@{kind='helper';node=$Node;helper=$id;state=$State;job=$said;model='sonnet';source='self-reported';text=$said;utc=(NowUtc)})
     "Recorded helper $(if ($id) { "$id " })$State for $Node."
 }
+# Backlog 5: "working, next news in N minutes" while the agent waits on a long job of its own (speech, a build).
+function WorkingAction {
+    $v = View; NeedRunning $v
+    $n = NodeOf $v $Node
+    RequireCaller $n
+    RequireGo $n
+    if (!$n.session) { throw "Register node $Node first." }
+    if ($Minutes -lt 1 -or $Minutes -gt 60) { throw 'Working needs -Minutes: Minutes must be a whole number from 1 to 60. Report again when that time is up.' }
+    $said = OneLine $Text 'Text' 300
+    Emit ([ordered]@{kind='busy';node=$Node;minutes=$Minutes;text=$said;utc=(NowUtc)})
+    "Recorded: $Node is working ($said), next news within $Minutes minute(s). Report again with Working, or run Review or NodeDone, before then."
+}
 function ReviewAction {
     $v = View; NeedRunning $v
     $n = NodeOf $v $Node
