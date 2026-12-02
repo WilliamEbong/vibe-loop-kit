@@ -806,7 +806,7 @@ class FakeCodex {
     [IO.File]::WriteAllText("$p5\.vibe-loop\checks.json",($cfg5 | ConvertTo-Json -Depth 6))
     $out = Propose21 $p10
     Check ($out -match 'Time budget: 30 minutes \(0\.5 of the last comparable run') 'The project''s fraction in checks.json comes before the user-level one (backlog 21)'
-    Check ($out -match 'past timings this plan takes about 50 minutes, over its time budget of 30' -and $out -match 'one agent, the checks and one final review') 'Propose says when the team cannot fit the budget on past timings and names a smaller plan (backlog 21)'
+    Check ($out -match 'past timings this plan takes about 55 minutes, over its time budget of 30' -and $out -match 'one agent, the checks and one final review') 'Propose says when the team cannot fit the budget on past timings and names a smaller plan (backlog 21)'
     $over = [ordered]@{} + $p10; $over.minutesBudget = 45
     $out = Propose21 $over
     Check ($out -match 'budgetReason') 'A budget above the computed one is refused without a reason (backlog 21)'

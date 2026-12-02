@@ -115,11 +115,11 @@ function LastComparableRun([string]$projectPath,[string]$graph,[string]$size) {
 # The time budget fraction: the project's checks.json, else the user's settings.json in VIBE_LOOP_HOME, else 1 (no cut).
 function BudgetFraction($cfg) {
     $f = $null
-    if ($cfg -and $cfg.PSObject.Properties['budgetFraction']) { $f = $cfg.budgetFraction }
+    if ($cfg -and $null -ne $cfg.budgetFraction) { $f = $cfg.budgetFraction }
     else {
         $vibeHome = if ($env:VIBE_LOOP_HOME) { $env:VIBE_LOOP_HOME } else { Join-Path $HOME '.vibe-loop' }
         $file = Join-Path $vibeHome 'settings.json'
-        if ([IO.File]::Exists($file)) { try { $s = [IO.File]::ReadAllText($file) | ConvertFrom-Json; if ($s.PSObject.Properties['budgetFraction']) { $f = $s.budgetFraction } } catch { } }
+        if ([IO.File]::Exists($file)) { try { $s = [IO.File]::ReadAllText($file) | ConvertFrom-Json; if ($null -ne $s.budgetFraction) { $f = $s.budgetFraction } } catch { } }
     }
     if ($null -eq $f) { return 1.0 }
     if (($f -isnot [int] -and $f -isnot [long] -and $f -isnot [double] -and $f -isnot [decimal]) -or $f -le 0 -or $f -gt 1) { throw 'budgetFraction must be a number above 0 and at most 1 (checks.json or settings.json in the global notes folder).' }

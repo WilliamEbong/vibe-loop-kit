@@ -628,17 +628,19 @@ try {
             # Backlog 21: on this project's past timings per agent, can this team fit the budget? A suggestion, not a refusal.
             $fitLine = ''
             if ($budget) {
-                $past = @{}; foreach ($run in @(MeasurementRuns $projectPath)) { foreach ($a in @($run.minutes.PSObject.Properties | Where-Object { $_ })) { if (!$past[$a.Name]) { $past[$a.Name] = @() }; $past[$a.Name] += [double]$a.Value.working + [double]$a.Value.review } }
+                $past = @{}; foreach ($run in @(MeasurementRuns $projectPath)) { foreach ($a in @($run.minutes.PSObject.Properties | Where-Object { $_ })) { if (!$past.ContainsKey($a.Name)) { $past[$a.Name] = @() }; $past[$a.Name] += [double]$a.Value.working + [double]$a.Value.review } }
                 $median = { param($xs) $s = @($xs | Sort-Object); if (!$s.Count) { 0 } elseif ($s.Count % 2) { $s[[int][Math]::Floor($s.Count / 2)] } else { ($s[$s.Count / 2 - 1] + $s[$s.Count / 2]) / 2 } }
                 $all = & $median @($past.Values | ForEach-Object { $_ })
                 if ($all -gt 0) {
-                    $est = @{}; foreach ($n in @($graphSpec.nodes)) { $mine = if ($last -and $last.minutes) { $last.minutes.($n.id) } else { $null }; $est[$n.id] = if ($mine) { [double]$mine.working + [double]$mine.review } elseif ($past[$n.id]) { & $median $past[$n.id] } else { $all } }
+                    $est = @{}; foreach ($n in @($graphSpec.nodes)) { $mine = if ($last -and $last.minutes) { $last.minutes.($n.id) } else { $null }; $est[$n.id] = if ($mine) { [double]$mine.working + [double]$mine.review } elseif ($past.ContainsKey($n.id)) { & $median $past[$n.id] } else { $all } }
                     $memo = @{}
                     $longest = $null; $longest = { param($id) if (!$memo.ContainsKey($id)) { $node = @($graphSpec.nodes | Where-Object { $_.id -eq $id })[0]; $memo[$id] = $est[$id] + [double](@(@($node.after) | ForEach-Object { & $longest $_ }) + 0 | Measure-Object -Maximum).Maximum }; $memo[$id] }
-                    $total = [Math]::Round([double](@(@($graphSpec.nodes) | ForEach-Object { & $longest $_.id }) | Measure-Object -Maximum).Maximum,1)
+                    # The budget is wall-clock time: add what the last comparable run spent after its agents finished (checks, final review).
+                    $overhead = 0.0
+                    if ($last -and $last.minutes) { $finish = [double](@(@($last.minutes.PSObject.Properties | Where-Object { $_ }) | ForEach-Object { [double]$_.Value.working + [double]$_.Value.review + [double]$_.Value.waiting }) + 0 | Measure-Object -Maximum).Maximum; $overhead = [Math]::Max(0,[double]$last.elapsedMinutes - $finish) }
+                    $total = [Math]::Round([double](@(@($graphSpec.nodes) | ForEach-Object { & $longest $_.id }) | Measure-Object -Maximum).Maximum + $overhead,1)
                     if ($total -gt $budget.minutes) {
-                        $smallest = [Math]::Round([double](@($est.Values) | Measure-Object -Minimum).Minimum,1)
-                        $fitLine = "Warning: on this project's past timings this plan takes about $total minutes, over its time budget of $($budget.minutes) minutes. $(if (@($graphSpec.nodes).Count -gt 1 -or $size -ne 'small') { "A smaller plan would fit better: one agent, the checks and one final review (size small, a saved graph with reviewer: false), about $smallest minutes on past timings." } else { 'Cut the criteria to what the owner asked for, or set minutesBudget with budgetReason.' }) The choice is yours."
+                        $fitLine = "Warning: on this project's past timings this plan takes about $total minutes, over its time budget of $($budget.minutes) minutes. $(if (@($graphSpec.nodes).Count -gt 1 -or $size -ne 'small') { "A smaller plan would fit better: one agent, the checks and one final review (size small, a saved graph with reviewer: false)." } else { 'Cut the criteria to what the owner asked for, or set minutesBudget with budgetReason.' }) The choice is yours."
                     }
                 }
             }
