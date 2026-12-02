@@ -232,3 +232,4 @@ lead's planning call is reported as "Planned in N s".
 A25. Additive. `busy` {`node`, `minutes` (1 to 60), `text`, `utc`}: written by `-Action Working`; the node is not nudged as quiet until `utc` plus `minutes`.
 `node` events with `state` `done` carry `workHash` (the hash of the node's files and report); a later done with another hash sends the nodes that follow it back (`state` `fixing`, a findings file ending `-after-<node>.md`).
 `proposal.skills` holds one key per standard skill, `others`, and `names` (key to display name); a plan from before this change has only ponytail, specKit and graphify.
+`merge` {`node`, `state` (`merged` or `conflict`), `branch`, `commit`, `from`, `files`, `text`}: a worktree node's branch merged into the project folder, or stopped on a conflict. A node's registration carries `worktree` and `branch` when it runs in its own worktree, and its `open` action carries `worktree`.

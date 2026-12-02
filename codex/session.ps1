@@ -89,6 +89,15 @@ function RelPath([string]$p,[string]$field) {
     if ($top -in $SessionProtected) { throw "$field may not own $top." }
     return $r
 }
+function SamePath([string]$a,[string]$b) { $a -and $b -and [IO.Path]::GetFullPath($a).TrimEnd('\') -eq [IO.Path]::GetFullPath($b).TrimEnd('\') }
+# git in a folder; exit, output and error text. A missing git is exit -1.
+function GitRun([string[]]$argv,[string]$cwd=$projectPath) {
+    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$git) { return @{exit=-1;out='';err='git was not found'} }
+    $r = RunProcess $git.Source $argv '' 60 $cwd
+    return @{exit=$r.exit;out="$($r.stdout)".Trim();err="$($r.stderr)".Trim()}
+}
+function RepoTop([string]$dir) { $r = GitRun @('rev-parse','--show-toplevel') $dir; if ($r.exit -eq 0 -and $r.out) { $r.out -replace '/','\' } else { '' } }
 function Under([string]$path,[string]$owned) { $a = $path.ToLowerInvariant(); $b = $owned.ToLowerInvariant(); $a -eq $b -or $a.StartsWith("$b/") }
 
 # --- Graphs -----------------------------------------------------------------------------------------------------
@@ -108,7 +117,7 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
     $ids = @{}
     foreach ($n in $nodes) {
         if ($n -isnot [Management.Automation.PSCustomObject]) { throw 'Each node must be an object.' }
-        foreach ($prop in $n.PSObject.Properties) { if ($prop.Name -cnotin 'id','kind','label','job','paths','helpers','review','after') { throw "Unsupported node key: $($prop.Name)." } }
+        foreach ($prop in $n.PSObject.Properties) { if ($prop.Name -cnotin 'id','kind','label','job','paths','helpers','review','after','worktree') { throw "Unsupported node key: $($prop.Name)." } }
         if ($n.id -isnot [string] -or !(SlugOk $n.id 30) -or $n.id -in $SessionReserved) { throw "Invalid node id: $($n.id). Use lower-case words joined by hyphens, not a gate name." }
         if ($ids[$n.id]) { throw "Duplicate node id: $($n.id)." }
         $ids[$n.id] = $true
@@ -125,7 +134,11 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
         $review = if (Has $n 'review') { $n.review } else { $true }
         if ($review -isnot [bool]) { throw "Node $($n.id) review must be true or false." }
         $after = @($n.after | Where-Object { $null -ne $_ })
-        $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;after=@($after);defaultHelpers=$default}
+        # Backlog 12: a node may run in its own git worktree, only when the project is the root of a git repository.
+        $worktree = if (Has $n 'worktree') { $n.worktree } else { $false }
+        if ($worktree -isnot [bool]) { throw "Node $($n.id) worktree must be true or false." }
+        if ($worktree -and !(SamePath (RepoTop $projectPath) $projectPath)) { throw "Node $($n.id) asks for its own worktree, but the project is not the root of a git repository. Leave worktree out: the agents share the project folder." }
+        $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;after=@($after);defaultHelpers=$default;worktree=$worktree}
     }
     foreach ($n in $out.nodes) { foreach ($a in $n.after) { if ($a -isnot [string] -or !$ids[$a] -or $a -eq $n.id) { throw "Node $($n.id) follows an unknown node: $a." } } }
     # No cycles: repeatedly remove nodes whose predecessors are gone.
@@ -219,11 +232,13 @@ function View {
     $g = BoundLine 'GRAPH'
     $v = [ordered]@{revision=[int]$approved.revision;graph=$g;team=(BoundLine 'TEAM');round=1;nodes=[ordered]@{};gates=@{};gateFiles=@{};gateFindings=@{};end=$null;proposal=$prop}
     $specs = @($g.nodes) + @([pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()})
-    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue} }
+    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue;worktree='';branch='';merged='';conflicts=@()} }
     # A registration in an earlier revision of this graph session still names the node's session (fix rounds and
     # later revisions go back to the same session).
     foreach ($e in $history) {
-        if ($e.kind -eq 'node' -and $e.registered -and $v.nodes.Contains("$($e.node)")) { $n = $v.nodes["$($e.node)"]; $n.session = $e.session; $n.hostId = "$($e.hostId)"; $n.claudeId = "$($e.claudeSessionId)"; $n.transcript = "$($e.transcript)" }
+        if ($e.kind -eq 'node' -and $e.registered -and $v.nodes.Contains("$($e.node)")) { $n = $v.nodes["$($e.node)"]; $n.session = $e.session; $n.hostId = "$($e.hostId)"; $n.claudeId = "$($e.claudeSessionId)"; $n.transcript = "$($e.transcript)"; $n.worktree = "$($e.worktree)"; $n.branch = "$($e.branch)" }
+        # A worktree node's branch is merged into the project folder up to this commit (backlog 12), across revisions.
+        if ($e.kind -eq 'merge' -and $v.nodes.Contains("$($e.node)")) { $n = $v.nodes["$($e.node)"]; if ($e.state -eq 'merged') { $n.merged = "$($e.commit)"; $n.conflicts = @() } else { $n.conflicts = @($e.files) } }
     }
     foreach ($e in (SinceApproval)) {
         if ($e.round -and [int]$e.round -gt $v.round -and $e.kind -in 'node','gate') { $v.round = [int]$e.round }
@@ -559,7 +574,7 @@ function SaveFixGraph($v,[string[]]$ids) {
     $g = $v.graph
     $id = ($g.id.Substring(0,[Math]::Min($g.id.Length,36)).TrimEnd('-')) + '-fix'
     $label = "$($g.label) (fix)"; if ($label.Length -gt 60) { $label = $label.Substring(0,60).TrimEnd() }
-    $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;after=@($n.after | Where-Object { $_ -in $ids })} })
+    $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;after=@($n.after | Where-Object { $_ -in $ids });worktree=[bool]$n.worktree} })
     $save = [ordered]@{id=$id;label=$label;source='project';reason="Fix revision for the findings left at the round limit: $($ids -join ', ').";defaultId="$($g.defaultId)";nodes=$nodes;reviewer=[ordered]@{job=$g.reviewer.job;helpers=[int]$g.reviewer.helpers}}
     $null = NormalizeGraph ($save | ConvertTo-Json -Depth 6 | ConvertFrom-Json) (SessionCfg) 'small' 'project'
     WriteText (Join-Path (GraphFolder) "$id.json") (JsonOut $save)
@@ -665,6 +680,7 @@ function WriteBriefs($v) {
             '## How you work', '', (RoleText $s.kind), '',
             '## Your paths', '',
             $(if ($isReviewer) { 'You edit no project files. You judge the whole change.' } elseif (@($s.paths).Count) { "You own: $(@($s.paths) -join ', '). Edit nothing else." } else { 'You edit no project files; your report is your output.' }),
+            $(if ($s.worktree) { "You work in your own git worktree, on your own branch, opened from the project's last commit; run every kit command from that worktree folder. Other agents' files are in the project folder $projectPath, so read them there. Commit your own paths on your branch (git add $(@($s.paths) -join ' '); git commit -m '<what>') before each Review and NodeDone: the kit merges your branch's commits into the project folder then, so the agents that follow you see them. That is the one commit you make: never push, merge, or commit in the project folder. If the kit reports a merge conflict, decide each named file's content in your worktree, commit, and run Review again; the kit then takes your committed file." } else { '' }),
             "Write your report to $(ReportFile $s.id): what you did, what is left, and for each check you ran one line 'CHECK: <command> -> <result>' (or one line 'NOCHECK: <reason>' when none can run). NodeDone refuses a report without one.",
             $(if ($upstream.Count) { "Read these reports first:`n$($upstream -join "`n")" } else { '' }), '',
             '## Do not cover', '', $(if ($others.Count) { $others -join "`n" } else { '- Nothing else is assigned.' }), 'Do not edit files you do not own.', '',
@@ -771,9 +787,9 @@ function OpenOrSend($v,$n,[bool]$go) {
     $text = if ($go) { 'The orchestrator was told to open this session.' } else { 'Opened early; it waits for the go message.' }
     if (!$n.session) {
         NodeEvent $v $n $state $text @{sent=$true;briefed=$true;go=$go}
-        $a.do = 'open'; $a.name = SessionName $v $n.spec; $a.model = 'opus'
+        $a.do = 'open'; $a.name = SessionName $v $n.spec; $a.model = 'opus'; $a.worktree = [bool]$n.spec.worktree
         $a.prompt = "Read $(Brief $n.spec.id) and do what it says."
-        $a.say = "Open a new session for $($n.spec.label) on Opus in the project folder (not a worktree) named '$($a.name)', with the prompt given."
+        $a.say = "Open a new session for $($n.spec.label) on Opus $(if ($a.worktree) { 'in its own worktree of the project (use_worktree: true)' } else { 'in the project folder (not a worktree)' }) named '$($a.name)', with the prompt given."
     } else {
         NodeEvent $v $n $state "Revision $($v.revision): sent its new brief." @{sent=$true;briefed=$true;go=$go}
         $a.do = 'send'; $a.session = $n.session; $a.hostId = $n.hostId

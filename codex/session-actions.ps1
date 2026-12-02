@@ -40,11 +40,20 @@ function RegisterAction {
         $stalledOut = @($n.stalls | Where-Object { [int]$_.attempt -ge 2 -and (ParseUtc $_.utc) -gt $n.regUtc -and (ParseUtc $_.utc) -ge $n.lastUtc }).Count -and $n.state -ne 'done'
         if (!$same -and !$stalledOut) { throw "Node $Node already runs in session '$($n.session)'. Fix rounds go to that same session; a new session may take over only after the old one stalled." }
     }
+    # Backlog 12: a worktree node registers from its own worktree of the project's repository; the kit records it.
+    $wt = @{worktree='';branch=''}
+    if ($n.spec.worktree) {
+        $top = RepoTop (Get-Location).ProviderPath
+        if (!$top -or (SamePath $top $projectPath)) { throw "$Node runs in its own worktree: open its session with use_worktree: true, then register from that worktree's folder." }
+        $common = { param($d) (GitRun @('rev-parse','--path-format=absolute','--git-common-dir') $d).out -replace '/','\' }
+        if (!(SamePath (& $common $top) (& $common $projectPath))) { throw "The folder $top is not a worktree of the project's repository." }
+        $wt = @{worktree=$top;branch=(GitRun @('rev-parse','--abbrev-ref','HEAD') $top).out}
+    }
     $n.session = $name; $n.hostId = $hostId
     $transcript = FindTranscript $claudeId
     $registeredState = if ($n.go) { 'working' } else { 'waiting' }
-    NodeEvent $v $n $registeredState $(if ($n.go) { "Started in session '$name'." } else { "Registered as '$name'; waiting for the go message." }) @{registered=$true;claudeSessionId=$claudeId;transcript=$transcript;source=$(if ($transcript) { 'transcript' } else { 'self-reported' })}
-    "Registered $Node as '$name'$(if (!$transcript) { ' (no transcript found: helper records will be self-reported)' }). $(if ($n.go) { "Now do your job from your brief: $(Brief $Node)" } else { "Do nothing else until the kit's go message arrives." })"
+    NodeEvent $v $n $registeredState $(if ($n.go) { "Started in session '$name'." } else { "Registered as '$name'; waiting for the go message." }) @{registered=$true;claudeSessionId=$claudeId;transcript=$transcript;source=$(if ($transcript) { 'transcript' } else { 'self-reported' });worktree=$wt.worktree;branch=$wt.branch}
+    "Registered $Node as '$name'$(if ($wt.worktree) { " (worktree $($wt.worktree), branch $($wt.branch))" })$(if (!$transcript) { ' (no transcript found: helper records will be self-reported)' }). $(if ($n.go) { "Now do your job from your brief: $(Brief $Node)" } else { "Do nothing else until the kit's go message arrives." })"
 }
 function HelperAction {
     $v = View; NeedRunning $v
@@ -85,6 +94,7 @@ function ReviewAction {
     if (!$n.session) { throw "Register node $Node first." }
     if (!$n.spec.review) { throw "Review is off for $Node in this plan; run NodeDone." }
     if ($n.state -eq 'done') { throw "$Node is done for round $($v.round)." }
+    MergeNode $v $n
     $r = $v.round
     $k = 1 + @($n.reviews | Where-Object { [int]$_.round -eq $r -and $_.state -ne 'running' }).Count
     $cap = 1 + [int]$v.team.fixRounds
@@ -123,6 +133,46 @@ function ReviewAction {
     if ($final -in 'revise','stale') { 'Confirm each finding against the code, fix what is real, then run Review again.' }
     else { "Next: $(KitLine 'NodeDone' "-Node $Node -Text '<one-line summary>'")" }
 }
+# Backlog 12: bring a worktree node's committed branch into the project folder (at Review and NodeDone, so before any
+# agent that follows it gets its go, and again in fix rounds). Per file changed on the branch since the last merge:
+# take the branch's file when the project's copy is unchanged since then (or already equal, or the node settled a
+# conflict on it); otherwise it is a conflict, nothing is written, and the node gets it back as a finding. The kit
+# writes working files only (git restore --worktree): no commit, no merge commit, no index change in the project.
+function MergeNode($v,$n) {
+    if (!$n.spec.worktree) { return }
+    if (!$n.worktree -or ![IO.Directory]::Exists($n.worktree)) { throw "No worktree is recorded for $($n.spec.id). Register again from your worktree folder." }
+    $paths = @($n.spec.paths)
+    $dirty = GitRun (@('status','--porcelain','--') + $paths) $n.worktree
+    if ($dirty.out) { throw "Commit your work in your worktree first (git add $($paths -join ' '); git commit -m '<what>'), then run this again. Not committed: $(@($dirty.out -split '\r?\n' | Select-Object -First 5) -join '; ')" }
+    $head = (GitRun @('rev-parse','HEAD') $n.worktree).out
+    $from = if ($n.merged) { $n.merged } else { (GitRun @('merge-base','HEAD',$head)).out }
+    if (!$head -or !$from) { throw "The kit could not read the branch of $($n.spec.id) in $($n.worktree)." }
+    if ($head -eq $from) { return }
+    $changed = @(((GitRun (@('diff','--name-only','--no-renames',$from,$head,'--') + $paths)).out -split '\r?\n') | Where-Object { $_ })
+    $take = @(); $conflicts = @()
+    foreach ($rel in $changed) {
+        $full = Join-Path $projectPath ($rel -replace '/','\')
+        $base = (GitRun @('rev-parse','--verify','-q',"${from}:$rel")).out
+        $theirs = (GitRun @('rev-parse','--verify','-q',"${head}:$rel")).out
+        $ours = if ([IO.File]::Exists($full)) { (GitRun @('hash-object','--',$rel)).out } else { '' }
+        if ($ours -eq $theirs) { continue }
+        if ($ours -eq $base -or $rel -in @($n.conflicts)) { $take += [pscustomobject]@{rel=$rel;full=$full;gone=!$theirs} } else { $conflicts += $rel }
+    }
+    if ($conflicts.Count) {
+        $text = "merge conflict: $($conflicts -join ', ') changed both on branch $($n.branch) and in the project folder since the last merge. Decide each file's content in your worktree (compare the project folder's copy), commit, and run Review again: the kit then takes your committed file."
+        Emit ([ordered]@{kind='merge';node=$n.spec.id;state='conflict';branch=$n.branch;commit=$head;files=@($conflicts);text=$text;utc=(NowUtc)})
+        NodeEvent $v $n 'fixing' 'Merge conflict; sent back to the agent.' @{sent=$true;findings=@("[node:$($n.spec.id)] $text")}
+        Log2 'failed' "Merge of $($n.spec.id)'s branch $($n.branch) stopped on a conflict in $($conflicts -join ', ')."
+        throw "FINDING: [node:$($n.spec.id)] $text"
+    }
+    foreach ($c in $take) {
+        if ($c.gone) { if ([IO.File]::Exists($c.full)) { [IO.File]::Delete($c.full) }; continue }
+        $res = GitRun @('restore',"--source=$head",'--worktree','--',$c.rel)
+        if ($res.exit -ne 0) { throw "The kit could not merge $($c.rel) from branch $($n.branch): $($res.err)" }
+    }
+    Emit ([ordered]@{kind='merge';node=$n.spec.id;state='merged';branch=$n.branch;commit=$head;from=$from;files=@($take | ForEach-Object { $_.rel });text="Merged $($take.Count) file(s) from branch $($n.branch).";utc=(NowUtc)})
+    Log2 'done' "Merged $($n.spec.id)'s branch $($n.branch) into the project folder ($($take.Count) file(s))."
+}
 function HelperShortfall($n) {
     $ids = @($n.helpers | Where-Object { $_.helper } | ForEach-Object { $_.helper } | Sort-Object -Unique)
     $open = @(foreach ($h in $ids) { $mine = @($n.helpers | Where-Object { $_.helper -eq $h }); if (@($mine | Where-Object { $_.state -eq 'started' }).Count -gt @($mine | Where-Object { $_.state -eq 'finished' }).Count) { $h } })
@@ -145,6 +195,7 @@ function NodeDoneAction {
     if ($Node -eq 'reviewer') { throw 'The reviewer finishes with -Action ReviewerVerdict.' }
     if (!$n.session) { throw "Register node $Node first." }
     if ($n.state -eq 'done') { return "$Node is already done for round $($v.round)." }
+    MergeNode $v $n
     $report = ReportFile $Node
     if (![IO.File]::Exists($report) -or ![IO.File]::ReadAllText($report).Trim()) { throw "Write your report first: $report" }
     # A run approved before R23 (no skills in its plan) is not asked for a SKILLS line.

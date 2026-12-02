@@ -649,6 +649,67 @@ class FakeCodex {
     $first = Json $r.out
     $b = @($first.actions | Where-Object { $_.node -eq 'builder' })
     Check ($b.Count -eq 1 -and $b[0].do -eq 'send' -and $b[0].hostId -eq 'local_builder7' -and !@($first.actions | Where-Object { $_.node -eq 'content' }).Count) 'The fix revision goes to the same builder session; the other agents are not in it (backlog 7)'
+
+    # ---------------- Run 4: an agent in its own git worktree (backlog 12) --------------------------------------------
+    $wtGraph = [ordered]@{id='builder-in-worktree';label='Builder in a worktree';reason='The builder works on its own branch.';nodes=@(
+        [ordered]@{id='builder';kind='builder';label='Builder';job='Fix src/cart.js.';paths=@('src');helpers=0;review=$true;after=@();worktree=$true},
+        [ordered]@{id='tester';kind='tester';label='Tester';job='Write the cart tests.';paths=@('test');helpers=0;review=$true;after=@('builder')})}
+    [IO.File]::WriteAllText("$fixture\g4.json",($wtGraph | ConvertTo-Json -Depth 6))
+    $r = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g4.json")
+    Check ($r.out -match 'not the root of a git repository') 'worktree: true is refused when the project is not a git repository (backlog 12)'
+    $p4 = "$fixture\run4"
+    $script:rev = 1
+    & "$PSScriptRoot\make-trial.ps1" -Path $p4 | Out-Null
+    function Git4([string]$where,[string[]]$argv) { $ErrorActionPreference = 'Continue'; $o = & git -C $where -c user.name=VibeTest -c user.email=vibe@example.invalid -c core.autocrlf=false @argv 2>&1 | Out-String; return $o }
+    $null = Git4 $p4 @('init','-q'); $null = Git4 $p4 @('add','-A'); $null = Git4 $p4 @('commit','-q','-m','start')
+    $r = Loop $p4 @('-Action','SaveGraph','-GraphFile',"$fixture\g4.json")
+    Check ($r.out -match 'Saved:') 'A project that is a git repository may give a node its own worktree (backlog 12)'
+    $prop4 = [ordered]@{} + $prop3; $prop4.graph = 'builder-in-worktree'; $prop4.criteria = '1. total() of an empty cart is 0 (src/cart.js).'
+    $prop4.skills = [ordered]@{ponytail='use';specKit='skip: no spec here';graphify='skip: not installed';buildContinuously='skip: not installed';pstack='use';others=@()}
+    [IO.File]::WriteAllText("$fixture\p8.json",($prop4 | ConvertTo-Json -Depth 4))
+    $r = Loop $p4 @('-Action','Propose','-ProposalFile',"$fixture\p8.json")
+    $s8 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s8
+    $r = Agent $p4 $s8 'claude-orch8' 'local_orch8' @('-Action','Approve','-Revision','1')
+    $first = Json $r.out
+    $ob = @($first.actions | Where-Object { $_.node -eq 'builder' })[0]; $ot = @($first.actions | Where-Object { $_.node -eq 'tester' })[0]
+    $brief8 = [IO.File]::ReadAllText("$p4\.vibe-loop\sessions\$s8\r1\briefs\builder.md")
+    Check ($ob.do -eq 'open' -and $ob.worktree -eq $true -and $ob.say -match 'own worktree' -and !$ot.worktree -and $brief8 -match 'your own git worktree' -and $brief8 -match 'git commit') 'The open action asks for a worktree for that node only, and its brief says how to work there (backlog 12)'
+    $wt = "$fixture\wt-builder"
+    $null = Git4 $p4 @('worktree','add','-q','-b','vl-builder',$wt)
+    Transcript 'claude-b8' 0; Transcript 'claude-t8' 0
+    Push-Location $p4
+    try { $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Register','-Node','builder','-Name','VL builder') } finally { Pop-Location }
+    Check ($r.out -match 'runs in its own worktree') 'A worktree node cannot register from the project folder (backlog 12)'
+    $null = Agent $p4 $s8 'claude-t8' 'local_t8' @('-Action','Register','-Node','tester','-Name','VL tester')
+    Push-Location $wt
+    try {
+        $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Register','-Node','builder','-Name','VL builder')
+        Check ($r.out -match 'Registered builder' -and $r.out -match 'vl-builder') 'A worktree node registers from its worktree, and the kit records its branch (backlog 12)'
+        $null = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Helper','-Node','builder','-State','none','-Text','Small job')
+        [IO.File]::WriteAllText("$wt\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
+        Report $p4 $s8 'builder' 'Fixed total.'
+        $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Review','-Node','builder')
+        Check ($r.out -match 'Commit your work') 'Review refuses uncommitted work in the worktree (backlog 12)'
+        $null = Git4 $wt @('commit','-q','-am','fix total')
+        $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Review','-Node','builder')
+        Check ($r.out -match 'Review 1 of round 1: pass' -and [IO.File]::ReadAllText("$p4\src\cart.js") -match 'return 0;') 'Review merges the committed branch into the project folder before Codex reads it (backlog 12)'
+        # Someone else changes the builder's file in the project folder; the builder's next commit conflicts with it.
+        [IO.File]::AppendAllText("$p4\src\cart.js","// edited in the project folder`n")
+        [IO.File]::AppendAllText("$wt\src\cart.js","module.exports.applyDiscount = (t) => t;`n")
+        $null = Git4 $wt @('commit','-q','-am','add discount')
+        $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Review','-Node','builder')
+        Check ($r.out -match 'FINDING: .*merge conflict.*src/cart.js' -and [IO.File]::ReadAllText("$p4\src\cart.js") -notmatch 'applyDiscount' -and (Get-Content "$temp\vibe-graph-$s8\events.jsonl" | Where-Object { $_ -match '"kind":"merge"' -and $_ -match '"state":"conflict"' })) 'A merge conflict goes back to the node as a finding and changes nothing (backlog 12)'
+        # The builder decides the file's content in its worktree and commits; the kit takes it.
+        [IO.File]::AppendAllText("$wt\src\cart.js","// edited in the project folder`n")
+        $null = Git4 $wt @('commit','-q','-am','resolve')
+        $r = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','Review','-Node','builder')
+        $r2 = Agent $p4 $s8 'claude-b8' 'local_b8' @('-Action','NodeDone','-Node','builder')
+        Check ($r.out -match 'pass' -and [IO.File]::ReadAllText("$p4\src\cart.js") -match 'applyDiscount' -and $r2.out -match 'Done: builder') 'After the node resolves the conflict on its branch, the kit merges it and the node closes (backlog 12)'
+    } finally { Pop-Location }
+    $n = Next $p4 $s8
+    Check (@($n.actions | Where-Object { $_.node -eq 'tester' -and $_.go }).Count -eq 1 -and [IO.File]::ReadAllText("$p4\src\cart.js") -match 'applyDiscount') 'The dependent agent gets its go only after the branch is merged into the project folder (backlog 12)'
+    $null = Git4 $p4 @('worktree','remove','--force',$wt)
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

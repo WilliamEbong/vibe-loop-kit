@@ -48,6 +48,9 @@ try {
   assert.doesNotMatch(skill, /opened <node> as/, 'SKILL.md: still asks the orchestrator to log a session id');
   assert.match(skill, /exact file names and counts/, 'SKILL.md: the planner is not told to write exact file names and counts (backlog 10)');
   assert.match(skill, /`propose` that names a `graph`/, 'SKILL.md: the fix revision after the round limit is not described (backlog 7)');
+  assert.match(skill, /`worktree: true`/, 'SKILL.md: the planner is not told about a worktree per agent (backlog 12)');
+  assert.match(skill, /overlaps, or builds and tests run in parallel that interfere/, 'SKILL.md: no guidance on when to choose a worktree (backlog 12)');
+  assert.match(lead, /own git worktree/, 'roles/lead.md: no worktree exception to the commit rule (backlog 12)');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
