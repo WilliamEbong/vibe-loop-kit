@@ -11,11 +11,27 @@ function RequireCaller($n) {
     $claudeId = "$env:CLAUDE_CODE_SESSION_ID"; $hostId = "$env:CLAUDE_CODE_HOST_SESSION_ID"
     if (($n.hostId -and $hostId -ne $n.hostId) -or (!$n.hostId -and $n.claudeId -and $claudeId -ne $n.claudeId)) { throw "Only the session registered for $($n.spec.id) ('$($n.session)') may record its work." }
 }
+# What the agents that follow a node read: its files, or its report when it owns no files (backlog 2, 19).
+function OutputHash($n) { if (@($n.spec.paths).Count) { WorkHash $n -NoReport } else { WorkHash $n } }
+# Backlog 2 and 19: when a node's output differs from the last one it handed over (done or Ready), the done or working
+# agents that follow it are sent back in this round to check their work against it. Call before recording the new hash.
+function SendDependentsBack($v,$n,[string]$hash) {
+    # $history was read before this command recorded its own event, so the last match is the previous handover.
+    $before = @(SinceApproval | Where-Object { $_.node -eq $n.spec.id -and $_.workHash -and (($_.kind -eq 'node' -and $_.state -eq 'done') -or $_.kind -eq 'ready') } | Select-Object -Last 1)
+    if (!$before.Count -or $before[0].workHash -eq $hash) { return }
+    $deps = @(WorkNodes $v | Where-Object { $_.state -in 'done','working' -and $_.go -and @($_.spec.after) -contains $n.spec.id })
+    foreach ($d in $deps) {
+        $file = Join-Path (RevFolder) "findings\$($d.spec.id)-r$($v.round)-after-$($n.spec.id).md"
+        WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $n.spec.id)). Your work follows it. Check your files against the new output, fix what no longer matches, then run Review and NodeDone again.`r`n"
+        NodeEvent $v $d 'fixing' "The $($n.spec.label) changed its output; sent back to check against it." @{sent=$false;file=$file;findings=@("[node:$($d.spec.id)] the $($n.spec.label) changed its output in round $($v.round)")}
+    }
+    if ($deps.Count) { "Sent back in this round, because they follow $($n.spec.id) and its output changed: $(@($deps | ForEach-Object { $_.spec.id }) -join ', ')." }
+}
 # One hash over a node's files and its report: a passing review counts only for the files it read.
-function WorkHash($n) {
+function WorkHash($n,[switch]$NoReport) {
     $parts = @(foreach ($kv in ((FilesUnder $projectPath @($n.spec.paths)).GetEnumerator() | Sort-Object Key)) { "$($kv.Key)=$((Get-FileHash -LiteralPath $kv.Value).Hash)" })
     $report = ReportFile $n.spec.id
-    if ([IO.File]::Exists($report)) { $parts += "report=$((Get-FileHash -LiteralPath $report).Hash)" }
+    if (!$NoReport -and [IO.File]::Exists($report)) { $parts += "report=$((Get-FileHash -LiteralPath $report).Hash)" }
     $sha = [Security.Cryptography.SHA256]::Create()
     try { return (($sha.ComputeHash($utf8.GetBytes($parts -join "`n")) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $sha.Dispose() }
 }
@@ -93,10 +109,14 @@ function ReadyAction {
     if ($Node -eq 'reviewer') { throw 'The reviewer has no agents that follow it.' }
     if (!$n.session) { throw "Register node $Node first." }
     if ($n.state -eq 'done') { return "$Node is already done; the agents that follow it can start." }
+    $report = ReportFile $Node
+    if (![IO.File]::Exists($report) -or ![IO.File]::ReadAllText($report).Trim()) { throw "Write your report first: $report. The agents that follow you read it when they start." }
     MergeNode $v $n
     $said = OneLine $Text 'Text' 300
-    Emit ([ordered]@{kind='ready';node=$Node;round=$v.round;workHash=(WorkHash $n);text=$said;utc=(NowUtc)})
+    $hash = OutputHash $n
+    Emit ([ordered]@{kind='ready';node=$Node;round=$v.round;workHash=$hash;text=$said;utc=(NowUtc)})
     Log2 'done' "$Node published its output as ready for the agents that follow it: $said"
+    SendDependentsBack $v $n $hash
     "Recorded: $Node's output is ready for the agents that follow it ($said). Finish your review and NodeDone as usual; if your output changes after this, the kit sends those agents back to check against it."
 }
 function ReviewAction {
@@ -141,10 +161,14 @@ function ReviewAction {
     $rec = KitCodexChunked $prompt @(DiffChunks @($n.spec.paths) 150000 $(if ($since) { $priorDir } else { BaselineDir })) "$(GapNoteText)`n$ReviewProtocol $NodeReviewRule" $base
     # A finding that names no criterion, or a new one on a file unchanged since the last review, is a note (backlog 16).
     $changedSince = if ($since) { @((DiffChunks @($n.spec.paths) 150000 $priorDir) -join "`n" | Select-String '(?m)^=== (\S+)' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }) } else { @() }
-    $earlierFiles = @($earlier | ForEach-Object { if ($_ -match '^\s*([^\s:]+)') { $Matches[1] } })
+    # A finding's file as Codex wrote it (backticks, bold, .\ or backslashes) compared in the diff's own form.
+    $fileOf = { param($t) if ($t -match '^\s*([^\s:]+)') { (($Matches[1] -replace '[`*]','') -replace '\\','/') -replace '^(\./)+','' } else { '' } }
+    $earlierFiles = @($earlier | ForEach-Object { & $fileOf $_ })
+    # A finding on a file this round was reopened for keeps blocking, criterion or not.
+    $reopenedFiles = @(if ($n.file -and [IO.File]::Exists($n.file)) { [regex]::Matches([IO.File]::ReadAllText($n.file),'[\w.\-]+(?:/[\w.\-]+)+') | ForEach-Object { $_.Value } })
     $kept = @(); foreach ($f in @($rec.findings)) {
-        $file = if ($f -match '^\s*([^\s:]+)') { $Matches[1] } else { '' }
-        if ($f -notmatch $CriterionPattern) { $rec.notes += "Not blocking (names no criterion): $f" }
+        $file = & $fileOf $f
+        if ($f -notmatch $CriterionPattern -and $file -notin $reopenedFiles) { $rec.notes += "Not blocking (names no criterion): $f" }
         elseif ($since -and $file -notin $changedSince -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last review): $f" }
         else { $kept += $f }
     }
@@ -248,20 +272,10 @@ function NodeDoneAction {
     if ($Test) { ProveTest $v $n $Test }
     $ideas = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter "$Node-r*.json" -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
     if ($ideas.Count) { ProveBans $ideas @($n.spec.paths) "$Node-review" }
-    $hash = WorkHash $n
-    $before = @(SinceApproval | Where-Object { $_.node -eq $Node -and $_.workHash -and (($_.kind -eq 'node' -and $_.state -eq 'done') -or $_.kind -eq 'ready') } | Select-Object -Last 1)
+    $hash = OutputHash $n
     NodeEvent $v $n 'done' $(if ($summary) { $summary } else { 'Done.' }) @{workHash=$hash}
     "Done: $Node, round $($v.round). Stay available: findings may come back to this session."
-    # Backlog 2: a fix that changed this agent's output sends the done agents that follow it back in the same round.
-    if ($before.Count -and $before[0].workHash -ne $hash) {
-        $deps = @(WorkNodes $v | Where-Object { $_.state -in 'done','working' -and $_.go -and @($_.spec.after) -contains $Node })
-        foreach ($d in $deps) {
-            $file = Join-Path (RevFolder) "findings\$($d.spec.id)-r$($v.round)-after-$Node.md"
-            WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $Node)). Your work follows it. Check your files against the new output, fix what no longer matches, then run Review and NodeDone again.`r`n"
-            NodeEvent $v $d 'fixing' "The $($n.spec.label) changed its output; sent back to check against it." @{sent=$false;file=$file;findings=@("[node:$($d.spec.id)] the $($n.spec.label) changed its output in round $($v.round)")}
-        }
-        if ($deps.Count) { "Sent back in this round, because they follow $Node and its output changed: $(@($deps | ForEach-Object { $_.spec.id }) -join ', ')." }
-    }
+    SendDependentsBack $v $n $hash
 }
 function ChecksAction {
     $v = View; NeedRunning $v

@@ -708,7 +708,7 @@ try {
         "Mode: $mode. $startedText.",
         $(if ($sessionPlan) { "Run: session mode. Every agent is a real Claude Code session opened by the orchestrator. Graph: $($latest.graphSpec.label) ($($latest.graphSpec.source)$(if ($latest.graphSpec.reason) { ": $($latest.graphSpec.reason)" }))." } else { "Run: background mode. The kit's script runs the agents as one-shot calls; they are not sessions. Route: $($latest.graph), work order $($latest.workOrder), specialist $(if ($latest.allowSpecialist) { 'allowed' } else { 'not allowed' })." }), '',
         '## Roles', ($models -join [Environment]::NewLine), '',
-        $(if (@($latest.later).Count) { "## Later (not in this run; for the owner)$([Environment]::NewLine)$((@($latest.later) | ForEach-Object { "- $_" }) -join [Environment]::NewLine)$([Environment]::NewLine)" } else { '' }),
+        $(if (@($latest.later | Where-Object { $_ }).Count) { "## Later (not in this run; for the owner)$([Environment]::NewLine)$((@($latest.later | Where-Object { $_ }) | ForEach-Object { "- $_" }) -join [Environment]::NewLine)$([Environment]::NewLine)" } else { '' }),
         "Limits: maxRounds $($cfgNow.maxRounds), $($cfgNow.minutesPerCall) minutes per call, $($cfgNow.minutesTotal) minutes in total.", '',
         '## Stop conditions (the only reasons an autonomous run returns early)',
         '- A secret, credential, account, payment or paid service that was not provided.',

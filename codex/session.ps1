@@ -445,7 +445,7 @@ function GapNoteText {
     return "`nEarlier gates in this project let these problems through; look for misses like them: $($items -join '; ')."
 }
 # Backlog 16: a node review's finding must name the numbered criterion it breaks, so reviews converge.
-$CriterionPattern = '(?i)\bcriteri(?:on|a)\s*#?\s*\d+'
+$CriterionPattern = '(?i)\bcriteri(?:on|a)\s*[:#]?\s*\d+|\bAC\s*-?\s*\d+'
 $NodeReviewRule = 'Each FINDING must name the numbered acceptance criterion it breaks, as "criterion <n>"; a finding that names none is recorded as a note and does not block.'
 $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered acceptance criterion, the request of this round (the findings it was reopened for), or the agent''s own paths. Report any other behaviour change or edge case the criteria do not ask about as "NOTE: <text>"; notes are reported to the owner and are never sent back as work. Never ask to remove or weaken an existing test. Report each problem as "FINDING: <project-relative path>:<line> - <problem, the criterion it breaks, and proof>". Report a pattern agents must never write as "BAN: <regular expression> :: <message>". Report a test that would have caught a problem as "TEST: <what the test checks>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
 
@@ -726,7 +726,7 @@ function WriteBriefs($v) {
             $(if ($upstream.Count) { "Read these reports first:`n$($upstream -join "`n")" } else { '' }), '',
             '## Do not cover', '', $(if ($others.Count) { $others -join "`n" } else { '- Nothing else is assigned.' }), 'Do not edit files you do not own.', '',
             '## Helpers', '',
-            "You may use up to $([Math]::Max(1,[int]$s.helpers)) Sonnet helper(s) when the job needs wide reading or mapping; none are required. Use the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one you run:", '',
+            "$(if ([int]$s.helpers -ge 1) { "You may use up to $($s.helpers) Sonnet helper(s) when the job needs wide reading or mapping; none are required." } else { 'This plan gives you no helpers; use one only if the job turns out to need wide reading or mapping.' }) Use the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one you run:", '',
             '```powershell', (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State started -Text '<what the helper does>'"), (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State finished -Text '<what it found, one line>'"), '```', '',
             "If you use none, you may say why: $(KitLine 'Helper' "-Node $($s.id) -State none -Text '<reason>'")", ''
         )

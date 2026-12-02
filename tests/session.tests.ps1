@@ -568,6 +568,7 @@ class FakeCodex {
     $sessions += $s7
     $null = Agent $p3 $s7 'claude-orch7' 'local_orch7' @('-Action','Approve','-Revision','1')
     $brief7 = [IO.File]::ReadAllText("$p3\.vibe-loop\sessions\$s7\r1\briefs\content.md")
+    Check ([IO.File]::ReadAllText("$p3\.vibe-loop\sessions\$s7\plan.md") -notmatch 'Later') 'A plan without a later list shows no Later section (backlog 17 review)'
     Check ($brief7 -match 'build-continuously skip: not installed' -and $brief7 -match 'pstack use') 'Every brief lists the choice for each standard skill (backlog 14)'
     foreach ($a in 'content','builder','tester','reviewer') { Transcript "claude-$a-7" 0; $null = Agent $p3 $s7 "claude-$a-7" "local_$($a)7" @('-Action','Register','-Node',$a,'-Name',"VL $a") }
     function Agent7([string]$node,[string[]]$argv) { Agent $p3 $s7 "claude-$node-7" "local_$($node)7" $argv }
@@ -589,12 +590,15 @@ class FakeCodex {
         return (Agent7 $node @('-Action','NodeDone','-Node',$node))
     }
     # Backlog 19: the content agent publishes its script as ready before its review ends; the builder starts at once.
+    $r = Agent7 'content' @('-Action','Ready','-Node','content','-Text','docs/script.md is final')
+    Check ($r.out -match 'Write your report first') 'Ready needs the report the agents that follow will read (backlog 19 review)'
     Report $p3 $s7 'content' 'Script ready; review to follow.'
     $r = Agent7 'content' @('-Action','Ready','-Node','content','-Text','docs/script.md is final')
     $n = Next $p3 $s7
     Check ($r.out -match 'ready for the agents that follow' -and @($n.actions | Where-Object { $_.node -eq 'builder' -and $_.go }).Count -eq 1) 'An agent may publish its output as ready, and the agents that follow it get their go before its review ends (backlog 19)'
     # Backlog 16: a finding that names no acceptance criterion is a note and does not block.
     Queue "FINDING: docs/script.md:1 - the wording could be friendlier`nVERDICT: REVISE"
+    [IO.File]::WriteAllText("$p3\docs\script.md","Line one.`nLine two.`n"); [IO.File]::SetLastWriteTimeUtc("$p3\docs\build\script.html",[IO.File]::GetLastWriteTimeUtc("$p3\docs\script.md"))
     $r = Finish7 'content'
     $n = Next $p3 $s7
     Check (@($n.actions | Where-Object { $_.node -eq 'builder' -and $_.do -eq 'send' -and $_.file -match 'after-content' }).Count -eq 1) 'A change after Ready sends the agents that already started back to check against it (backlog 19)'
@@ -632,10 +636,12 @@ class FakeCodex {
     Check ($r.out -match 'Late finding' -and $r.out -match 'round 2' -and $late.Count -eq 1 -and [IO.File]::ReadAllText($late[0].file) -match 'no empty-cart test' -and $n.round -eq 2) 'A reviewer finding that arrives after the next round was routed is accepted and routed in that round (backlog 3)'
     $null = Agent7 'tester' @('-Action','Review','-Node','tester'); $null = Agent7 'tester' @('-Action','NodeDone','-Node','tester')
     # Backlog 2: the content agent changes its output in the fix round; the builder (after: content) is sent back too.
+    # A Ready after the fix sends them back at once (a later NodeDone then has nothing new to send).
     [IO.File]::WriteAllText("$p3\docs\script.md","Line one. SAVE10 takes 10 percent off.`n")
-    $null = Agent7 'content' @('-Action','Review','-Node','content')
-    $r = Agent7 'content' @('-Action','NodeDone','-Node','content')
+    $r = Agent7 'content' @('-Action','Ready','-Node','content','-Text','script fixed')
     $n = Next $p3 $s7
+    $null = Agent7 'content' @('-Action','Review','-Node','content')
+    $null = Agent7 'content' @('-Action','NodeDone','-Node','content')
     $back = @($n.actions | Where-Object { $_.node -eq 'builder' -and $_.do -eq 'send' })
     Check ($r.out -match 'builder' -and $back.Count -eq 1 -and $back[0].file -and [IO.File]::ReadAllText($back[0].file) -match 'Content architect changed' -and !@($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'send' }).Count) 'A fix that changes an agent''s output sends the agents that follow it back in the same round, and no others (backlog 2)'
     # Backlog 8: the builder's fix adds a badly named file; the failed check goes to the builder, not the first agent.
