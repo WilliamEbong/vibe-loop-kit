@@ -239,7 +239,7 @@ function View {
     $g = BoundLine 'GRAPH'
     $v = [ordered]@{revision=[int]$approved.revision;graph=$g;team=(BoundLine 'TEAM');round=1;nodes=[ordered]@{};gates=@{};gateFiles=@{};gateFindings=@{};end=$null;proposal=$prop}
     $specs = @($g.nodes) + @(if ($g.reviewer) { [pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()} })
-    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue;worktree='';branch='';merged='';conflicts=@()} }
+    foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue;ready=$false;worktree='';branch='';merged='';conflicts=@()} }
     # A registration in an earlier revision of this graph session still names the node's session (fix rounds and
     # later revisions go back to the same session).
     foreach ($e in $history) {
@@ -253,6 +253,7 @@ function View {
         switch ($e.kind) {
             'node' { if ([int]$e.round -lt $n.round) { continue }; if ($e.briefed) { $n.briefed = $true }; if ($e.go) { $n.go = $true; $n.goRound = [int]$e.round }; $n.state = $e.state; $n.sent = [bool]$e.sent; $n.round = [int]$e.round; if ($e.file) { $n.file = $e.file }; if ($e.state -ne 'stalled') { $n.lastUtc = ParseUtc $e.utc }; if ($e.registered) { $n.regUtc = ParseUtc $e.utc } }
             'helper' { $n.helpers += $e; $n.lastUtc = ParseUtc $e.utc }
+            'ready' { if ($n) { $n.ready = $true; $n.lastUtc = ParseUtc $e.utc } }
             'busy' { if ($n) { $n.lastUtc = ParseUtc $e.utc; $n.busyUntil = $n.lastUtc.AddMinutes([int]$e.minutes) } }
             'review' { if ($n) { $n.reviews += $e; $n.lastUtc = ParseUtc $e.utc } }
             'stalled' { if ($n) { $n.stalls += $e } }
@@ -741,6 +742,7 @@ function WriteBriefs($v) {
         $lines += @('## Fix rounds', '', 'Findings may arrive later as a message naming a findings file. Fix them in this same session, then run Review and NodeDone again.', '',
             '## Rules', '', '- Do not commit, push, publish or message any person. Purchases, posts and sends are only drafted and proposed.',
             "- Record an obstacle with: $(KitLine 'Log' "-Kind tried -Text '<what happened>'")",
+            $(if (@(WorkNodes $v | Where-Object { @($_.spec.after) -contains $s.id }).Count) { "- Agents follow your work. When part of your output is final before your review ends (an interface, a script, generated files), publish it so they can start: $(KitLine 'Ready' "-Node $($s.id) -Text '<what is final>'"). If it changes later, the kit sends them back to check against it." } else { '' }),
             "- Waiting on a long job of your own (speech, a build, a render)? Say when you will next have news (1 to 60 minutes), so the kit does not nudge you as quiet: $(KitLine 'Working' "-Node $($s.id) -Minutes 20 -Text '<what is running>'")",
             "- If you are truly blocked, record it with -Kind blocker and say why in your last message.")
         WriteText (Brief $s.id) (($lines | Where-Object { $null -ne $_ }) -join "`r`n")
@@ -867,11 +869,11 @@ function NextActions {
     if ($acts.Count) { return [ordered]@{session=$Session;revision=$v.revision;round=$r;state='running';actions=@($acts)} }
     foreach ($n in $work) {
         if ($n.state -eq 'done') { continue }
-        $ready = !@($n.spec.after | Where-Object { $v.nodes[$_].state -ne 'done' }).Count
+        $ready = !@($n.spec.after | Where-Object { $v.nodes[$_].state -ne 'done' -and !$v.nodes[$_].ready }).Count
         if (!$ready) { if (!$n.session) { $acts += StallAction $v $n $cfg }; continue }
         if (!$n.go) {
             if (!$n.session) { $acts += StallAction $v $n $cfg }
-            else { $acts += GoAction $v $n "Vibe Loop: go. The work you follow is done; read the reports your brief names, then do your job ($(Brief $n.spec.id))." }
+            else { $acts += GoAction $v $n "Vibe Loop: go. The work you follow is done or ready; read the reports your brief names, then do your job ($(Brief $n.spec.id))." }
         } elseif ($n.state -eq 'fixing' -and !$n.sent) {
             NodeEvent $v $n 'fixing' 'Findings sent to this session.' @{sent=$true;file=$n.file}
             $acts += [ordered]@{do='send';node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId;file=$n.file;prompt="Vibe Loop round ${r}: findings for you are in $($n.file). Fix them in your paths, then run Review and NodeDone again (your brief: $(Brief $n.spec.id)).";say="Send the findings to the existing session '$($n.session)'."}

@@ -588,9 +588,16 @@ class FakeCodex {
         $null = Agent7 $node @('-Action','Review','-Node',$node)
         return (Agent7 $node @('-Action','NodeDone','-Node',$node))
     }
+    # Backlog 19: the content agent publishes its script as ready before its review ends; the builder starts at once.
+    Report $p3 $s7 'content' 'Script ready; review to follow.'
+    $r = Agent7 'content' @('-Action','Ready','-Node','content','-Text','docs/script.md is final')
+    $n = Next $p3 $s7
+    Check ($r.out -match 'ready for the agents that follow' -and @($n.actions | Where-Object { $_.node -eq 'builder' -and $_.go }).Count -eq 1) 'An agent may publish its output as ready, and the agents that follow it get their go before its review ends (backlog 19)'
     # Backlog 16: a finding that names no acceptance criterion is a note and does not block.
     Queue "FINDING: docs/script.md:1 - the wording could be friendlier`nVERDICT: REVISE"
-    $null = Finish7 'content'
+    $r = Finish7 'content'
+    $n = Next $p3 $s7
+    Check (@($n.actions | Where-Object { $_.node -eq 'builder' -and $_.do -eq 'send' -and $_.file -match 'after-content' }).Count -eq 1) 'A change after Ready sends the agents that already started back to check against it (backlog 19)'
     $rc = Get-Content -Raw "$p3\.vibe-loop\sessions\$s7\r1\reviews\content-r1-1.json" | ConvertFrom-Json
     Check ($rc.state -eq 'pass' -and @($rc.notes) -match 'friendlier') 'A review finding that names no acceptance criterion is recorded as a note and does not block (backlog 16)'
     $null = Next $p3 $s7

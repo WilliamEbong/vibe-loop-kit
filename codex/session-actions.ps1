@@ -84,6 +84,21 @@ function WorkingAction {
     Emit ([ordered]@{kind='busy';node=$Node;minutes=$Minutes;text=$said;utc=(NowUtc)})
     "Recorded: $Node is working ($said), next news within $Minutes minute(s). Report again with Working, or run Review or NodeDone, before then."
 }
+# Backlog 19: publish output as ready for the agents that follow, before this agent's review ends.
+function ReadyAction {
+    $v = View; NeedRunning $v
+    $n = NodeOf $v $Node
+    RequireCaller $n
+    RequireGo $n
+    if ($Node -eq 'reviewer') { throw 'The reviewer has no agents that follow it.' }
+    if (!$n.session) { throw "Register node $Node first." }
+    if ($n.state -eq 'done') { return "$Node is already done; the agents that follow it can start." }
+    MergeNode $v $n
+    $said = OneLine $Text 'Text' 300
+    Emit ([ordered]@{kind='ready';node=$Node;round=$v.round;workHash=(WorkHash $n);text=$said;utc=(NowUtc)})
+    Log2 'done' "$Node published its output as ready for the agents that follow it: $said"
+    "Recorded: $Node's output is ready for the agents that follow it ($said). Finish your review and NodeDone as usual; if your output changes after this, the kit sends those agents back to check against it."
+}
 function ReviewAction {
     $v = View; NeedRunning $v
     $n = NodeOf $v $Node
@@ -234,7 +249,7 @@ function NodeDoneAction {
     $ideas = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter "$Node-r*.json" -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
     if ($ideas.Count) { ProveBans $ideas @($n.spec.paths) "$Node-review" }
     $hash = WorkHash $n
-    $before = @(SinceApproval | Where-Object { $_.kind -eq 'node' -and $_.node -eq $Node -and $_.state -eq 'done' -and $_.workHash } | Select-Object -Last 1)
+    $before = @(SinceApproval | Where-Object { $_.node -eq $Node -and $_.workHash -and (($_.kind -eq 'node' -and $_.state -eq 'done') -or $_.kind -eq 'ready') } | Select-Object -Last 1)
     NodeEvent $v $n 'done' $(if ($summary) { $summary } else { 'Done.' }) @{workHash=$hash}
     "Done: $Node, round $($v.round). Stay available: findings may come back to this session."
     # Backlog 2: a fix that changed this agent's output sends the done agents that follow it back in the same round.

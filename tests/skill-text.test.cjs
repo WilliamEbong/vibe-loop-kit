@@ -54,6 +54,8 @@ try {
   assert.doesNotMatch(skill, /Never cut helpers, reviews or nodes/, 'SKILL.md: still forbids a smaller team (backlog 17)');
   assert.match(skill, /smallest graph and size that cover the request/, 'SKILL.md: no right-size rule (backlog 17)');
   assert.match(skill, /`later`/, 'SKILL.md: no Later list (backlog 17)');
+  assert.match(skill, /long machine jobs/, 'SKILL.md: planning does not schedule long machine jobs off the critical path (backlog 19)');
+  assert.match(lead, /Ready line/, 'roles/lead.md: no Ready line (backlog 19)');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

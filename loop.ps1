@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait','SaveGraph','Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Skills')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait','SaveGraph','Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Skills','Ready')][string]$Action,
     [Parameter(Mandatory)][string]$Project,
     [ValidateSet('codex','claude')][string]$Engine='codex',
     [string]$Session,
@@ -34,7 +34,7 @@ $projectPath = (Get-Item -LiteralPath $Project).FullName
 $utf8 = New-Object Text.UTF8Encoding($false)
 $temp = [IO.Path]::GetTempPath()
 $kit = $PSScriptRoot
-$SessionActions = 'Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working'
+$SessionActions = 'Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Ready'
 # Contract A23: recent runs of the same kind, for choosing a team size. Project data, no session needed.
 if ($Action -eq 'Measurements') {
     . (Join-Path $PSScriptRoot 'sanitize.ps1')
@@ -310,7 +310,7 @@ try {
         }
         if (!$sessionRun -or $phase -ne 'approved') { throw 'No session-mode run is active in this graph session.' }
         switch ($Action) {
-            'Register' { RegisterAction } 'Helper' { HelperAction } 'Working' { WorkingAction } 'Review' { ReviewAction } 'NodeDone' { NodeDoneAction }
+            'Register' { RegisterAction } 'Helper' { HelperAction } 'Working' { WorkingAction } 'Ready' { ReadyAction } 'Review' { ReviewAction } 'NodeDone' { NodeDoneAction }
             'Checks' { ChecksAction } 'ReviewerVerdict' { ReviewerVerdictAction } 'FinalReview' { FinalReviewAction }
         }
         # A command that succeeded exits 0 also when run in-process (& loop.ps1): no native exit code leaks out.
