@@ -163,7 +163,7 @@ class FakeCodex {
     $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','NodeDone','-Node','designer')
     Check ($r.out -match 'No Codex review record') 'NodeDone is refused without the kit-run review'
     [IO.File]::WriteAllText("$p1\assets\theme.css","body { color: black; } /* TODO later */")
-    Queue "FINDING: assets/theme.css:1 - leaves a TODO in shipped CSS`nBAN: TODO later :: Do not ship TODO notes.`nVERDICT: REVISE"
+    Queue "FINDING: assets/theme.css:1 - criterion 1: leaves a TODO in shipped CSS`nBAN: TODO later :: Do not ship TODO notes.`nVERDICT: REVISE"
     $r = Agent $p1 $s1 'claude-designer' 'local_designer' @('-Action','Review','-Node','designer')
     Check ($r.out -match 'revise' -and $r.out -match 'FINDING: assets/theme.css:1') 'Review runs Codex and returns its findings to the agent'
     $rec = Get-Content -Raw "$p1\.vibe-loop\sessions\$s1\r2\reviews\designer-r1-1.json" | ConvertFrom-Json
@@ -386,7 +386,7 @@ class FakeCodex {
         if ($node -eq 'tester') { [IO.File]::WriteAllText("$p2/.vibe-loop/sessions/$s2/r1/reports/tester.md","Done.`nCHECK: node --test -> exit 0") }
         if ($node -eq 'tester') {
             # Two REVISE answers in one round: the second is held for the owner.
-            Queue "FINDING: test/cart.test.js:1 - no empty-cart test`nVERDICT: REVISE"; Queue "FINDING: test/cart.test.js:1 - still no empty-cart test`nVERDICT: REVISE"
+            Queue "FINDING: test/cart.test.js:1 - criterion 1: no empty-cart test`nVERDICT: REVISE"; Queue "FINDING: test/cart.test.js:1 - criterion 1: still no empty-cart test`nVERDICT: REVISE"
             $null = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node',$node)
         }
         $null = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node',$node)
@@ -396,7 +396,7 @@ class FakeCodex {
             Check ($r.out -match 'Do not review again' -and @(Get-ChildItem "$fixture/fake/prompts").Count -eq $before -and !(Test-Path "$p2/.vibe-loop/sessions/$s2/r1/reviews/tester-r1-3.json")) 'A review past the cap is refused without running Codex (review cap)'
             # A fix made after the held review gets one more review, so NodeDone is not deadlocked.
             [IO.File]::AppendAllText("$p2\test\cart.test.js","`n// fixed after the held review`n")
-            Queue "FINDING: test/cart.test.js:1 - still no empty-cart test`nVERDICT: REVISE"
+            Queue "FINDING: test/cart.test.js:1 - criterion 1: still no empty-cart test`nVERDICT: REVISE"
             $r = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node','tester')
             Check ($r.out -match 'Review 3 of round 1: held') 'Files fixed after a held review can be reviewed again (held-review deadlock)'
             $cart = Join-Path $p2 "test/cart.test.js"; $cartBefore = [IO.File]::ReadAllText($cart)
@@ -525,6 +525,7 @@ class FakeCodex {
     [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
     [void][IO.Directory]::CreateDirectory("$p3\docs"); [IO.File]::WriteAllText("$p3\docs\script.md","Line one.`n")
     [void][IO.Directory]::CreateDirectory("$p3\docs\build"); [IO.File]::WriteAllText("$p3\docs\build\script.html","<p>Line one.</p>")
+    [IO.File]::WriteAllText("$p3\test\helpers.js","module.exports = { helper: () => 1 };`n")
     [IO.File]::SetLastWriteTimeUtc("$p3\docs\script.md",[DateTime]::UtcNow.AddMinutes(-10)); [IO.File]::SetLastWriteTimeUtc("$p3\docs\build\script.html",[DateTime]::UtcNow.AddMinutes(-5))
     [IO.File]::WriteAllText("$p3\src\check-names.js","const fs = require('fs'); for (const f of fs.existsSync('src/audio') ? fs.readdirSync('src/audio') : []) { if (f !== f.toLowerCase()) { console.log('bad audio name: ' + f); process.exitCode = 1; } }`n")
     $g3 = [ordered]@{id='script-and-cart';label='Script and cart';reason='The builder works from the script the content agent writes.';nodes=@(
@@ -587,10 +588,26 @@ class FakeCodex {
         $null = Agent7 $node @('-Action','Review','-Node',$node)
         return (Agent7 $node @('-Action','NodeDone','-Node',$node))
     }
+    # Backlog 16: a finding that names no acceptance criterion is a note and does not block.
+    Queue "FINDING: docs/script.md:1 - the wording could be friendlier`nVERDICT: REVISE"
     $null = Finish7 'content'
+    $rc = Get-Content -Raw "$p3\.vibe-loop\sessions\$s7\r1\reviews\content-r1-1.json" | ConvertFrom-Json
+    Check ($rc.state -eq 'pass' -and @($rc.notes) -match 'friendlier') 'A review finding that names no acceptance criterion is recorded as a note and does not block (backlog 16)'
     $null = Next $p3 $s7
     [IO.File]::WriteAllText("$p3\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
-    $null = Finish7 'builder'; $null = Finish7 'tester'
+    $null = Finish7 'builder'
+    # Backlog 16: after the first review, a review checks the earlier findings and the lines changed since; a new
+    # finding on a file that did not change is a note.
+    $null = Agent7 'tester' @('-Action','Helper','-Node','tester','-State','none','-Text','Small job')
+    Report $p3 $s7 'tester' 'tester done.'
+    Queue "FINDING: test/cart.test.js:1 - criterion 1: no empty-cart test`nVERDICT: REVISE"
+    $r = Agent7 'tester' @('-Action','Review','-Node','tester')
+    [IO.File]::AppendAllText("$p3\test\cart.test.js","test('empty cart', () => { assert.equal(total([]), 0); });`n")
+    Queue "FINDING: test/helpers.js:1 - criterion 1: a helper is unused`nVERDICT: REVISE"
+    $r = Agent7 'tester' @('-Action','Review','-Node','tester')
+    $prompt16 = Get-Content -Raw (@(Get-ChildItem "$fixture\fake\prompts" | Sort-Object Name)[-1].FullName)
+    Check ($r.out -match 'Review 2 of round 1: pass' -and $prompt16 -match 'Verify these earlier findings' -and $prompt16 -match 'empty cart' -and $prompt16 -notmatch 'module.exports = \{ helper') 'A later review checks earlier findings and changed lines only; a new finding on an unchanged file does not block (backlog 16)'
+    $null = Agent7 'tester' @('-Action','NodeDone','-Node','tester')
     $r = Loop $p3 @('-Action','Checks','-Session',$s7)
     $null = Next $p3 $s7
     $null = Agent7 'reviewer' @('-Action','Helper','-Node','reviewer','-State','none','-Text','Small change')

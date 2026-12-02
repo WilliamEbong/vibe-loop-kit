@@ -313,9 +313,10 @@ function CopySnapshot([string[]]$rels,[string]$target) {
 }
 function AllPaths($graph) { @($graph.nodes | ForEach-Object { $_.paths }) | Sort-Object -Unique }
 function DiffOf([string[]]$rels,[int]$max=150000) { (DiffChunks $rels $max) -join "`n" }
+# The folder holding the files as one review read them (backlog 16: a later review in the round reads only what changed since).
+function ReviewedDir([string]$id,[int]$round,[int]$k) { Join-Path $dir "reviewed-r$([int]$approved.revision)\$id-r$round-$k" }
 # A list of chunks of at most $max characters, split between files (a larger file's diff is split in parts).
-function DiffChunks([string[]]$rels,[int]$max=150000) {
-    $base = BaselineDir
+function DiffChunks([string[]]$rels,[int]$max=150000,[string]$base=(BaselineDir)) {
     $old = FilesUnder $base $rels; $new = FilesUnder $projectPath $rels
     $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $parts = New-Object Collections.Generic.List[string]
@@ -435,6 +436,9 @@ function GapNoteText {
     $items = foreach ($row in $rows) { $c = $row -split '\|'; "$(LessonText $c[2].Trim() 'a miss' 60) (passed by $(LessonText $c[3].Trim() 'earlier gates' 80)): $(LessonText $c[4].Trim() 'text withheld')" }
     return "`nEarlier gates in this project let these problems through; look for misses like them: $($items -join '; ')."
 }
+# Backlog 16: a node review's finding must name the numbered criterion it breaks, so reviews converge.
+$CriterionPattern = '(?i)\bcriteri(?:on|a)\s*#?\s*\d+'
+$NodeReviewRule = 'Each FINDING must name the numbered acceptance criterion it breaks, as "criterion <n>"; a finding that names none is recorded as a note and does not block.'
 $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered acceptance criterion, the request of this round (the findings it was reopened for), or the agent''s own paths. Report any other behaviour change or edge case the criteria do not ask about as "NOTE: <text>"; notes are reported to the owner and are never sent back as work. Never ask to remove or weaken an existing test. Report each problem as "FINDING: <project-relative path>:<line> - <problem, the criterion it breaks, and proof>". Report a pattern agents must never write as "BAN: <regular expression> :: <message>". Report a test that would have caught a problem as "TEST: <what the test checks>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
 
 # --- Learning (D8): same files and formats as the runner ----------------------------------------------------------

@@ -112,15 +112,33 @@ function ReviewAction {
     $lock.Dispose()
     $workHash = WorkHash $n
     $report = ReportFile $Node
+    # Backlog 16: after the first review in a round, a review verifies the earlier findings and reads only what changed since.
+    $prior = @($n.reviews | Where-Object { [int]$_.round -eq $r -and $_.state -in 'revise','held','pass' } | Select-Object -Last 1)
+    $priorDir = if ($prior.Count) { ReviewedDir $Node $r ([int]$prior[0].n) } else { '' }
+    $since = $priorDir -and [IO.Directory]::Exists($priorDir)
+    $earlier = @($n.reviews | Where-Object { [int]$_.round -eq $r -and $_.state -in 'revise','held' } | ForEach-Object { @($_.findings) } | Where-Object { $_ })
     $prompt = @("Independent review of one agent's work in a larger change. You did not write it; assume it is broken. Read only.",
+        $(if ($since) { "This is review $k of round $r. Verify these earlier findings: $(if ($earlier.Count) { $earlier -join ' | ' } else { 'none' }). Judge only the lines changed since the last review, shown below; do not raise new findings on lines that did not change." } else { '' }),
         "Task: $($v.proposal.task)", "Acceptance criteria: $($v.proposal.text)",
         "This agent ($($n.spec.label)) owns $(if (@($n.spec.paths).Count) { @($n.spec.paths) -join ', ' } else { 'no project files' }). Its job: $($n.spec.job)",
         "Its report: $(if ([IO.File]::Exists($report)) { [IO.File]::ReadAllText($report) } else { '(not written yet)' })",
         $(if ($n.file -and [IO.File]::Exists($n.file)) { "This round reopened the agent with these findings; check each is fixed:`n$([IO.File]::ReadAllText($n.file))" } else { '' }),
-        'Changes in its paths since the run started:') -join "`n"
-    $rec = KitCodexChunked $prompt @(DiffChunks @($n.spec.paths)) "$(GapNoteText)`n$ReviewProtocol" $base
+        $(if ($since) { 'Changes in its paths since the last review:' } else { 'Changes in its paths since the run started:' })) -join "`n"
+    $rec = KitCodexChunked $prompt @(DiffChunks @($n.spec.paths) 150000 $(if ($since) { $priorDir } else { BaselineDir })) "$(GapNoteText)`n$ReviewProtocol $NodeReviewRule" $base
+    # A finding that names no criterion, or a new one on a file unchanged since the last review, is a note (backlog 16).
+    $changedSince = if ($since) { @((DiffChunks @($n.spec.paths) 150000 $priorDir) -join "`n" | Select-String '(?m)^=== (\S+)' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }) } else { @() }
+    $earlierFiles = @($earlier | ForEach-Object { if ($_ -match '^\s*([^\s:]+)') { $Matches[1] } })
+    $kept = @(); foreach ($f in @($rec.findings)) {
+        $file = if ($f -match '^\s*([^\s:]+)') { $Matches[1] } else { '' }
+        if ($f -notmatch $CriterionPattern) { $rec.notes += "Not blocking (names no criterion): $f" }
+        elseif ($since -and $file -notin $changedSince -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last review): $f" }
+        else { $kept += $f }
+    }
+    $rec.findings = @($kept)
+    if ($rec.state -eq 'revise' -and !$kept.Count) { $rec.state = 'pass' }
     $final = if ($rec.state -eq 'revise' -and $k -ge $cap) { 'held' } else { $rec.state }
     if ((WorkHash $n) -ne $workHash) { $final = 'stale'; $rec.reason = 'the files changed while Codex was reviewing them' }
+    if ($final -in 'pass','revise','held') { CopySnapshot @($n.spec.paths) (ReviewedDir $Node $r $k) }
     # A BAN idea is worth proving only when it matches the reviewed text now (fail before).
     $ideas = @(foreach ($b in $rec.bans) { $hits = @(); try { $hits = @(BanHits $b.pattern @($n.spec.paths)) } catch { }; [ordered]@{pattern=$b.pattern;message=$b.message;matchedBefore=$(if ($hits.Count) { $hits[0] } else { '' })} })
     WriteText "$base.json" (JsonOut ([ordered]@{node=$Node;round=$r;n=$k;state=$final;reason=$rec.reason;findings=@($rec.findings);notes=@($rec.notes);bans=@($ideas);workHash=$workHash;process=$rec.process;processes=@($rec.processes)}))
