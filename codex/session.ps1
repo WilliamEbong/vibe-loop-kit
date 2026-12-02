@@ -540,6 +540,8 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed) {
         if (!$owner) { foreach ($m in [regex]::Matches($f,'([\w.\-]+(?:[\\/][\w.\-]+)+|[\w\-]+\.\w{1,6})(?::\d+)?')) {
             $p = ($m.Groups[1].Value -replace '\\','/') -replace '^(\./)+',''
             $owner = $work | Where-Object { $n = $_; @($n.spec.paths | Where-Object { Under $p $_ }).Count } | Select-Object -First 1
+            # Backlog 8: a bare file name or a path cut short (as check output prints them) belongs to the node holding that file.
+            if (!$owner) { $owner = $work | Where-Object { @((FilesUnder $projectPath @($_.spec.paths)).Keys | Where-Object { $_ -eq $p -or $_.EndsWith("/$p",[StringComparison]::OrdinalIgnoreCase) }).Count } | Select-Object -First 1 }
             if ($owner) { break }
         } }
         if (!$owner) { $owner = @($work)[0] }

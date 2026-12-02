@@ -222,7 +222,8 @@ function ChecksAction {
         $lines += "$($c.id): exit $($res.exit) ($file)"
         if ($res.exit -ne 0) {
             $tail = @("$($res.stdout)`n$($res.stderr)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 12) -join ' | '
-            $failed += "check $($c.id) exited $($res.exit): $(FindingText $tail 600)"
+            # The output's paths come first, so they decide the owner; the command's own paths (a check script) come next.
+            $failed += "check $($c.id) exited $($res.exit): $(FindingText $tail 600) (command: $($c.exe) $(@($c.args) -join ' '))"
         }
     }
     $hits = @()

@@ -508,8 +508,11 @@ class FakeCodex {
     $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json
     $cfg3 | Add-Member -NotePropertyName stallMinutes -NotePropertyValue 0.02 -Force
     $cfg3.maxRounds = 5
+    # Backlog 8: a check about file names in the builder's folder; its output names only a bare file name.
+    $cfg3.checks = @($cfg3.checks) + @([ordered]@{id='names';exe='node';args=@('src/check-names.js');expect='exit 0'})
     [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
     [void][IO.Directory]::CreateDirectory("$p3\docs"); [IO.File]::WriteAllText("$p3\docs\script.md","Line one.`n")
+    [IO.File]::WriteAllText("$p3\src\check-names.js","const fs = require('fs'); for (const f of fs.existsSync('src/audio') ? fs.readdirSync('src/audio') : []) { if (f !== f.toLowerCase()) { console.log('bad audio name: ' + f); process.exitCode = 1; } }`n")
     $g3 = [ordered]@{id='script-and-cart';label='Script and cart';reason='The builder works from the script the content agent writes.';nodes=@(
         [ordered]@{id='content';kind='content-architect';label='Content architect';job='Write docs/script.md.';paths=@('docs');helpers=0;review=$true;after=@()},
         [ordered]@{id='builder';kind='builder';label='Builder';job='Fix src/cart.js from the script.';paths=@('src');helpers=0;review=$true;after=@('content')},
@@ -558,6 +561,12 @@ class FakeCodex {
     $n = Next $p3 $s7
     $back = @($n.actions | Where-Object { $_.node -eq 'builder' -and $_.do -eq 'send' })
     Check ($r.out -match 'builder' -and $back.Count -eq 1 -and $back[0].file -and [IO.File]::ReadAllText($back[0].file) -match 'Content architect changed' -and !@($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'send' }).Count) 'A fix that changes an agent''s output sends the agents that follow it back in the same round, and no others (backlog 2)'
+    # Backlog 8: the builder's fix adds a badly named file; the failed check goes to the builder, not the first agent.
+    [void][IO.Directory]::CreateDirectory("$p3\src\audio"); [IO.File]::WriteAllText("$p3\src\audio\clip-01.MP3",'x')
+    $null = Agent7 'builder' @('-Action','Review','-Node','builder')
+    $null = Agent7 'builder' @('-Action','NodeDone','-Node','builder')
+    $r = Loop $p3 @('-Action','Checks','-Session',$s7)
+    Check ($r.out -match 'sent back to builder for round 3' -and (Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\builder-r3.md") -and !(Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\content-r3.md")) 'A failed check is sent to the agent that owns the file it names (backlog 8)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }
