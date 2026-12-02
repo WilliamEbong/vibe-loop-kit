@@ -421,6 +421,9 @@ try {
             if ($p.$field -isnot [string] -or !$p.$field.Trim()) { throw "Proposal requires text for $field." }
         }
         if ($p.criteria -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION|OWNERFIX|INTENTFIX|MODE|TEAM|RUN|GRAPH|SKILLS)\s*:') { throw 'Reserved control line in acceptance criteria.' }
+        # Backlog 10: the final review reads criteria literally; loose words cost fix rounds. A warning, not a refusal.
+        $vague = @([regex]::Matches($p.criteria,'(?i)\b(etc\b\.?|and so on|as needed|if needed|where needed|as appropriate|appropriately|appropriate|properly|relevant|various|several|some \w+|full \w+|complete \w+|its id)') | ForEach-Object { $_.Value } | Select-Object -Unique)
+        if ($vague.Count) { Write-Output "Warning: the criteria use vague words ($($vague -join '; ')). The final review reads them literally: write exact file names and counts instead, and propose again if you change them." }
         # Contract A13: autonomous (default) or review-first, bound by a MODE plan line.
         # A later revision keeps its session's mode unless it says otherwise (a review-first session stays review-first).
         $mode = if ($p.PSObject.Properties['mode']) { $p.mode } elseif ($latest.mode) { $latest.mode } else { 'autonomous' }

@@ -528,7 +528,7 @@ class FakeCodex {
     $r = Loop $p3 @('-Action','Skills')
     Check ($r.out -match '"key":\s*"pstack"[^}]*"installed":\s*true' -and $r.out -match '"key":\s*"buildContinuously"[^}]*"installed":\s*false' -and $r.out -match '"key":\s*"ponytail"[^}]*"installed":\s*true') 'Skills lists the standard skills and which are installed, found by the kit (backlog 14)'
     $null = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g3.json")
-    function Propose14($skills) { $p = [ordered]@{run='session';skills=$skills;task='t';criteria='1. Done.';reason='r';graph='script-and-cart';size='small'}; [IO.File]::WriteAllText("$fixture\p14.json",($p | ConvertTo-Json -Depth 4)); (Loop $p3 @('-Action','Propose','-ProposalFile',"$fixture\p14.json")).out }
+    function Propose14($skills,[string]$criteria='1. docs/script.md has 3 lines.') { $p = [ordered]@{run='session';skills=$skills;task='t';criteria=$criteria;reason='r';graph='script-and-cart';size='small'}; [IO.File]::WriteAllText("$fixture\p14.json",($p | ConvertTo-Json -Depth 4)); (Loop $p3 @('-Action','Propose','-ProposalFile',"$fixture\p14.json")).out }
     $ok14 = [ordered]@{ponytail='use';specKit='skip: no spec here';graphify='skip: not installed';buildContinuously='skip: not installed';pstack='use';others=@()}
     $miss = [ordered]@{} + $ok14; $miss.Remove('pstack')
     $out = Propose14 $miss
@@ -544,6 +544,10 @@ class FakeCodex {
     $plug = [ordered]@{} + $ok14; $plug.others = @('design:accessibility-review: use','design:ux-copy: skip: no copy changes')
     $out = Propose14 $plug
     Check ($out -match 'awaiting approval') 'A plugin skill name with a colon is accepted in others (backlog 14)'
+    Check ($out -notmatch 'vague') 'Exact criteria raise no wording warning (backlog 10)'
+    # Backlog 10: loose words in the criteria get a warning; the proposal is still recorded.
+    $out = Propose14 $ok14 '1. Record the full narration and its id, etc.'
+    Check ($out -match 'awaiting approval' -and $out -match 'vague' -and $out -match 'full narration' -and $out -match 'its id' -and $out -match 'exact file names and counts') 'Propose warns about vague criteria and names the words (backlog 10)'
     foreach ($s in @([regex]::Matches(((Get-ChildItem $temp -Directory -Filter 'vibe-graph-*' | Where-Object { (Get-Content -Raw "$($_.FullName)\session.json" -ErrorAction SilentlyContinue) -match 'run3' }).Name -join ' '),'[a-f0-9]{32}') | ForEach-Object Value)) { $sessions += $s }
     $null = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g3.json")
     $prop3 = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';buildContinuously='skip: not installed';pstack='use';others=@('caveman: use')};task='Fix the cart from the script';criteria='1. total() of an empty cart is 0.';reason='Custom graph';graph='script-and-cart';size='small'}
