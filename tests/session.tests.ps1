@@ -534,6 +534,30 @@ class FakeCodex {
     Start-Sleep -Seconds 2
     $n = Next $p3 $s7
     Check (@($n.actions | Where-Object { $_.node -eq 'content' -and $_.do -eq 'wait' }).Count -eq 1 -and @($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'nudge' }).Count -eq 1) 'A long job reported with Working is not nudged as quiet; a quiet agent still is (backlog 5)'
+    # One agent's whole round: helper none, report, kit review, done.
+    function Finish7([string]$node) {
+        $null = Agent7 $node @('-Action','Helper','-Node',$node,'-State','none','-Text','Small job')
+        Report $p3 $s7 $node "$node done."
+        $null = Agent7 $node @('-Action','Review','-Node',$node)
+        return (Agent7 $node @('-Action','NodeDone','-Node',$node))
+    }
+    $null = Finish7 'content'
+    $null = Next $p3 $s7
+    [IO.File]::WriteAllText("$p3\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
+    $null = Finish7 'builder'; $null = Finish7 'tester'
+    $r = Loop $p3 @('-Action','Checks','-Session',$s7)
+    $null = Next $p3 $s7
+    $null = Agent7 'reviewer' @('-Action','Helper','-Node','reviewer','-State','none','-Text','Small change')
+    [IO.File]::WriteAllText("$fixture\verdict7.md","FINDING: docs/script.md:1 - the script names no discount`n")
+    $r = Agent7 'reviewer' @('-Action','ReviewerVerdict','-Verdict','fail','-TextFile',"$fixture\verdict7.md")
+    $null = Next $p3 $s7
+    # Backlog 2: the content agent changes its output in the fix round; the builder (after: content) is sent back too.
+    [IO.File]::WriteAllText("$p3\docs\script.md","Line one. SAVE10 takes 10 percent off.`n")
+    $null = Agent7 'content' @('-Action','Review','-Node','content')
+    $r = Agent7 'content' @('-Action','NodeDone','-Node','content')
+    $n = Next $p3 $s7
+    $back = @($n.actions | Where-Object { $_.node -eq 'builder' -and $_.do -eq 'send' })
+    Check ($r.out -match 'builder' -and $back.Count -eq 1 -and $back[0].file -and [IO.File]::ReadAllText($back[0].file) -match 'Content architect changed' -and !@($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'send' }).Count) 'A fix that changes an agent''s output sends the agents that follow it back in the same round, and no others (backlog 2)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

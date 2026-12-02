@@ -166,8 +166,20 @@ function NodeDoneAction {
     if ($Test) { ProveTest $v $n $Test }
     $ideas = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter "$Node-r*.json" -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
     if ($ideas.Count) { ProveBans $ideas @($n.spec.paths) "$Node-review" }
-    NodeEvent $v $n 'done' $(if ($summary) { $summary } else { 'Done.' })
+    $hash = WorkHash $n
+    $before = @(SinceApproval | Where-Object { $_.kind -eq 'node' -and $_.node -eq $Node -and $_.state -eq 'done' -and $_.workHash } | Select-Object -Last 1)
+    NodeEvent $v $n 'done' $(if ($summary) { $summary } else { 'Done.' }) @{workHash=$hash}
     "Done: $Node, round $($v.round). Stay available: findings may come back to this session."
+    # Backlog 2: a fix that changed this agent's output sends the done agents that follow it back in the same round.
+    if ($before.Count -and $before[0].workHash -ne $hash) {
+        $deps = @(WorkNodes $v | Where-Object { $_.state -eq 'done' -and @($_.spec.after) -contains $Node })
+        foreach ($d in $deps) {
+            $file = Join-Path (RevFolder) "findings\$($d.spec.id)-r$($v.round)-after-$Node.md"
+            WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $Node)). Your work follows it. Check your files against the new output, fix what no longer matches, then run Review and NodeDone again.`r`n"
+            NodeEvent $v $d 'fixing' "The $($n.spec.label) changed its output; sent back to check against it." @{sent=$false;file=$file;findings=@("[node:$($d.spec.id)] the $($n.spec.label) changed its output in round $($v.round)")}
+        }
+        if ($deps.Count) { "Sent back in this round, because they follow $Node and its output changed: $(@($deps | ForEach-Object { $_.spec.id }) -join ', ')." }
+    }
 }
 function ChecksAction {
     $v = View; NeedRunning $v

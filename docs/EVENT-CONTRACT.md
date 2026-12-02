@@ -230,3 +230,4 @@ lead's planning call is reported as "Planned in N s".
 ## Session-mode fixes (2026-12-01)
 
 A25. Additive. `busy` {`node`, `minutes` (1 to 60), `text`, `utc`}: written by `-Action Working`; the node is not nudged as quiet until `utc` plus `minutes`.
+`node` events with `state` `done` carry `workHash` (the hash of the node's files and report); a later done with another hash sends the nodes that follow it back (`state` `fixing`, a findings file ending `-after-<node>.md`).
