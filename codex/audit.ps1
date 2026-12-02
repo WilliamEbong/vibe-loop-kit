@@ -151,7 +151,11 @@ function AuditAction {
     $planSkills = $v.proposal.skills
     $noSkills = @(foreach ($n in $work) { $f = ReportFile $n.spec.id; if (![IO.File]::Exists($f) -or [IO.File]::ReadAllText($f) -notmatch '(?m)^[ \t]*SKILLS:[ \t]*\S') { $n.spec.label } })
     $agentSkills = @(foreach ($n in $work) { $f = ReportFile $n.spec.id; if ([IO.File]::Exists($f)) { $m = [regex]::Match([IO.File]::ReadAllText($f),'(?m)^[ \t]*SKILLS:[ \t]*(.+)$'); if ($m.Success) { "$($n.spec.label): $($m.Groups[1].Value.Trim())" } } })
-    Line ([bool]$planSkills -and !$noSkills.Count) 'R23' 'Standing skills used or skipped with a reason' $(if (!$planSkills) { 'no skill choices recorded in the plan' } else { "plan: ponytail $($planSkills.ponytail); Spec Kit $($planSkills.specKit); graphify $($planSkills.graphify)$(if (@($planSkills.others).Count) { '; ' + (@($planSkills.others) -join '; ') }). Agents: $($agentSkills -join ' | ')$(if ($noSkills.Count) { "; no SKILLS line from: $($noSkills -join ', ')" })" })
+    # Backlog 14: an agent whose SKILLS line names none of the skills the plan said to use.
+    $norm = { param($t) ("$t".ToLowerInvariant() -replace '[^a-z0-9]','') }
+    $useNames = @(if ($planSkills) { $names = SkillNames $planSkills; foreach ($k in $names.PSObject.Properties.Name) { if ($planSkills.$k -eq 'use') { & $norm $names.$k; & $norm $k } }; foreach ($o in @($planSkills.others)) { if ("$o" -match '^(.*?): use$') { & $norm $Matches[1]; & $norm ($Matches[1] -split ':')[-1] } } }) | Where-Object { $_ }
+    $silent = @(if ($useNames.Count) { foreach ($n in $work) { $f = ReportFile $n.spec.id; if ([IO.File]::Exists($f)) { $m = [regex]::Match([IO.File]::ReadAllText($f),'(?m)^[ \t]*SKILLS:[ \t]*([^;\r\n]*)'); if ($m.Success) { $used = & $norm $m.Groups[1].Value; if (!@($useNames | Where-Object { $used.Contains($_) }).Count) { $n.spec.label } } } } })
+    Line ([bool]$planSkills -and !$noSkills.Count -and !$silent.Count) 'R23' 'Standing skills used or skipped with a reason' $(if (!$planSkills) { 'no skill choices recorded in the plan' } else { "plan: $(SkillsText $planSkills). Agents: $($agentSkills -join ' | ')$(if ($noSkills.Count) { "; no SKILLS line from: $($noSkills -join ', ')" })$(if ($silent.Count) { "; named none of the skills the plan said to use: $($silent -join ', ')" })" })
     # R18: judgement calls logged.
     $decisions = @($since | Where-Object { $_.kind -eq 'log' -and $_.entry -eq 'decision' }).Count
     Line ($decisions -gt 0) 'R18' 'The orchestrator logged its judgement calls' "$decisions decision(s) logged in this revision"

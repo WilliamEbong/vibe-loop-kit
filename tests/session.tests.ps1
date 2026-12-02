@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $kit = Split-Path $PSScriptRoot
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $fixture = Join-Path $temp ('vibe-session-' + [guid]::NewGuid().ToString('N'))
-$names = 'PATH','VIBE_LOOP_HOME','VIBE_LOOP_VIEWER','VIBE_LOOP_NOTIFY_LOG','VIBE_FAKE_CODEX','VIBE_LOOP_CLAUDE_PROJECTS','CLAUDE_CODE_SESSION_ID','CLAUDE_CODE_HOST_SESSION_ID','CODEX_COMPANION_TRANSCRIPT_PATH','VIBE_LOOP_CODEX_REVIEW'
+$names = 'PATH','VIBE_LOOP_HOME','VIBE_LOOP_VIEWER','VIBE_LOOP_NOTIFY_LOG','VIBE_FAKE_CODEX','VIBE_LOOP_CLAUDE_PROJECTS','CLAUDE_CODE_SESSION_ID','CLAUDE_CODE_HOST_SESSION_ID','CODEX_COMPANION_TRANSCRIPT_PATH','VIBE_LOOP_CODEX_REVIEW','VIBE_LOOP_USER_HOME'
 $saved = @{}; foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
 $sessions = @()
 $failures = @()
@@ -16,6 +16,10 @@ try {
     $env:VIBE_LOOP_HOME = "$fixture\home"; $env:VIBE_LOOP_VIEWER = 'none'; $env:VIBE_LOOP_NOTIFY_LOG = "$fixture\notify.log"
     $env:VIBE_FAKE_CODEX = "$fixture\fake"; $env:VIBE_LOOP_CLAUDE_PROJECTS = "$fixture\claude-projects"
     $env:CODEX_COMPANION_TRANSCRIPT_PATH = ''
+    # Skills the kit finds installed (backlog 14): only ponytail, as a user skill, and pstack, as an enabled plugin.
+    $env:VIBE_LOOP_USER_HOME = "$fixture\userhome"
+    [void][IO.Directory]::CreateDirectory("$fixture\userhome\.claude\skills\ponytail"); [IO.File]::WriteAllText("$fixture\userhome\.claude\skills\ponytail\SKILL.md",'---')
+    [IO.File]::WriteAllText("$fixture\userhome\.claude\settings.json",'{"enabledPlugins":{"pstack@cursor-plugins":true,"ecc@ecc":false}}')
     Add-Type -OutputAssembly "$fixture\codex.exe" -OutputType ConsoleApplication -TypeDefinition @'
 using System;
 using System.IO;
@@ -518,13 +522,38 @@ class FakeCodex {
         [ordered]@{id='builder';kind='builder';label='Builder';job='Fix src/cart.js from the script.';paths=@('src');helpers=0;review=$true;after=@('content')},
         [ordered]@{id='tester';kind='tester';label='Tester';job='Write the cart tests.';paths=@('test');helpers=0;review=$true;after=@()})}
     [IO.File]::WriteAllText("$fixture\g3.json",($g3 | ConvertTo-Json -Depth 6))
+    # Backlog 14: a standard skill list of the owner's own (it replaces the kit's default list).
+    $std = [ordered]@{skills=@([ordered]@{key='ponytail';name='ponytail';find=@('ponytail','plugin:ponytail')},[ordered]@{key='specKit';name='Spec Kit';find=@('speckit-specify')},[ordered]@{key='graphify';name='graphify';find=@('graphify')},[ordered]@{key='buildContinuously';name='build-continuously';find=@('build-continuously')},[ordered]@{key='pstack';name='pstack';find=@('plugin:pstack')})}
+    [void][IO.Directory]::CreateDirectory($env:VIBE_LOOP_HOME); [IO.File]::WriteAllText("$env:VIBE_LOOP_HOME\standard-skills.json",($std | ConvertTo-Json -Depth 5))
+    $r = Loop $p3 @('-Action','Skills')
+    Check ($r.out -match '"key":\s*"pstack"[^}]*"installed":\s*true' -and $r.out -match '"key":\s*"buildContinuously"[^}]*"installed":\s*false' -and $r.out -match '"key":\s*"ponytail"[^}]*"installed":\s*true') 'Skills lists the standard skills and which are installed, found by the kit (backlog 14)'
     $null = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g3.json")
-    $prop3 = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';others=@('caveman: use')};task='Fix the cart from the script';criteria='1. total() of an empty cart is 0.';reason='Custom graph';graph='script-and-cart';size='small'}
+    function Propose14($skills) { $p = [ordered]@{run='session';skills=$skills;task='t';criteria='1. Done.';reason='r';graph='script-and-cart';size='small'}; [IO.File]::WriteAllText("$fixture\p14.json",($p | ConvertTo-Json -Depth 4)); (Loop $p3 @('-Action','Propose','-ProposalFile',"$fixture\p14.json")).out }
+    $ok14 = [ordered]@{ponytail='use';specKit='skip: no spec here';graphify='skip: not installed';buildContinuously='skip: not installed';pstack='use';others=@()}
+    $miss = [ordered]@{} + $ok14; $miss.Remove('pstack')
+    $out = Propose14 $miss
+    Check ($out -match 'skills.pstack must be' -and $out -match '"pstack": "use"' -and $out -match '"buildContinuously": "skip: not installed"') 'Propose requires every standard skill and shows the keys with what is installed (backlog 14)'
+    $bad = [ordered]@{} + $ok14; $bad.buildContinuously = 'use'
+    $out = Propose14 $bad
+    Check ($out -match 'build-continuously is not installed') 'Propose refuses "use" for a standard skill that is not installed (backlog 14)'
+    $bad = [ordered]@{} + $ok14; $bad.ponytail = 'skip: not installed'
+    $out = Propose14 $bad
+    Check ($out -match 'ponytail is installed') 'Propose refuses "skip: not installed" for a skill the kit finds installed (backlog 14)'
+    $out = Propose14 $ok14
+    Check ($out -match 'awaiting approval') 'An empty others list is accepted (backlog 14)'
+    $plug = [ordered]@{} + $ok14; $plug.others = @('design:accessibility-review: use','design:ux-copy: skip: no copy changes')
+    $out = Propose14 $plug
+    Check ($out -match 'awaiting approval') 'A plugin skill name with a colon is accepted in others (backlog 14)'
+    foreach ($s in @([regex]::Matches(((Get-ChildItem $temp -Directory -Filter 'vibe-graph-*' | Where-Object { (Get-Content -Raw "$($_.FullName)\session.json" -ErrorAction SilentlyContinue) -match 'run3' }).Name -join ' '),'[a-f0-9]{32}') | ForEach-Object Value)) { $sessions += $s }
+    $null = Loop $p3 @('-Action','SaveGraph','-GraphFile',"$fixture\g3.json")
+    $prop3 = [ordered]@{run='session';skills=[ordered]@{ponytail='use';specKit='skip: a three-file fix needs no spec';graphify='skip: not installed';buildContinuously='skip: not installed';pstack='use';others=@('caveman: use')};task='Fix the cart from the script';criteria='1. total() of an empty cart is 0.';reason='Custom graph';graph='script-and-cart';size='small'}
     [IO.File]::WriteAllText("$fixture\p7.json",($prop3 | ConvertTo-Json -Depth 4))
     $r = Loop $p3 @('-Action','Propose','-ProposalFile',"$fixture\p7.json")
     $s7 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
     $sessions += $s7
     $null = Agent $p3 $s7 'claude-orch7' 'local_orch7' @('-Action','Approve','-Revision','1')
+    $brief7 = [IO.File]::ReadAllText("$p3\.vibe-loop\sessions\$s7\r1\briefs\content.md")
+    Check ($brief7 -match 'build-continuously skip: not installed' -and $brief7 -match 'pstack use') 'Every brief lists the choice for each standard skill (backlog 14)'
     foreach ($a in 'content','builder','tester','reviewer') { Transcript "claude-$a-7" 0; $null = Agent $p3 $s7 "claude-$a-7" "local_$($a)7" @('-Action','Register','-Node',$a,'-Name',"VL $a") }
     function Agent7([string]$node,[string[]]$argv) { Agent $p3 $s7 "claude-$node-7" "local_$($node)7" $argv }
     # Backlog 5: an agent waiting on its own long job says when it will next have news; it is not nudged before then.
@@ -567,6 +596,10 @@ class FakeCodex {
     $null = Agent7 'builder' @('-Action','NodeDone','-Node','builder')
     $r = Loop $p3 @('-Action','Checks','-Session',$s7)
     Check ($r.out -match 'sent back to builder for round 3' -and (Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\builder-r3.md") -and !(Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\content-r3.md")) 'A failed check is sent to the agent that owns the file it names (backlog 8)'
+    # Backlog 14: the audit flags an agent whose SKILLS line names none of the skills the plan said to use.
+    [IO.File]::WriteAllText("$p3\.vibe-loop\sessions\$s7\r1\reports\content.md","content done.`nCHECK: node --test -> exit 0`nSKILLS: impeccable; skipped: graphify: not installed")
+    $r = Loop $p3 @('-Action','Audit','-Session',$s7)
+    Check ($r.out -match 'NOT MET R23 .*plan: ponytail use; Spec Kit skip.*pstack use.*named none of the skills the plan said to use: Content architect' -and $r.out -notmatch 'none of the skills[^\r\n]*Builder') 'The audit flags an agent whose report names none of the skills its plan said to use (backlog 14)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

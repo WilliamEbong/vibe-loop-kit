@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait','SaveGraph','Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Begin','Propose','Approve','Status','Accept','SendBack','Log','Handoff','Undo','Intent','Measurements','Wait','SaveGraph','Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Skills')][string]$Action,
     [Parameter(Mandatory)][string]$Project,
     [ValidateSet('codex','claude')][string]$Engine='codex',
     [string]$Session,
@@ -40,6 +40,13 @@ if ($Action -eq 'Measurements') {
     . (Join-Path $PSScriptRoot 'sanitize.ps1')
     $recent = @(MeasurementSummary $projectPath $Size $Graph 10)
     if ($recent.Count) { "Recent runs$(if ($Size -or $Graph) { " ($(@($Size,$Graph | Where-Object { $_ }) -join ', '))" }), newest first:"; $recent } else { 'No measured runs of this kind yet.' }
+    return
+}
+# Backlog 14: the standard skills a plan decides on, and which the kit finds installed. No session needed.
+if ($Action -eq 'Skills') {
+    . (Join-Path $PSScriptRoot 'sanitize.ps1'); . (Join-Path $PSScriptRoot 'codex\session.ps1')
+    function FileText($file) { [IO.File]::ReadAllText($file,$utf8) }
+    ConvertTo-Json -InputObject @(StandardSkillList) -Depth 4
     return
 }
 # Session mode (specs/session-agents/contract.md section 2): save a custom graph in the project. No session needed.

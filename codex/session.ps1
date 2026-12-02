@@ -23,25 +23,61 @@ function OneLine($value,[string]$field,[int]$max,[switch]$Optional) {
 }
 # A finding keeps its paths (the kit routes on them); a credential in it hides the risky words instead.
 function FindingText([string]$text,[int]$max) { $clean = LogText $text @($projectPath); if (!$clean) { $clean = HideSensitive $text $max }; if ($clean.Length -gt $max) { $clean = $clean.Substring(0,$max) }; $clean }
-function SkillChoices($p) {
-    $sk = $p.skills
-    $need = 'A session-mode proposal needs skills (R23). Add this key to the proposal JSON and propose again: "skills": {"ponytail": "use", "specKit": "skip: <reason>", "graphify": "skip: not installed", "others": ["<installed skill>: use", "<installed skill>: skip: <reason>"]}. Each of ponytail, specKit and graphify is exactly "use" or "skip: <reason>"; a skill not installed on this machine is "skip: not installed"; others may be [].'
-    if ($sk -isnot [Management.Automation.PSCustomObject]) { throw $need }
-    $out = [ordered]@{}
-    foreach ($key in 'ponytail','specKit','graphify') {
-        $value = if (Has $sk $key) { $sk.$key } else { $null }
-        if ($value -isnot [string] -or $value.Trim() -cnotmatch '^(use|skip: \S.*)$') { throw "skills.$key must be `"use`" or `"skip: <reason>`". $need" }
-        $out[$key] = OneLine $value.Trim() "skills.$key" 300
+# Backlog 14: the standard skills every plan must decide on, from VIBE_LOOP_HOME\standard-skills.json when the owner
+# keeps a list there, else the kit's templates\standard-skills.json. The kit finds which are installed itself: a
+# "find" entry is a skill folder name (user or project .claude\skills or .agents\skills), "plugin:<name>" (enabled in
+# the user's Claude settings) or "command:<exe>" (on PATH).
+function StandardSkillList {
+    $vibeHome = if ($env:VIBE_LOOP_HOME) { $env:VIBE_LOOP_HOME } else { Join-Path $HOME '.vibe-loop' }
+    $file = Join-Path $vibeHome 'standard-skills.json'
+    if (![IO.File]::Exists($file)) { $file = Join-Path $kit 'templates\standard-skills.json' }
+    $userHome = if ($env:VIBE_LOOP_USER_HOME) { $env:VIBE_LOOP_USER_HOME } else { $HOME }
+    $plugins = @{}
+    $settings = Join-Path $userHome '.claude\settings.json'
+    if ([IO.File]::Exists($settings)) { try { foreach ($pp in @(((FileText $settings) | ConvertFrom-Json).enabledPlugins.PSObject.Properties)) { if ($pp.Value -eq $true) { $plugins[($pp.Name -split '@')[0]] = $true } } } catch { } }
+    $roots = @(foreach ($b in $userHome,$projectPath) { foreach ($h in '.claude','.agents') { Join-Path $b "$h\skills" } })
+    $seen = @{}
+    foreach ($s in @(((FileText $file) | ConvertFrom-Json).skills)) {
+        if ($s.key -isnot [string] -or $s.key -cnotmatch '^[a-zA-Z][a-zA-Z0-9]{0,39}$' -or $s.key -eq 'others' -or $s.key -eq 'names' -or $seen[$s.key] -or $s.name -isnot [string] -or !$s.name.Trim()) { throw "$file has an invalid skill entry: each needs a unique key (letters and digits; not others or names), a name and a find list." }
+        $seen[$s.key] = $true
+        $found = @(foreach ($f in @($s.find)) {
+            if ($f -isnot [string] -or $f -cnotmatch '^((plugin|command):)?[A-Za-z0-9._-]+$') { throw "$file has an invalid find entry for $($s.key): $f" }
+            if ($f -like 'plugin:*') { if ($plugins[$f.Substring(7)]) { $f } }
+            elseif ($f -like 'command:*') { if (Get-Command $f.Substring(8) -CommandType Application -ErrorAction SilentlyContinue) { $f } }
+            elseif (@($roots | Where-Object { [IO.File]::Exists((Join-Path $_ "$f\SKILL.md")) }).Count) { $f }
+        })
+        [ordered]@{key=$s.key;name=$s.name.Trim();installed=[bool]$found.Count;found=@($found);find=@($s.find)}
     }
-    $others = if (Has $sk 'others') { @($sk.others | Where-Object { $null -ne $_ }) } else { $null }
-    if ($null -eq $others -or ((Has $sk 'others') -and $sk.others -isnot [array])) { throw "skills.others must be a list (it may be empty). $need" }
-    $out.others = @(foreach ($o in $others) {
-        if ($o -isnot [string] -or $o.Trim() -cnotmatch '^[^:]+: (use|skip: \S.*)$') { throw "Each skills.others item must be `"<skill>: use`" or `"<skill>: skip: <reason>`": $o" }
+}
+function SkillChoices($p) {
+    $list = @(StandardSkillList)
+    $sk = $p.skills
+    $example = '{' + ((@($list | ForEach-Object { "`"$($_.key)`": `"$(if ($_.installed) { 'use' } else { 'skip: not installed' })`"" }) + '"others": ["<installed skill>: use", "<installed skill>: skip: <reason>"]') -join ', ') + '}'
+    $need = "A session-mode proposal needs skills (R23). Add this key to the proposal JSON and propose again: `"skills`": $example. Each of $(@($list | ForEach-Object { $_.key }) -join ', ') is exactly `"use`" or `"skip: <reason>`"; the kit finds which are installed itself (-Action Skills lists them), and one that is not installed is `"skip: not installed`"; others may be []."
+    if ($sk -isnot [Management.Automation.PSCustomObject]) { throw $need }
+    $out = [ordered]@{}; $names = [ordered]@{}
+    foreach ($s in $list) {
+        $value = if (Has $sk $s.key) { $sk.($s.key) } else { $null }
+        if ($value -isnot [string] -or $value.Trim() -cnotmatch '^(use|skip: \S.*)$') { throw "skills.$($s.key) must be `"use`" or `"skip: <reason>`". $need" }
+        $value = $value.Trim()
+        if ($value -eq 'use' -and !$s.installed) { throw "skills.$($s.key): $($s.name) is not installed on this machine (the kit looked for $(@($s.find) -join ', ')). Write `"skip: not installed`"." }
+        if ($value -eq 'skip: not installed' -and $s.installed) { throw "skills.$($s.key): $($s.name) is installed (found $(@($s.found) -join ', ')). Write `"use`" or `"skip: <reason>`"." }
+        $out[$s.key] = OneLine $value "skills.$($s.key)" 300
+        $names[$s.key] = $s.name
+    }
+    if (!(Has $sk 'others') -or $sk.others -isnot [array]) { throw "skills.others must be a list (it may be empty). $need" }
+    # A plugin skill keeps its plugin prefix, such as design:accessibility-review: use.
+    $out.others = @(foreach ($o in @($sk.others | Where-Object { $null -ne $_ })) {
+        if ($o -isnot [string] -or $o.Trim() -cnotmatch '^[^:\s][^:]*(:[^:\s][^:]*)*: (use|skip: \S.*)$') { throw "Each skills.others item must be `"<skill>: use`" or `"<skill>: skip: <reason>`": $o" }
         OneLine $o.Trim() 'skills.others' 300
     })
-    foreach ($k in $sk.PSObject.Properties.Name) { if ($k -cnotin 'ponytail','specKit','graphify','others') { throw "Unsupported skills key: $k." } }
+    foreach ($k in $sk.PSObject.Properties.Name) { if (!$names.Contains($k) -and $k -cne 'others') { throw "Unsupported skills key: $k. The standard skills are $(@($list | ForEach-Object { $_.key }) -join ', ')." } }
+    $out.names = $names
     return $out
 }
+# The plan's skill choices in words, for briefs and the audit. A plan from before backlog 14 has no names.
+function SkillNames($sk) { if (Has $sk 'names') { $sk.names } else { [pscustomobject][ordered]@{ponytail='ponytail';specKit='Spec Kit';graphify='graphify'} } }
+function SkillsText($sk) { $names = SkillNames $sk; (@(foreach ($k in $names.PSObject.Properties.Name) { "$($names.$k) $($sk.$k)" }) + @($sk.others | Where-Object { $_ })) -join '; ' }
 function SlugOk([string]$s,[int]$max) { $s -cmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -and $s.Length -le $max }
 
 function RelPath([string]$p,[string]$field) {
@@ -593,7 +629,7 @@ function WriteBriefs($v) {
             'First, register this session with the kit (run it from your shell tool exactly as written):', '',
             '```powershell', (KitLine 'Register' "-Node $($s.id) -Name $(Q (SessionName $v $s))"), '```', '',
             '## Your job', '', $s.job, '', "Task: $($prop.task)", '', 'Acceptance criteria:', '', $prop.text, '',
-            "$(if ($prop.skills) { "## Skills for this run`n`nThe plan chose: ponytail $($prop.skills.ponytail); Spec Kit $($prop.skills.specKit); graphify $($prop.skills.graphify)$(if (@($prop.skills.others).Count) { '; ' + (@($prop.skills.others) -join '; ') }).`nUse the chosen skills in your own work, and consider any other installed skill that fits your job. Put one line in your report: 'SKILLS: <skills you used>; skipped: <skill: reason, ...>'. NodeDone refuses a report without it.`n" })",
+            "$(if ($prop.skills) { "## Skills for this run`n`nThe plan chose: $(SkillsText $prop.skills).`nUse the chosen skills in your own work, and consider any other installed skill that fits your job. Put one line in your report: 'SKILLS: <skills you used>; skipped: <skill: reason, ...>'. NodeDone refuses a report without it.`n" })",
             "$(if ($prop.ownerFix) { "This revision fixes what the owner sent back: $($prop.ownerFix.feedback)`n" })$(if ($prop.intentFix) { "This revision fixes a gap the orchestrator found against the request: $($prop.intentFix.gap)`n" })",
             '## How you work', '', (RoleText $s.kind), '',
             '## Your paths', '',

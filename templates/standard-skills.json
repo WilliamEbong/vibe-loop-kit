@@ -1,0 +1,7 @@
+{
+  "skills": [
+    { "key": "ponytail", "name": "ponytail", "find": ["ponytail", "plugin:ponytail"] },
+    { "key": "specKit", "name": "Spec Kit", "find": ["speckit-specify", "command:specify"] },
+    { "key": "graphify", "name": "graphify", "find": ["graphify"] }
+  ]
+}
