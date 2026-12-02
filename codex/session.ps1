@@ -555,11 +555,12 @@ function ProveTest($v,$n,[string]$testRel) {
 }
 
 # --- Findings go back to the node that owns the path (contract section 4) ----------------------------------------
-function RouteFindings($v,[string[]]$findings,[string]$gate,$passed) {
+# -SameRound (backlog 3): late findings join the round already under way instead of starting the next one.
+function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$SameRound) {
     $r = $v.round
     $cfg = SessionCfg
     foreach ($f in @($findings | Select-Object -First 3)) { AddGapRow "missed before $gate" $f $passed $gate }
-    if ($r -ge [int]$cfg.maxRounds) {
+    if (!$SameRound -and $r -ge [int]$cfg.maxRounds) {
         $why = "The $gate found problems in round $r, and the project's limit is $($cfg.maxRounds) round(s)."
         Emit ([ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)})
         Log2 'failed' $why
@@ -584,16 +585,24 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed) {
         if (!$byNode.Contains($owner.spec.id)) { $byNode[$owner.spec.id] = @() }
         $byNode[$owner.spec.id] += $f
     }
-    $v.round = $r + 1
+    if (!$SameRound) { $v.round = $r + 1 }
     $batch = @()
     foreach ($id in $byNode.Keys) {
         $n = $v.nodes[$id]
-        $file = Join-Path (RevFolder) "findings\$id-r$($v.round).md"
-        WriteText $file ((@("# Findings for $($n.spec.label), round $($v.round)", '', "Found by: $gate in round $r.", '') + @($byNode[$id] | ForEach-Object { "- $_" }) + @('', 'Fix each one you confirm in your own paths, then run Review and NodeDone again (the lines are in your brief).')) -join "`r`n")
+        $items = @($byNode[$id] | ForEach-Object { "- $_" })
+        if ($SameRound -and $n.state -eq 'fixing' -and !$n.sent -and $n.file -and [IO.File]::Exists($n.file)) {
+            # Not sent yet: the late findings join the file the agent is about to get.
+            $file = $n.file
+            [IO.File]::AppendAllText($file,"`r`n`r`nAdded later by the $($gate):`r`n$($items -join "`r`n")`r`n",$utf8)
+        } else {
+            $file = Join-Path (RevFolder) "findings\$id-r$($v.round)$(if ($SameRound) { '-late' }).md"
+            WriteText $file ((@("# Findings for $($n.spec.label), round $($v.round)", '', "Found by: $gate$(if ($SameRound) { ', added after this round started' } else { " in round $r" }).", '') + $items + @('', 'Fix each one you confirm in your own paths, then run Review and NodeDone again (the lines are in your brief).')) -join "`r`n")
+        }
         CopySnapshot @($n.spec.paths) (Join-Path $dir "prefix-r$($v.revision)\$id-r$($v.round)-gate")
         $batch += [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state='fixing';session=$n.session;hostId=$n.hostId;round=$v.round;text="$gate found $(@($byNode[$id]).Count) problem(s); sent back.";utc=(NowUtc);sent=$false;file=$file;findings=@($byNode[$id])}
     }
     Emit @($batch)
+    if ($SameRound) { Log2 'failed' "Late $gate finding(s) in round ${r}: $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ')."; return "Late finding(s): $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ') in round $r." }
     Log2 'failed' "$gate failed in round ${r}: $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ')."
     return "FAIL. $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ') for round $($v.round)."
 }

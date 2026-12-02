@@ -360,7 +360,7 @@ class FakeCodex {
     $null = Agent $p2 $s2 'claude-orch2' 'local_orch2' @('-Action','Approve','-Revision','1')
     # A run approved before R23 has no skills in its proposal: simulate that, so its agents are not asked for a SKILLS line.
     $evFile = "$temp/vibe-graph-$s2/events.jsonl"
-    $evLines = @(Get-Content $evFile | ForEach-Object { if ($_ -match '"kind":"proposal"') { $_ -replace '"skills":\{[^{}]*\[[^\]]*\]\},','' } else { $_ } })
+    $evLines = @(Get-Content $evFile | ForEach-Object { if ($_ -match '"kind":"proposal"') { $_ -replace '"skills":\{[^{}]*\[[^\]]*\],"names":\{[^{}]*\}\},','' } else { $_ } })
     [IO.File]::WriteAllLines($evFile,[string[]]$evLines)
     Transcript 'claude-b2' 0
     $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Register','-Node','builder','-Name','VL builder')
@@ -587,6 +587,16 @@ class FakeCodex {
     [IO.File]::WriteAllText("$fixture\verdict7.md","FINDING: docs/script.md:1 - the script names no discount`n")
     $r = Agent7 'reviewer' @('-Action','ReviewerVerdict','-Verdict','fail','-TextFile',"$fixture\verdict7.md")
     $null = Next $p3 $s7
+    # Backlog 3: a finding the reviewer adds after its failure was routed is accepted and routed in the same round.
+    [IO.File]::WriteAllText("$fixture\verdict7b.md","EVIDENCE: suite exit 0`n")
+    $r = Agent7 'reviewer' @('-Action','ReviewerVerdict','-Verdict','pass','-TextFile',"$fixture\verdict7b.md")
+    Check ($r.out -match "Wait for the kit's go message for round 2") 'A late pass is still refused (backlog 3)'
+    [IO.File]::WriteAllText("$fixture\verdict7b.md","FINDING: test/cart.test.js:1 - no empty-cart test`n")
+    $r = Agent7 'reviewer' @('-Action','ReviewerVerdict','-Verdict','fail','-TextFile',"$fixture\verdict7b.md")
+    $n = Next $p3 $s7
+    $late = @($n.actions | Where-Object { $_.node -eq 'tester' -and $_.do -eq 'send' })
+    Check ($r.out -match 'Late finding' -and $r.out -match 'round 2' -and $late.Count -eq 1 -and [IO.File]::ReadAllText($late[0].file) -match 'no empty-cart test' -and $n.round -eq 2) 'A reviewer finding that arrives after the next round was routed is accepted and routed in that round (backlog 3)'
+    $null = Agent7 'tester' @('-Action','Review','-Node','tester'); $null = Agent7 'tester' @('-Action','NodeDone','-Node','tester')
     # Backlog 2: the content agent changes its output in the fix round; the builder (after: content) is sent back too.
     [IO.File]::WriteAllText("$p3\docs\script.md","Line one. SAVE10 takes 10 percent off.`n")
     $null = Agent7 'content' @('-Action','Review','-Node','content')

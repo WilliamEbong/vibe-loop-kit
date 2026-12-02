@@ -249,6 +249,19 @@ function ReviewerVerdictAction {
     $n = $v.nodes['reviewer']
     if (!$n.session) { throw 'Register the reviewer first.' }
     RequireCaller $n
+    # Backlog 3: a finding the reviewer adds after its failure was routed (the next round has started) is accepted and
+    # routed in that round, not dropped.
+    if ($Verdict -eq 'fail' -and $TextFile -and $r -gt 1 -and $v.gates["reviewer/$($r - 1)"] -eq 'fail' -and !($n.go -and $n.goRound -eq $r) -and !$v.gates["reviewer/$r"]) {
+        $body = FileText (Resolve-Path -LiteralPath $TextFile).Path
+        $late = @($body -split '\r?\n' | Where-Object { $_ -cmatch '^\s*FINDING:\s*\S' } | ForEach-Object { FindingText ($_ -creplace '^\s*FINDING:\s*','') 400 })
+        if (!$late.Count) { throw 'A late fail verdict needs at least one line FINDING: <path>:<line> - <problem>.' }
+        $file = Join-Path (RevFolder) "reviews\reviewer-r$($r - 1)-late-$([DateTime]::UtcNow.ToString('HHmmssfff')).md"
+        WriteText $file $body
+        Emit ([ordered]@{kind='gate';gate='reviewer';state='fail';round=$r - 1;late=$true;findings=@($late);file=$file;text="The reviewer added $($late.Count) finding(s) after round $r started.";utc=(NowUtc)})
+        "Late finding(s) from the round $($r - 1) review accepted."
+        RouteFindings $v $late 'reviewer' @(@(WorkNodes $v | Where-Object { $_.spec.review } | ForEach-Object { "$($_.spec.id)-review" }) + 'checks') -SameRound
+        return
+    }
     if (!($n.go -and $n.goRound -eq $r)) { throw "Wait for the kit's go message for round $r." }
     if ($v.gates["checks/$r"] -ne 'pass') { throw "The checks have not passed in round $r yet. Wait to be asked." }
     if ($v.gates["reviewer/$r"]) { throw "The reviewer verdict for round $r is already recorded." }
