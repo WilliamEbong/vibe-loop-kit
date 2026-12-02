@@ -108,8 +108,8 @@ function AuditAction {
     else { Line $true 'R8' 'A default graph was used' "$($v.graph.source) graph $($v.graph.id)$(if ($v.graph.defaultId) { " (catalog $($v.graph.defaultId))" })" }
     # R10: checks, reviewer, final review in order in the last round; failed gates looped back.
     $r = $v.round
-    $order = @(foreach ($g in 'checks','reviewer','final-review') { $at = -1; for ($i = 0; $i -lt $since.Count; $i++) { $e = $since[$i]; if ($e.kind -eq 'gate' -and $e.gate -eq $g -and [int]$e.round -eq $r -and $e.state -in 'pass','unavailable') { $at = $i } }; [pscustomobject]@{gate=$g;at=$at;state=$v.gates["$g/$r"]} })
-    $inOrder = @($order | Where-Object { $_.at -lt 0 }).Count -eq 0 -and $order[0].at -lt $order[1].at -and $order[1].at -lt $order[2].at
+    $order = @(foreach ($g in @('checks') + @(if ($v.nodes['reviewer']) { 'reviewer' }) + 'final-review') { $at = -1; for ($i = 0; $i -lt $since.Count; $i++) { $e = $since[$i]; if ($e.kind -eq 'gate' -and $e.gate -eq $g -and [int]$e.round -eq $r -and $e.state -in 'pass','unavailable') { $at = $i } }; [pscustomobject]@{gate=$g;at=$at;state=$v.gates["$g/$r"]} })
+    $inOrder = @($order | Where-Object { $_.at -lt 0 }).Count -eq 0 -and !@(for ($i = 1; $i -lt $order.Count; $i++) { if ($order[$i - 1].at -ge $order[$i].at) { 1 } }).Count
     $finalOk = $v.gates["final-review/$r"] -eq 'pass'
     $missing = @()
     $bound = @(); try { $bound = @(BoundChecks) } catch { }

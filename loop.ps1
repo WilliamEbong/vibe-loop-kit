@@ -426,6 +426,12 @@ try {
             if ($p.$field -isnot [string] -or !$p.$field.Trim()) { throw "Proposal requires text for $field." }
         }
         if ($p.criteria -match '(?im)^\s*(ROUTE|BLOCKED|AMBITION|OWNERFIX|INTENTFIX|MODE|TEAM|RUN|GRAPH|SKILLS)\s*:') { throw 'Reserved control line in acceptance criteria.' }
+        # Backlog 17: work outside the owner's request goes on a Later list shown to the owner, not into the run.
+        $later = @()
+        if ($p.PSObject.Properties['later']) {
+            if ($p.later -isnot [array] -or @($p.later).Count -gt 10) { throw 'later must be a list of up to 10 lines.' }
+            $later = @(foreach ($l in @($p.later)) { if ($l -isnot [string] -or !$l.Trim() -or $l -match '[\r\n]' -or $l.Length -gt 200 -or !(LessonText $l '' 200)) { throw 'Each later item must be one line of safe text, at most 200 characters.' }; $l.Trim() })
+        }
         # Backlog 10: the final review reads criteria literally; loose words cost fix rounds. A warning, not a refusal.
         $vague = @([regex]::Matches($p.criteria,'(?i)\b(etc\b\.?|and so on|as needed|if needed|where needed|as appropriate|appropriately|appropriate|properly|relevant|various|several|some \w+|full \w+|complete \w+|its id)') | ForEach-Object { $_.Value } | Select-Object -Unique)
         if ($vague.Count) { Write-Output "Warning: the criteria use vague words ($($vague -join '; ')). The final review reads them literally: write exact file names and counts instead, and propose again if you change them." }
@@ -610,6 +616,7 @@ try {
             if ($lessonsUsed.Count) { $event.lessonsUsed = $lessonsUsed }
             if ($teamCut) { $event.teamCut = $teamCut }
             $event.skills = $skills
+            if ($later.Count) { $event.later = $later }
             $event.mode = $mode; $event.team = $team; $event.title = $title
             if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) { Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'}) }
             Emit $event
@@ -680,7 +687,7 @@ try {
     $sessionPlan = $latest.run -eq 'session'
     $models = if ($sessionPlan) {
         foreach ($n in @($latest.graphSpec.nodes)) { "- $($n.label) ($($n.kind), Opus session, $($n.helpers) Sonnet helper(s), Codex review $(if ($n.review) { 'on' } else { 'off' })): owns $(if (@($n.paths).Count) { @($n.paths) -join ', ' } else { 'no project files' }). $($n.job)" }
-        "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)"
+        if ($latest.graphSpec.reviewer) { "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)" } else { '- No reviewer session (a small plan): the final Codex review follows the checks.' }
     } else { foreach ($role in 'builder','tester','reviewer','investigator','specialist') {
         $model = if ($Engine -eq 'claude' -and ((FileText (Join-Path $PSScriptRoot "claude\headers\$role.yml")) -match '(?m)^model:\s*(\S+)')) { $Matches[1] } else { 'the Codex CLI default' }
         "- $role ($model): $(if ($latest.$role) { $latest.$role } else { 'consulted only when the graph calls for it' })"
@@ -691,6 +698,7 @@ try {
         "Mode: $mode. $startedText.",
         $(if ($sessionPlan) { "Run: session mode. Every agent is a real Claude Code session opened by the orchestrator. Graph: $($latest.graphSpec.label) ($($latest.graphSpec.source)$(if ($latest.graphSpec.reason) { ": $($latest.graphSpec.reason)" }))." } else { "Run: background mode. The kit's script runs the agents as one-shot calls; they are not sessions. Route: $($latest.graph), work order $($latest.workOrder), specialist $(if ($latest.allowSpecialist) { 'allowed' } else { 'not allowed' })." }), '',
         '## Roles', ($models -join [Environment]::NewLine), '',
+        $(if (@($latest.later).Count) { "## Later (not in this run; for the owner)$([Environment]::NewLine)$((@($latest.later) | ForEach-Object { "- $_" }) -join [Environment]::NewLine)$([Environment]::NewLine)" } else { '' }),
         "Limits: maxRounds $($cfgNow.maxRounds), $($cfgNow.minutesPerCall) minutes per call, $($cfgNow.minutesTotal) minutes in total.", '',
         '## Stop conditions (the only reasons an autonomous run returns early)',
         '- A secret, credential, account, payment or paid service that was not provided.',

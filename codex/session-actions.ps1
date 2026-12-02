@@ -320,7 +320,7 @@ function ChecksAction {
     $all = @($failed) + @($hits)
     Emit ([ordered]@{kind='gate';gate='checks';state=$(if ($all.Count) { 'fail' } else { 'pass' });round=$r;workHash=$hashBefore;nodeHashes=$hashes;findings=@($all);file=$summary;text=$(if ($all.Count) { "$($all.Count) failure(s)." } else { "All $(@(BoundChecks).Count) check(s) passed." });utc=(NowUtc)})
     $lines
-    if (!$all.Count) { Log2 'done' "Checks passed in round $r."; 'PASS. Next: run -Action Next (the reviewer is next).'; return }
+    if (!$all.Count) { Log2 'done' "Checks passed in round $r."; 'PASS. Next: run -Action Next (the reviewer, or in a plan without one the final review, is next).'; return }
     $all
     RouteFindings $v $all $(if ($failed.Count) { 'checks' } else { 'bans' }) @(WorkNodes $v | Where-Object { $_.spec.review } | ForEach-Object { "$($_.spec.id)-review" })
 }
@@ -378,7 +378,8 @@ function SendBackChanged($v,$nodes,[string]$when) {
 function FinalReviewAction {
     $v = View; NeedRunning $v
     $r = $v.round
-    if ($v.gates["reviewer/$r"] -ne 'pass') { throw "The reviewer has not passed round $r yet." }
+    $hasReviewer = [bool]$v.nodes['reviewer']
+    if ($hasReviewer -and $v.gates["reviewer/$r"] -ne 'pass') { throw "The reviewer has not passed round $r yet." }
     if ($v.gates["final-review/$r"] -eq 'running') { throw "The final review is already running for round $r." }
     $checked = @(SinceApproval | Where-Object { $_.kind -eq 'gate' -and $_.gate -eq 'checks' -and [int]$_.round -eq $r -and $_.state -eq 'pass' } | Select-Object -Last 1)
     $changed = if ($checked.Count) { @(ChangedNodes $v $checked[0].nodeHashes (NodeHashes $v)) } else { @() }
@@ -392,7 +393,7 @@ function FinalReviewAction {
     $prompt = @('Independent final review of a whole change that passed its checks and a reviewer. You did not write it; assume it is broken. Read only.',
         "Task: $($v.proposal.task)", "Acceptance criteria: $($v.proposal.text)", 'Judge the proof against the criteria first and the diff second.',
         "Check results:`n$(if ($checksFile -and [IO.File]::Exists($checksFile)) { [IO.File]::ReadAllText($checksFile) })",
-        "Reviewer's verdict:`n$(FileText (Join-Path (RevFolder) "reviews\reviewer-r$r.md"))", "Agent reports:`n$reports",
+        $(if ($hasReviewer) { "Reviewer's verdict:`n$(FileText (Join-Path (RevFolder) "reviews\reviewer-r$r.md"))" } else { 'This small plan has no reviewer session; you are the only review after the checks.' }), "Agent reports:`n$reports",
         $(if ($r -gt 1) { "This is round $r. Earlier rounds' fixes are already in the files. This round was reopened for: $(@(SinceApproval | Where-Object { $_.kind -eq 'node' -and $_.state -eq 'fixing' -and [int]$_.round -eq $r } | ForEach-Object { @($_.findings) }) -join ' | '). Judge whether those are fixed and nothing the criteria ask for broke." } else { '' }),
         "Notes the agents' reviews raised (not findings): $(@(SinceApproval | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) -join ' | ')",
         'All changes since the run started:') -join "`n"

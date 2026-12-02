@@ -156,6 +156,13 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
         } }
     } }
     $rv = if (Has $g 'reviewer') { $g.reviewer } else { $null }
+    # Backlog 17: a small plan may leave out the reviewer session (one agent, the checks, one final review).
+    if ($rv -is [bool] -and !$rv) {
+        if ($size -ne 'small') { throw "reviewer: false is only for a small plan (one agent, the checks and the final review); this plan's size is $size." }
+        $out.reviewer = $null
+        return $out
+    }
+    if ($rv -is [bool]) { $rv = $null }
     $rvHelpers = if ($rv -and (Has $rv 'helpers')) { $rv.helpers } else { $row[2] }
     if (!(($rvHelpers -is [int] -or $rvHelpers -is [long]) -and $rvHelpers -ge 0 -and $rvHelpers -le 5)) { throw 'reviewer.helpers must be a whole number from 0 to 5.' }
     if ($source -ne 'project') { $rvHelpers = [Math]::Max([int]$rvHelpers,$row[2]) }
@@ -188,7 +195,7 @@ function SaveGraphAction([string]$graphFile) {
     if (!$isCatalog -and $said -notmatch 'Use list \[pack\]') { throw "The catalog could not be checked, so the graph was not saved: $(($said.Trim() -split '\r?\n')[0])" }
     if ($isCatalog) { throw "$($norm.id) is a catalog default. Give the custom graph its own id." }
     $save = [ordered]@{id=$norm.id;label=$norm.label;source='project';reason=$norm.reason;defaultId=$norm.defaultId;nodes=@($raw.nodes);reviewer=$(if (Has $raw 'reviewer') { $raw.reviewer } else { $null })}
-    if (!$save.reviewer) { $save.Remove('reviewer') }
+    if ($null -eq $save.reviewer) { $save.Remove('reviewer') }
     $file = Join-Path (GraphFolder) "$($norm.id).json"
     WriteText $file (JsonOut $save)
     return $file
@@ -201,7 +208,7 @@ function TeamCuts($graph) {
         if ($n.helpers -lt $n.defaultHelpers) { $cuts += "$($n.id) helpers $($n.helpers) of $($n.defaultHelpers)" }
         if (!$n.review) { $cuts += "$($n.id) review off" }
     }
-    if ($graph.reviewer.helpers -lt $graph.reviewer.defaultHelpers) { $cuts += "reviewer helpers $($graph.reviewer.helpers) of $($graph.reviewer.defaultHelpers)" }
+    if ($graph.reviewer -and $graph.reviewer.helpers -lt $graph.reviewer.defaultHelpers) { $cuts += "reviewer helpers $($graph.reviewer.helpers) of $($graph.reviewer.defaultHelpers)" }
     return $cuts
 }
 
@@ -231,7 +238,7 @@ function View {
     $prop = ApprovedProposal
     $g = BoundLine 'GRAPH'
     $v = [ordered]@{revision=[int]$approved.revision;graph=$g;team=(BoundLine 'TEAM');round=1;nodes=[ordered]@{};gates=@{};gateFiles=@{};gateFindings=@{};end=$null;proposal=$prop}
-    $specs = @($g.nodes) + @([pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()})
+    $specs = @($g.nodes) + @(if ($g.reviewer) { [pscustomobject]@{id='reviewer';kind='reviewer';label='Reviewer';job=$g.reviewer.job;paths=@();helpers=$g.reviewer.helpers;review=$false;after=@()} })
     foreach ($s in $specs) { $v.nodes[$s.id] = @{spec=$s;state='waiting';session='';hostId='';claudeId='';transcript='';lastUtc=$null;helpers=@();reviews=@();stalls=@();sent=$true;file='';round=0;regUtc=$null;briefed=$false;go=$false;goRound=0;busyUntil=[DateTime]::MinValue;worktree='';branch='';merged='';conflicts=@()} }
     # A registration in an earlier revision of this graph session still names the node's session (fix rounds and
     # later revisions go back to the same session).
@@ -579,7 +586,7 @@ function SaveFixGraph($v,[string[]]$ids) {
     $id = ($g.id.Substring(0,[Math]::Min($g.id.Length,36)).TrimEnd('-')) + '-fix'
     $label = "$($g.label) (fix)"; if ($label.Length -gt 60) { $label = $label.Substring(0,60).TrimEnd() }
     $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;after=@($n.after | Where-Object { $_ -in $ids });worktree=[bool]$n.worktree} })
-    $save = [ordered]@{id=$id;label=$label;source='project';reason="Fix revision for the findings left at the round limit: $($ids -join ', ').";defaultId="$($g.defaultId)";nodes=$nodes;reviewer=[ordered]@{job=$g.reviewer.job;helpers=[int]$g.reviewer.helpers}}
+    $save = [ordered]@{id=$id;label=$label;source='project';reason="Fix revision for the findings left at the round limit: $($ids -join ', ').";defaultId="$($g.defaultId)";nodes=$nodes;reviewer=$(if ($g.reviewer) { [ordered]@{job=$g.reviewer.job;helpers=[int]$g.reviewer.helpers} } else { $false })}
     $null = NormalizeGraph ($save | ConvertTo-Json -Depth 6 | ConvertFrom-Json) (SessionCfg) 'small' 'project'
     WriteText (Join-Path (GraphFolder) "$id.json") (JsonOut $save)
     return $id
@@ -825,7 +832,7 @@ function NextActions {
         }
     }
     # First batch: every node and the reviewer that has not been briefed in this revision.
-    foreach ($n in @($work) + @($rv)) {
+    foreach ($n in @($work) + @($rv | Where-Object { $_ })) {
         if ($n.briefed) { continue }
         $ready = $n.spec.id -ne 'reviewer' -and !@($n.spec.after).Count
         $acts += OpenOrSend $v $n $ready
@@ -848,13 +855,13 @@ function NextActions {
             $acts += if ($v.gates["checks/$r"] -eq 'running') { [ordered]@{do='wait';say='The checks are running.';checkAfterSeconds=30} } else { [ordered]@{do='checks';say='Every agent is done. Run the checks.';command=(KitLine 'Checks' '')} }
         } elseif ($v.gates["checks/$r"] -eq 'blocked') {
             $acts += [ordered]@{do='report-stall';say="The checks could not run: $(@($v.gateFindings["checks/$r"]) -join '; '). Tell the owner; after the tool is installed, run the checks again.";command=(KitLine 'Checks' '')}
-        } elseif ($v.gates["checks/$r"] -eq 'pass' -and !$v.gates["reviewer/$r"]) {
+        } elseif ($rv -and $v.gates["checks/$r"] -eq 'pass' -and !$v.gates["reviewer/$r"]) {
             if (!$rv.session -or $rv.state -eq 'stalled' -or ($rv.go -and $rv.goRound -eq $r)) { $acts += StallAction $v $rv $cfg }
             else { $acts += GoAction $v $rv "Vibe Loop round ${r}: go. The checks passed. Review the whole change and record your verdict (your brief: $(Brief 'reviewer'))." }
-        } elseif ($v.gates["reviewer/$r"] -eq 'pass') {
+        } elseif ($(if ($rv) { $v.gates["reviewer/$r"] } else { $v.gates["checks/$r"] }) -eq 'pass') {
             if ($v.gates["final-review/$r"] -eq 'running') { $acts += [ordered]@{do='wait';say='The final Codex review is running.';checkAfterSeconds=60} }
-            else { $acts += [ordered]@{do='final-review';say='The reviewer passed it. Run the final Codex review.';command=(KitLine 'FinalReview' '')} }
+            else { $acts += [ordered]@{do='final-review';say="$(if ($rv) { 'The reviewer passed it.' } else { 'The checks passed (this small plan has no reviewer session).' }) Run the final Codex review.";command=(KitLine 'FinalReview' '')} }
         }
-    } elseif (!$rv.session) { $acts += StallAction $v $rv $cfg }
+    } elseif ($rv -and !$rv.session) { $acts += StallAction $v $rv $cfg }
     return [ordered]@{session=$Session;revision=$v.revision;round=$r;state='running';actions=@($acts)}
 }

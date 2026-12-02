@@ -733,6 +733,39 @@ class FakeCodex {
     $n = Next $p4 $s8
     Check (@($n.actions | Where-Object { $_.node -eq 'tester' -and $_.go }).Count -eq 1 -and [IO.File]::ReadAllText("$p4\src\cart.js") -match 'applyDiscount') 'The dependent agent gets its go only after the branch is merged into the project folder (backlog 12)'
     $null = Git4 $p4 @('worktree','remove','--force',$wt)
+
+    # ---------------- Run 5: a small plan for a specific change: one agent, the checks, one final review (backlog 17) -------
+    $p5 = "$fixture\run5"
+    $script:rev = 1
+    & "$PSScriptRoot\make-trial.ps1" -Path $p5 | Out-Null
+    $g5 = [ordered]@{id='one-builder';label='One builder';reason='A specific change to existing work.';nodes=@([ordered]@{id='builder';kind='builder';label='Builder';job='Fix total() in src/cart.js.';paths=@('src');helpers=0;review=$true;after=@()});reviewer=$false}
+    [IO.File]::WriteAllText("$fixture\g5.json",($g5 | ConvertTo-Json -Depth 6))
+    $r = Loop $p5 @('-Action','SaveGraph','-GraphFile',"$fixture\g5.json")
+    Check ($r.out -match 'Saved:') 'A graph may leave out the reviewer session (backlog 17)'
+    $prop5 = [ordered]@{} + $prop4; $prop5.graph = 'one-builder'; $prop5.size = 'medium'; $prop5.later = @('Rename the cart module')
+    [IO.File]::WriteAllText("$fixture\p9.json",($prop5 | ConvertTo-Json -Depth 4))
+    $r = Loop $p5 @('-Action','Propose','-ProposalFile',"$fixture\p9.json")
+    Check ($r.out -match 'only for a small plan') 'Leaving out the reviewer is refused above size small (backlog 17)'
+    $prop5.size = 'small'
+    [IO.File]::WriteAllText("$fixture\p9.json",($prop5 | ConvertTo-Json -Depth 4))
+    $r = Loop $p5 @('-Action','Propose','-ProposalFile',"$fixture\p9.json")
+    $s9 = if ($r.out -match 'Session ([a-f0-9]{32})') { $Matches[1] } else { throw "No session: $($r.out)" }
+    $sessions += $s9
+    $r = Agent $p5 $s9 'claude-orch9' 'local_orch9' @('-Action','Approve','-Revision','1')
+    $first = Json $r.out
+    $plan9 = [IO.File]::ReadAllText("$p5\.vibe-loop\sessions\$s9\plan.md")
+    Check (@($first.actions | Where-Object { $_.do -eq 'open' }).Count -eq 1 -and !@($first.actions | Where-Object { $_.node -eq 'reviewer' }).Count -and $plan9 -match 'Later' -and $plan9 -match 'Rename the cart module') 'A small plan opens one agent and no reviewer, and the plan shows the Later list (backlog 17)'
+    Transcript 'claude-b9' 0
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Register','-Node','builder','-Name','VL builder')
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Helper','-Node','builder','-State','none','-Text','Small job')
+    [IO.File]::WriteAllText("$p5\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
+    Report $p5 $s9 'builder' 'Fixed total.'
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Review','-Node','builder')
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
+    $null = Loop $p5 @('-Action','Checks','-Session',$s9)
+    $n = Next $p5 $s9
+    $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
+    Check ($n.actions[0].do -eq 'final-review' -and $r.out -match '^PASS') 'Without a reviewer session the final review follows the checks directly (backlog 17)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

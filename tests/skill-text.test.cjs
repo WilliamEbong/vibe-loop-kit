@@ -51,6 +51,9 @@ try {
   assert.match(skill, /`worktree: true`/, 'SKILL.md: the planner is not told about a worktree per agent (backlog 12)');
   assert.match(skill, /overlaps, or builds and tests run in parallel that interfere/, 'SKILL.md: no guidance on when to choose a worktree (backlog 12)');
   assert.match(lead, /own git worktree/, 'roles/lead.md: no worktree exception to the commit rule (backlog 12)');
+  assert.doesNotMatch(skill, /Never cut helpers, reviews or nodes/, 'SKILL.md: still forbids a smaller team (backlog 17)');
+  assert.match(skill, /smallest graph and size that cover the request/, 'SKILL.md: no right-size rule (backlog 17)');
+  assert.match(skill, /`later`/, 'SKILL.md: no Later list (backlog 17)');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
