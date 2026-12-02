@@ -302,7 +302,10 @@ try {
                 JsonOut ([ordered]@{session=$Session;revision=$(if ($latest) { [int]$latest.revision } else { 0 });round=0;state=$phase;actions=@($act)})
                 return
             }
-            JsonOut (NextActions)
+            $nextOut = NextActions
+            $warning = BudgetWarning
+            if ($warning) { $nextOut.warning = $warning }
+            JsonOut $nextOut
             return
         }
         if (!$sessionRun -or $phase -ne 'approved') { throw 'No session-mode run is active in this graph session.' }
@@ -431,6 +434,12 @@ try {
         if ($p.PSObject.Properties['later']) {
             if ($p.later -isnot [array] -or @($p.later).Count -gt 10) { throw 'later must be a list of up to 10 lines.' }
             $later = @(foreach ($l in @($p.later)) { if ($l -isnot [string] -or !$l.Trim() -or $l -match '[\r\n]' -or $l.Length -gt 200 -or !(LessonText $l '' 200)) { throw 'Each later item must be one line of safe text, at most 200 characters.' }; $l.Trim() })
+        }
+        # Backlog 20: an optional time budget in minutes; Next warns once it has passed.
+        $minutesBudget = 0
+        if ($p.PSObject.Properties['minutesBudget']) {
+            if (($p.minutesBudget -isnot [int] -and $p.minutesBudget -isnot [long] -and $p.minutesBudget -isnot [double] -and $p.minutesBudget -isnot [decimal]) -or $p.minutesBudget -le 0 -or $p.minutesBudget -gt 1440) { throw 'minutesBudget must be a number of minutes above 0 and at most 1440.' }
+            $minutesBudget = [double]$p.minutesBudget
         }
         # Backlog 10: the final review reads criteria literally; loose words cost fix rounds. A warning, not a refusal.
         $vague = @([regex]::Matches($p.criteria,'(?i)\b(etc\b\.?|and so on|as needed|if needed|where needed|as appropriate|appropriately|appropriate|properly|relevant|various|several|some \w+|full \w+|complete \w+|its id)') | ForEach-Object { $_.Value } | Select-Object -Unique)
@@ -617,6 +626,7 @@ try {
             if ($teamCut) { $event.teamCut = $teamCut }
             $event.skills = $skills
             if ($later.Count) { $event.later = $later }
+            if ($minutesBudget) { $event.minutesBudget = $minutesBudget }
             $event.mode = $mode; $event.team = $team; $event.title = $title
             if ($Revision -eq 0 -and ($history | Where-Object { $_.kind -eq 'working' -and $_.role -eq 'planner' })) { Emit ([ordered]@{kind='done';role='planner';text='Proposal ready for review.'}) }
             Emit $event

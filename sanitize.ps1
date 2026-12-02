@@ -118,11 +118,12 @@ function MeasurementSummary([string]$projectPath,[string]$size,[string]$graph,[i
         $helpers = (@($r.helpers) | ForEach-Object { "$($_.lead) ran $($_.ran) of $($_.approved)" }) -join ', '
         $caught = (@($r.caught.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
         $fixes = (@($r.fixRounds.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
+        $time = (@($r.minutes.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value.working) working, $($_.Value.review) in review, $($_.Value.waiting) waiting" }) -join ', '
         "$($r.at.Substring(0,10)) $(if ($r.size) { $r.size } else { 'unsized' }) $($r.graph): $($r.outcome) in $($r.rounds) round(s), $($r.calls) calls" +
             $(if ($helpers) { "; helpers $helpers" } else { '' }) + $(if ($fixes) { "; fix rounds $fixes" } else { '' }) +
-            $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
+            $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($time) { "; time in minutes: $time" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
     } catch { } }
-    $out = @($out | ForEach-Object { LessonText $_ '' 300 } | Where-Object { $_ })
+    $out = @($out | ForEach-Object { LessonText $_ '' 600 } | Where-Object { $_ })
     return @($out)
 }
 

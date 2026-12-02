@@ -73,7 +73,7 @@ function AuditAction {
         $source = if ($n.facts) { "$($n.facts.sonnet) Sonnet subagent call(s) in its transcript, $records recorded" } else { "$records helper record(s), self-reported (no transcript to check)" }
         # Backlog 18: helpers are optional; a record the transcript does not back is still NOT MET.
         $ok = !($n.facts -and $records -gt $n.facts.sonnet)
-        $why = if ($used -lt 1 -and $none.Count) { "; none used, reason: $($none[0].text)" } elseif ($n.facts -and $records -gt $n.facts.sonnet) { "; $($records - $n.facts.sonnet) record(s) are not backed by the transcript" } else { '' }
+        $why = if ($n.facts -and $records -gt $n.facts.sonnet) { "; $($records - $n.facts.sonnet) record(s) are not backed by the transcript" } elseif ($used -lt 1 -and $none.Count) { "; none used, reason: $($none[0].text)" } else { '' }
         Line $ok 'R3' "$($n.spec.label) used Sonnet helpers" "used $used of $approvedCount approved ($source)$why"
     }
     # R4: a kit-run Codex review with process evidence per node with review on.
@@ -163,6 +163,9 @@ function AuditAction {
     # R6, R19: the window was opened (start.ps1 writes 'opened' when it opens the window).
     $win = [IO.File]::Exists((Join-Path $dir 'window-opened'))
     Line $win 'R19' 'The window opened by itself' $(if ($win) { 'a window or browser tab was launched' } elseif ([IO.File]::Exists((Join-Path $dir 'link-printed'))) { 'link printed, no window launched' } elseif ([IO.File]::Exists((Join-Path $dir 'opened'))) { 'window launch requested, not confirmed' } else { 'no window was requested' })
+    # Backlog 20: where the time went (information, never MET or NOT MET).
+    $times = TimeBreakdown $v
+    foreach ($n in @($v.nodes.Values)) { $t = $times[$n.spec.id]; $lines.Add(("{0,-8}{1}" -f 'TIME',"$($n.spec.label): working $($t.working) min, in review $($t.review) min, waiting $($t.waiting) min")) }
     $lines
     'Not checked by the audit (no record shows them): R14 project and global learning kept apart, R16 the owner spoke only twice, R20 plain language, R21 Codex only for review, R22 send and buy only drafted, R6 what the window drew.'
     if ($script:auditFails) { "$($script:auditFails) behaviour(s) not met or reduced."; return 1 }

@@ -742,7 +742,7 @@ class FakeCodex {
     [IO.File]::WriteAllText("$fixture\g5.json",($g5 | ConvertTo-Json -Depth 6))
     $r = Loop $p5 @('-Action','SaveGraph','-GraphFile',"$fixture\g5.json")
     Check ($r.out -match 'Saved:') 'A graph may leave out the reviewer session (backlog 17)'
-    $prop5 = [ordered]@{} + $prop4; $prop5.graph = 'one-builder'; $prop5.size = 'medium'; $prop5.later = @('Rename the cart module')
+    $prop5 = [ordered]@{} + $prop4; $prop5.graph = 'one-builder'; $prop5.size = 'medium'; $prop5.later = @('Rename the cart module'); $prop5.minutesBudget = 0.01
     [IO.File]::WriteAllText("$fixture\p9.json",($prop5 | ConvertTo-Json -Depth 4))
     $r = Loop $p5 @('-Action','Propose','-ProposalFile',"$fixture\p9.json")
     Check ($r.out -match 'only for a small plan') 'Leaving out the reviewer is refused above size small (backlog 17)'
@@ -756,6 +756,10 @@ class FakeCodex {
     $plan9 = [IO.File]::ReadAllText("$p5\.vibe-loop\sessions\$s9\plan.md")
     Check (@($first.actions | Where-Object { $_.do -eq 'open' }).Count -eq 1 -and !@($first.actions | Where-Object { $_.node -eq 'reviewer' }).Count -and $plan9 -match 'Later' -and $plan9 -match 'Rename the cart module') 'A small plan opens one agent and no reviewer, and the plan shows the Later list (backlog 17)'
     Transcript 'claude-b9' 0
+    # Backlog 20: the proposal's time budget; Next warns once it has passed.
+    Start-Sleep -Seconds 2
+    $n = Next $p5 $s9
+    Check ($n.warning -match 'time budget of 0.01 minute' -and (Get-Content -Raw "$p5\.vibe-loop\sessions\$s9\log.md") -match 'time budget') 'Next warns when the run passes its time budget, and logs it (backlog 20)'
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Register','-Node','builder','-Name','VL builder')
     [IO.File]::WriteAllText("$p5\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
     Report $p5 $s9 'builder' 'Fixed total.'
@@ -766,6 +770,11 @@ class FakeCodex {
     $n = Next $p5 $s9
     $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
     Check ($n.actions[0].do -eq 'final-review' -and $r.out -match '^PASS') 'Without a reviewer session the final review follows the checks directly (backlog 17)'
+    # Backlog 20: where the time went, per agent, in the audit, the measurements and the Measurements summary.
+    $m9 = @(Get-Content "$p5\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
+    $a9 = Loop $p5 @('-Action','Audit','-Session',$s9)
+    $ms = Loop $p5 @('-Action','Measurements')
+    Check ($null -ne $m9.minutes.builder.working -and $null -ne $m9.minutes.builder.review -and $null -ne $m9.minutes.builder.waiting -and $a9.out -match 'TIME\s+Builder: working [\d.]+ min, in review [\d.]+ min, waiting [\d.]+ min' -and $ms.out -match 'time in minutes: builder [\d.]+ working, [\d.]+ in review, [\d.]+ waiting') 'Each agent''s minutes working, in review and waiting are recorded and shown (backlog 20)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

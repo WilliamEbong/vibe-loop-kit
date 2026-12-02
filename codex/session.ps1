@@ -657,12 +657,39 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
     return "FAIL. $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ') for round $($v.round)."
 }
 
+# Backlog 20: where each agent's time went since Approve: waiting for its go, in its Codex reviews, and working.
+function TimeBreakdown($v) {
+    $since = @(SinceApproval); $start = ParseUtc $approved.utc; $now = [DateTime]::UtcNow
+    $out = [ordered]@{}
+    foreach ($n in $v.nodes.Values) {
+        $id = $n.spec.id
+        $mine = @($since | Where-Object { $_.node -eq $id })
+        $go = @($mine | Where-Object { $_.kind -eq 'node' -and $_.go } | Select-Object -First 1)
+        $goUtc = if ($go.Count) { ParseUtc $go[0].utc } else { $now }
+        $done = @($mine | Where-Object { $_.kind -eq 'node' -and $_.state -eq 'done' } | Select-Object -Last 1)
+        $endUtc = if ($done.Count -and $n.state -eq 'done') { ParseUtc $done[0].utc } else { $now }
+        $review = 0.0; $open = $null
+        foreach ($e in @($mine | Where-Object { $_.kind -eq 'review' })) { if ($e.state -eq 'running') { $open = ParseUtc $e.utc } elseif ($open) { $review += ((ParseUtc $e.utc) - $open).TotalMinutes; $open = $null } }
+        $out[$id] = [ordered]@{working=[Math]::Round([Math]::Max(0,($endUtc - $goUtc).TotalMinutes - $review),1);review=[Math]::Round($review,1);waiting=[Math]::Round([Math]::Max(0,($goUtc - $start).TotalMinutes),1)}
+    }
+    return $out
+}
+# Backlog 20: a warning (logged once) when the run has passed the proposal's time budget.
+function BudgetWarning {
+    $budget = [double]"$((ApprovedProposal).minutesBudget)"
+    if ($budget -le 0) { return '' }
+    $elapsed = ([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes
+    if ($elapsed -le $budget) { return '' }
+    $text = "The run has passed its time budget of $budget minute(s): $([Math]::Round($elapsed,1)) minutes since approval. Tell the owner where the time went (-Action Audit lists it) and carry on unless they stop it."
+    if (!@(SinceApproval | Where-Object { $_.kind -eq 'log' -and "$($_.text)" -match 'time budget' }).Count) { Log2 'held' $text }
+    return $text
+}
 function WriteMeasurement($v,[string]$outcome) {
     try {
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session'})
+        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session';minutes=(TimeBreakdown $v)})
     } catch { }
 }
 
