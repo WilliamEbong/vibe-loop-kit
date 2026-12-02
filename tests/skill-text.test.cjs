@@ -56,6 +56,9 @@ try {
   assert.match(skill, /`later`/, 'SKILL.md: no Later list (backlog 17)');
   assert.match(skill, /long machine jobs/, 'SKILL.md: planning does not schedule long machine jobs off the critical path (backlog 19)');
   assert.match(lead, /Ready line/, 'roles/lead.md: no Ready line (backlog 19)');
+  assert.match(skill, /Read `-Action Measurements` first/, 'SKILL.md: planning does not read Measurements first (backlog 21)');
+  assert.match(skill, /State that budget and the last comparable run's time/, 'SKILL.md: the plan does not state its budget (backlog 21)');
+  assert.match(skill, /prefer a direct edit/, 'SKILL.md: no direct-edit preference for a few specific changes (backlog 21)');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

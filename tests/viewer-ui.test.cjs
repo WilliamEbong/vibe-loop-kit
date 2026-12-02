@@ -1112,6 +1112,8 @@ test('Session graph review fixes: wide parallel fits a phone, kind beats id, ban
   const ended = g([{ id: 'builder', kind: 'builder', label: 'Builder', paths: ['src'], after: [] }], [{ kind: 'node', node: 'builder', state: 'working', session: 's', utc: '2026-11-30T10:00:00Z' }, { kind: 'helper', node: 'builder', helper: 'h', state: 'started' }, { kind: 'end', status: 'STOP', text: 'Stopped.', utc: '2026-11-30T10:05:00Z' }])
   assert.equal(ended.scouts.builder[0].status, 'stopped'); assert.deepEqual(ended.intervals.map(x => [x.until, x.open]), [['2026-11-30T10:05:00Z', false]])
   assert.match(plain(model(fixture('s-standard-session'))).plan.team.join(' '), /Builder: 1 helper, and its work gets a second review/)
+  // Backlog 21: the plan shows its time budget and the last similar run's time.
+  assert.match(plain(model(fixture('s-standard-session').map(e => e.kind === 'proposal' ? { ...e, budget: { minutes: 30, source: 'computed', lastRun: { minutes: 60 } } } : e))).plan.team.join(' '), /Time budget: 30 minutes; the last similar run took 60 minutes/)
 })
 test('Session graph: a real session-mode run from the controller suite draws its graph, sessions and helpers', () => {
   const ev = fixture('s-real-run1'), M = model(ev), spec = ev.filter(e => e.kind === 'proposal').pop().graphSpec

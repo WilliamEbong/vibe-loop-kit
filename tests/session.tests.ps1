@@ -755,7 +755,7 @@ class FakeCodex {
     [IO.File]::WriteAllText("$fixture\g5.json",($g5 | ConvertTo-Json -Depth 6))
     $r = Loop $p5 @('-Action','SaveGraph','-GraphFile',"$fixture\g5.json")
     Check ($r.out -match 'Saved:') 'A graph may leave out the reviewer session (backlog 17)'
-    $prop5 = [ordered]@{} + $prop4; $prop5.graph = 'one-builder'; $prop5.size = 'medium'; $prop5.later = @('Rename the cart module'); $prop5.minutesBudget = 0.01
+    $prop5 = [ordered]@{} + $prop4; $prop5.graph = 'one-builder'; $prop5.size = 'medium'; $prop5.later = @('Rename the cart module'); $prop5.minutesBudget = 0.2
     [IO.File]::WriteAllText("$fixture\p9.json",($prop5 | ConvertTo-Json -Depth 4))
     $r = Loop $p5 @('-Action','Propose','-ProposalFile',"$fixture\p9.json")
     Check ($r.out -match 'only for a small plan') 'Leaving out the reviewer is refused above size small (backlog 17)'
@@ -770,9 +770,12 @@ class FakeCodex {
     Check (@($first.actions | Where-Object { $_.do -eq 'open' }).Count -eq 1 -and !@($first.actions | Where-Object { $_.node -eq 'reviewer' }).Count -and $plan9 -match 'Later' -and $plan9 -match 'Rename the cart module') 'A small plan opens one agent and no reviewer, and the plan shows the Later list (backlog 17)'
     Transcript 'claude-b9' 0
     # Backlog 20: the proposal's time budget; Next warns once it has passed.
-    Start-Sleep -Seconds 2
+    Start-Sleep -Seconds 7
     $n = Next $p5 $s9
-    Check ($n.warning -match 'time budget of 0.01 minute' -and (Get-Content -Raw "$p5\.vibe-loop\sessions\$s9\log.md") -match 'time budget') 'Next warns when the run passes its time budget, and logs it (backlog 20)'
+    Check ($n.warning -match 'Half of the time budget' -and $n.warning -notmatch 'passed its time budget') 'Next reports when half of the time budget is used (backlog 21)'
+    Start-Sleep -Seconds 6
+    $n = Next $p5 $s9
+    Check ($n.warning -match 'passed its time budget of 0.2 minute' -and (Get-Content -Raw "$p5\.vibe-loop\sessions\$s9\log.md") -match 'time budget') 'Next warns when the run passes its time budget, and logs it (backlog 20)'
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Register','-Node','builder','-Name','VL builder')
     [IO.File]::WriteAllText("$p5\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
     Report $p5 $s9 'builder' 'Fixed total.'
@@ -787,7 +790,32 @@ class FakeCodex {
     $m9 = @(Get-Content "$p5\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
     $a9 = Loop $p5 @('-Action','Audit','-Session',$s9)
     $ms = Loop $p5 @('-Action','Measurements')
-    Check ($null -ne $m9.minutes.builder.working -and $null -ne $m9.minutes.builder.review -and $null -ne $m9.minutes.builder.waiting -and $a9.out -match 'TIME\s+Builder: working [\d.]+ min, in review [\d.]+ min, waiting [\d.]+ min' -and $ms.out -match 'time in minutes: builder [\d.]+ working, [\d.]+ in review, [\d.]+ waiting') 'Each agent''s minutes working, in review and waiting are recorded and shown (backlog 20)'
+    Check ($null -ne $m9.minutes.builder.working -and $null -ne $m9.minutes.builder.review -and $null -ne $m9.minutes.builder.waiting -and $a9.out -match 'TIME\s+Builder: working [\d.]+ min, in review [\d.]+ min, waiting [\d.]+ min' -and $a9.out -match 'BUDGET\s+Total: [\d.]+ min of a 0\.2 min budget, over by' -and $ms.out -match 'budget 0\.2 min, took [\d.]+ min, over' -and $ms.out -match 'time in minutes: builder [\d.]+ working, [\d.]+ in review, [\d.]+ waiting') 'Each agent''s minutes working, in review and waiting are recorded and shown (backlog 20)'
+
+    # ---------------- Run 6: a time budget from the last comparable run (backlog 21) ---------------------------------
+    Check ($null -ne $m9.elapsedMinutes) 'A measurement records the run''s elapsed minutes (backlog 21)'
+    $past = [ordered]@{kind='run';at='2026-12-01T10:00:00Z';session='past';revision=1;graph='standard';size='medium';outcome='PASS';run='session';rounds=1;calls=4;elapsedMinutes=60;minutes=[ordered]@{builder=[ordered]@{working=40;review=10;waiting=0};tester=[ordered]@{working=30;review=5;waiting=0};reviewer=[ordered]@{working=5;review=0;waiting=50}}}
+    [IO.File]::AppendAllText("$p5\.vibe-loop\measurements.jsonl",($past | ConvertTo-Json -Compress -Depth 6) + "`n")
+    [IO.File]::WriteAllText("$env:VIBE_LOOP_HOME\settings.json",'{"budgetFraction":0.25}')
+    $p10 = [ordered]@{run='session';skills=$prop4.skills;task='Fix the cart';criteria='1. total() of an empty cart is 0 (src/cart.js).';reason='Known files';graph='standard';size='medium'}
+    function Propose21($prop) { [IO.File]::WriteAllText("$fixture\p10.json",($prop | ConvertTo-Json -Depth 5)); $o = (Loop $p5 @('-Action','Propose','-ProposalFile',"$fixture\p10.json")).out; if ($o -match 'Session ([a-f0-9]{32})') { $script:sessions += $Matches[1]; $script:s10 = $Matches[1] }; $o }
+    $out = Propose21 $p10
+    $ev10 = @(Get-Content "$temp\vibe-graph-$s10\events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'proposal' })[-1]
+    Check ($out -match 'Time budget: 15 minutes \(0\.25 of the last comparable run, 60 minutes' -and $ev10.budget.minutes -eq 15 -and $ev10.budget.source -eq 'computed') 'Propose computes the budget from the last comparable run and the user-level fraction (backlog 21)'
+    $cfg5 = Get-Content -Raw "$p5\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg5 | Add-Member -NotePropertyName budgetFraction -NotePropertyValue 0.5 -Force
+    [IO.File]::WriteAllText("$p5\.vibe-loop\checks.json",($cfg5 | ConvertTo-Json -Depth 6))
+    $out = Propose21 $p10
+    Check ($out -match 'Time budget: 30 minutes \(0\.5 of the last comparable run') 'The project''s fraction in checks.json comes before the user-level one (backlog 21)'
+    Check ($out -match 'past timings this plan takes about 50 minutes, over its time budget of 30' -and $out -match 'one agent, the checks and one final review') 'Propose says when the team cannot fit the budget on past timings and names a smaller plan (backlog 21)'
+    $over = [ordered]@{} + $p10; $over.minutesBudget = 45
+    $out = Propose21 $over
+    Check ($out -match 'budgetReason') 'A budget above the computed one is refused without a reason (backlog 21)'
+    $over.budgetReason = 'The owner added a fifth feedback point.'
+    $out = Propose21 $over
+    Check ($out -match 'awaiting approval' -and $out -match 'Time budget: 45 minutes \(set by the plan') 'A budget above the computed one is accepted with a one-line reason (backlog 21)'
+    $none = [ordered]@{} + $p10; $none.graph = 'investigate-first'; $none.size = 'large'
+    $out = Propose21 $none
+    Check ($out -match 'Time budget: none') 'With no comparable run there is no budget (backlog 21)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }

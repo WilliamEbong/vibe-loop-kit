@@ -101,6 +101,30 @@ function AddMeasurement([string]$projectPath,$record) {
     if ([IO.File]::Exists($file)) { [IO.File]::Replace($tmp,$file,[NullString]::Value) } else { [IO.File]::Move($tmp,$file) }
 }
 # The latest runs of the same size and graph, one line each, newest first; a later send-back is shown on its run.
+# Backlog 21: the newest measured run of the same graph id, else of the same size, that recorded its elapsed minutes.
+function MeasurementRuns([string]$projectPath) {
+    $lines = @()
+    foreach ($name in 'measurements-1.jsonl','measurements.jsonl') { $file = Join-Path $projectPath ".vibe-loop\$name"; if ([IO.File]::Exists($file)) { $lines += @([IO.File]::ReadAllLines($file) | Where-Object { $_.Trim() }) } }
+    @(foreach ($line in $lines) { try { $r = $line | ConvertFrom-Json; if ($r.kind -eq 'run') { $r } } catch { } })
+}
+function LastComparableRun([string]$projectPath,[string]$graph,[string]$size) {
+    $runs = @(MeasurementRuns $projectPath | Where-Object { [double]"$($_.elapsedMinutes)" -gt 0 })
+    $same = @($runs | Where-Object { $_.graph -eq $graph }); if (!$same.Count) { $same = @($runs | Where-Object { $_.size -eq $size }) }
+    if ($same.Count) { $same[-1] } else { $null }
+}
+# The time budget fraction: the project's checks.json, else the user's settings.json in VIBE_LOOP_HOME, else 1 (no cut).
+function BudgetFraction($cfg) {
+    $f = $null
+    if ($cfg -and $cfg.PSObject.Properties['budgetFraction']) { $f = $cfg.budgetFraction }
+    else {
+        $vibeHome = if ($env:VIBE_LOOP_HOME) { $env:VIBE_LOOP_HOME } else { Join-Path $HOME '.vibe-loop' }
+        $file = Join-Path $vibeHome 'settings.json'
+        if ([IO.File]::Exists($file)) { try { $s = [IO.File]::ReadAllText($file) | ConvertFrom-Json; if ($s.PSObject.Properties['budgetFraction']) { $f = $s.budgetFraction } } catch { } }
+    }
+    if ($null -eq $f) { return 1.0 }
+    if (($f -isnot [int] -and $f -isnot [long] -and $f -isnot [double] -and $f -isnot [decimal]) -or $f -le 0 -or $f -gt 1) { throw 'budgetFraction must be a number above 0 and at most 1 (checks.json or settings.json in the global notes folder).' }
+    return [double]$f
+}
 function MeasurementSummary([string]$projectPath,[string]$size,[string]$graph,[int]$max=10) {
     $lines = @()
     foreach ($name in 'measurements-1.jsonl','measurements.jsonl') {
@@ -121,7 +145,8 @@ function MeasurementSummary([string]$projectPath,[string]$size,[string]$graph,[i
         $time = (@($r.minutes.PSObject.Properties | Where-Object { $_ }) | ForEach-Object { "$($_.Name) $($_.Value.working) working, $($_.Value.review) in review, $($_.Value.waiting) waiting" }) -join ', '
         "$($r.at.Substring(0,10)) $(if ($r.size) { $r.size } else { 'unsized' }) $($r.graph): $($r.outcome) in $($r.rounds) round(s), $($r.calls) calls" +
             $(if ($helpers) { "; helpers $helpers" } else { '' }) + $(if ($fixes) { "; fix rounds $fixes" } else { '' }) +
-            $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($time) { "; time in minutes: $time" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
+            $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($time) { "; time in minutes: $time" } else { '' }) +
+            $(if ([double]"$($r.budgetMinutes)" -gt 0) { "; budget $($r.budgetMinutes) min, took $($r.elapsedMinutes) min, $(if ([double]$r.elapsedMinutes -gt [double]$r.budgetMinutes) { 'over' } else { 'within' })" } elseif ([double]"$($r.elapsedMinutes)" -gt 0) { "; took $($r.elapsedMinutes) min" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
     } catch { } }
     $out = @($out | ForEach-Object { LessonText $_ '' 600 } | Where-Object { $_ })
     return @($out)

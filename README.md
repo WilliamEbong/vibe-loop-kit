@@ -217,7 +217,7 @@ The team grows with the job, so the cost does too. In background mode, these are
 
 The token figures allow about 15,000 tokens per call, so they are upper estimates; helper calls are smaller. Checks and bans cost no model calls. The team is only made smaller when you ask for it in your own words.
 
-Each run records how it went (team, fix rounds, what was caught, calls and tokens) in `.vibe-loop\measurements.jsonl`, and the planner sizes the next team from the recent runs.
+Each run records how it went (team, fix rounds, what was caught, calls, tokens and minutes) in `.vibe-loop\measurements.jsonl`, and the planner sizes the next team from the recent runs. Each plan also gets a time budget: the time the last similar run took, times a fraction you choose (`budgetFraction` in `.vibe-loop\checks.json` for one project, or in `settings.json` in your global notes folder for all of them; 0.5 asks for runs twice as fast, and 1, the default, asks for no cut). The chat tells you when half of it is used and when it is passed, and the final report shows each agent's minutes against it and says plainly if the run went over.
 
 **Limits:**
 

@@ -743,6 +743,9 @@ function planPlain(M) {
     const f = Math.floor(+T.fixRounds) || 0; if (f) team.push(`Up to ${plural(f, 'extra try', 'extra tries')} to fix problems.`)
     if (typeof T.ownerReview === 'boolean') team.push(T.ownerReview ? 'You check the result at the end.' : "You won't be asked to check the result.")
   }
+  // backlog 21: the plan's time budget and the last similar run's time
+  const B = M.latest.budget
+  if (B && +B.minutes > 0) team.push(`Time budget: ${+B.minutes} minutes${B.lastRun && +B.lastRun.minutes > 0 ? `; the last similar run took ${+B.lastRun.minutes} minutes` : ''}.`)
   const A = M.ambition, later = [...(A ? A.ladder.slice(1).filter(Boolean) : []), ...M.followUps.map(f => f.next)]
   return { done: M.criteria, why: clean(M.reason, 400), team, jobs: M.roles.map(r => ({ b: agentName(M, r), t: M.jobs[r] || ROLE_LINE[r === 'codex-review' && M.finalReview ? 'final' : r] || '' })), goal: A && A.ladder[0] ? A.ladder[0] : '', later, tools: M.proposedTools.map(t => t.name + ' (for the ' + name(t.owner) + ')') }
 }

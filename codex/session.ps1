@@ -676,13 +676,16 @@ function TimeBreakdown($v) {
     return $out
 }
 # Backlog 20: a warning (logged once) when the run has passed the proposal's time budget.
+# Backlog 21: also when half of it is used. Each is logged once.
+function BudgetMinutes { $p = ApprovedProposal; if ($p.budget) { [double]$p.budget.minutes } else { [double]"$($p.minutesBudget)" } }
 function BudgetWarning {
-    $budget = [double]"$((ApprovedProposal).minutesBudget)"
+    $budget = BudgetMinutes
     if ($budget -le 0) { return '' }
     $elapsed = ([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes
-    if ($elapsed -le $budget) { return '' }
-    $text = "The run has passed its time budget of $budget minute(s): $([Math]::Round($elapsed,1)) minutes since approval. Tell the owner where the time went (-Action Audit lists it) and carry on unless they stop it."
-    if (!@(SinceApproval | Where-Object { $_.kind -eq 'log' -and "$($_.text)" -match 'time budget' }).Count) { Log2 'held' $text }
+    if ($elapsed -le $budget / 2) { return '' }
+    $text = if ($elapsed -gt $budget) { "The run has passed its time budget of $budget minute(s): $([Math]::Round($elapsed,1)) minutes since approval. Tell the owner where the time went (-Action Audit lists it) and carry on unless they stop it." } else { "Half of the time budget is used: $([Math]::Round($elapsed,1)) of $budget minute(s) since approval. Keep to the smallest change that meets the criteria." }
+    $key = if ($elapsed -gt $budget) { 'passed its time budget' } else { 'Half of the time budget' }
+    if (!@(SinceApproval | Where-Object { $_.kind -eq 'log' -and "$($_.text)" -match $key }).Count) { Log2 'held' $text }
     return $text
 }
 function WriteMeasurement($v,[string]$outcome) {
@@ -690,7 +693,7 @@ function WriteMeasurement($v,[string]$outcome) {
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session';minutes=(TimeBreakdown $v)})
+        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session';minutes=(TimeBreakdown $v);elapsedMinutes=[Math]::Round(([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes,1);budgetMinutes=(BudgetMinutes)})
     } catch { }
 }
 

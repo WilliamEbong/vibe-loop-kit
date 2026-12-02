@@ -234,3 +234,4 @@ A25. Additive. `busy` {`node`, `minutes` (1 to 60), `text`, `utc`}: written by `
 `proposal.skills` holds one key per standard skill, `others`, and `names` (key to display name); a plan from before this change has only ponytail, specKit and graphify.
 `merge` {`node`, `state` (`merged` or `conflict`), `branch`, `commit`, `from`, `files`, `text`}: a worktree node's branch merged into the project folder, or stopped on a conflict. A node's registration carries `worktree` and `branch` when it runs in its own worktree, and its `open` action carries `worktree`.
 `ready` {`node`, `round`, `workHash`, `text`, `utc`}: written by `-Action Ready`; agents that follow the node may get their go before it is done.
+`proposal.budget` {`minutes`, `source` (`computed` or `plan`), `fraction`, `lastRun` {`minutes`, `graph`, `size`, `at`}, `agents` {node: minutes}, `reason`}; measurement records carry `elapsedMinutes` and `budgetMinutes`.

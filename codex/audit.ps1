@@ -165,7 +165,14 @@ function AuditAction {
     Line $win 'R19' 'The window opened by itself' $(if ($win) { 'a window or browser tab was launched' } elseif ([IO.File]::Exists((Join-Path $dir 'link-printed'))) { 'link printed, no window launched' } elseif ([IO.File]::Exists((Join-Path $dir 'opened'))) { 'window launch requested, not confirmed' } else { 'no window was requested' })
     # Backlog 20: where the time went (information, never MET or NOT MET).
     $times = TimeBreakdown $v
-    foreach ($n in @($v.nodes.Values)) { $t = $times[$n.spec.id]; $lines.Add(("{0,-8}{1}" -f 'TIME',"$($n.spec.label): working $($t.working) min, in review $($t.review) min, waiting $($t.waiting) min")) }
+    $plan = $v.proposal.budget
+    foreach ($n in @($v.nodes.Values)) { $t = $times[$n.spec.id]; $own = if ($plan -and $plan.agents) { $plan.agents.($n.spec.id) } else { $null }; $lines.Add(("{0,-8}{1}" -f 'TIME',"$($n.spec.label): working $($t.working) min, in review $($t.review) min, waiting $($t.waiting) min$(if ($null -ne $own) { "; budget $own min for working and review$(if ($t.working + $t.review -gt [double]$own) { ', over' })" })")) }
+    # Backlog 21: the whole run against its time budget, said plainly when it went over.
+    $endAt = @($since | Where-Object { $_.kind -eq 'end' } | Select-Object -Last 1)
+    $endUtc = if ($endAt.Count -and $endAt[0].utc) { ParseUtc $endAt[0].utc } else { [DateTime]::UtcNow }
+    $took = [Math]::Round(($endUtc - (ParseUtc $approved.utc)).TotalMinutes,1)
+    $budget = BudgetMinutes
+    $lines.Add(("{0,-8}{1}" -f 'BUDGET',$(if ($budget -gt 0) { "Total: $took min of a $budget min budget, $(if ($took -gt $budget) { "over by $([Math]::Round($took - $budget,1)) min" } else { 'within it' })." } else { "Total: $took min; this plan had no time budget." })))
     $lines
     'Not checked by the audit (no record shows them): R14 project and global learning kept apart, R16 the owner spoke only twice, R20 plain language, R21 Codex only for review, R22 send and buy only drafted, R6 what the window drew.'
     if ($script:auditFails) { "$($script:auditFails) behaviour(s) not met or reduced."; return 1 }
