@@ -41,7 +41,7 @@ function StandardSkillList {
         if ($s.key -isnot [string] -or $s.key -cnotmatch '^[a-zA-Z][a-zA-Z0-9]{0,39}$' -or $s.key -eq 'others' -or $s.key -eq 'names' -or $seen[$s.key] -or $s.name -isnot [string] -or !$s.name.Trim()) { throw "$file has an invalid skill entry: each needs a unique key (letters and digits; not others or names), a name and a find list." }
         $seen[$s.key] = $true
         $found = @(foreach ($f in @($s.find)) {
-            if ($f -isnot [string] -or $f -cnotmatch '^((plugin|command):)?[A-Za-z0-9._-]+$') { throw "$file has an invalid find entry for $($s.key): $f" }
+            if ($f -isnot [string] -or $f -cnotmatch '^((plugin|command):)?[A-Za-z0-9_-][A-Za-z0-9._-]*$' -or $f -match '\.\.') { throw "$file has an invalid find entry for $($s.key): $f" }
             if ($f -like 'plugin:*') { if ($plugins[$f.Substring(7)]) { $f } }
             elseif ($f -like 'command:*') { if (Get-Command $f.Substring(8) -CommandType Application -ErrorAction SilentlyContinue) { $f } }
             elseif (@($roots | Where-Object { [IO.File]::Exists((Join-Path $_ "$f\SKILL.md")) }).Count) { $f }
@@ -608,8 +608,10 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         $end = [ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)}
         # Backlog 7 (note G-006): findings for one or two agents of a larger graph become a fix revision on a smaller
         # saved graph with only those agents, under the same node ids, so the same sessions take the fix.
-        if ($byNode.Count -le 2 -and $byNode.Count -lt $work.Count) {
-            $end.fixGraph = SaveFixGraph $v @($byNode.Keys)
+        $fixGraph = ''
+        if ($byNode.Count -le 2 -and $byNode.Count -lt $work.Count) { try { $fixGraph = SaveFixGraph $v @($byNode.Keys) } catch { Log2 'failed' "The fix graph could not be saved: $($_.Exception.Message)" } }
+        if ($fixGraph) {
+            $end.fixGraph = $fixGraph
             $end.fixNodes = @($byNode.Keys)
             $end.fixFindings = Join-Path (RevFolder) "findings\fix-revision-r$r.md"
             WriteText $end.fixFindings ((@("# Findings left at the round limit (round $r, $gate)", '') + @($findings | ForEach-Object { "- $_" })) -join "`r`n")

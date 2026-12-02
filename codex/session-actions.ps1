@@ -148,7 +148,7 @@ function MergeNode($v,$n) {
     $from = if ($n.merged) { $n.merged } else { (GitRun @('merge-base','HEAD',$head)).out }
     if (!$head -or !$from) { throw "The kit could not read the branch of $($n.spec.id) in $($n.worktree)." }
     if ($head -eq $from) { return }
-    $changed = @(((GitRun (@('diff','--name-only','--no-renames',$from,$head,'--') + $paths)).out -split '\r?\n') | Where-Object { $_ })
+    $changed = @(((GitRun (@('-c','core.quotePath=false','diff','--name-only','--no-renames',$from,$head,'--') + $paths)).out -split '\r?\n') | Where-Object { $_ })
     $take = @(); $conflicts = @()
     foreach ($rel in $changed) {
         $full = Join-Path $projectPath ($rel -replace '/','\')
@@ -223,7 +223,7 @@ function NodeDoneAction {
     "Done: $Node, round $($v.round). Stay available: findings may come back to this session."
     # Backlog 2: a fix that changed this agent's output sends the done agents that follow it back in the same round.
     if ($before.Count -and $before[0].workHash -ne $hash) {
-        $deps = @(WorkNodes $v | Where-Object { $_.state -eq 'done' -and @($_.spec.after) -contains $Node })
+        $deps = @(WorkNodes $v | Where-Object { $_.state -in 'done','working' -and $_.go -and @($_.spec.after) -contains $Node })
         foreach ($d in $deps) {
             $file = Join-Path (RevFolder) "findings\$($d.spec.id)-r$($v.round)-after-$Node.md"
             WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $Node)). Your work follows it. Check your files against the new output, fix what no longer matches, then run Review and NodeDone again.`r`n"
@@ -274,7 +274,7 @@ function ChecksAction {
         if ($res.exit -ne 0) {
             $tail = @("$($res.stdout)`n$($res.stderr)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 12) -join ' | '
             # The output's paths come first, so they decide the owner; the command's own paths (a check script) come next.
-            $failed += "check $($c.id) exited $($res.exit): $(FindingText $tail 600) (command: $($c.exe) $(@($c.args) -join ' '))"
+            $failed += "check $($c.id) exited $($res.exit): $(FindingText "$tail (command: $($c.exe) $(@($c.args) -join ' '))" 700)"
         }
     }
     # Backlog 6: built output older than its declared source (checks.json artifacts: [{output, source}]) fails.
