@@ -34,7 +34,7 @@ Load the session tool: `ToolSearch` with query `select:mcp__ccd_session__start_s
 
 For a new run, run `-Action Begin -Task "<task>"` once; it opens the window and gives the session ID. Never run Begin again for a session you already have.
 
-Choose the size first (small: one file or mechanical change; medium: a few files or steps; large: many files or artifacts; research: many sources), after running `-Action Measurements` and citing it in `reason` when it changes your choice. Helpers per agent at each size, as builder-column / tester-column / reviewer: small 0 / 0 / 0, medium 1 / 1 / 0, large 2 / 2 / 1, research 2 / 1 / 2. Builders, investigators and custom kinds use the builder column; testers the tester column; the whole-job reviewer the reviewer number. Use these or more, never fewer.
+Choose the size first (small: one file or mechanical change; medium: a few files or steps; large: many files or artifacts; research: many sources), after running `-Action Measurements` and citing it in `reason` when it changes your choice. Helpers per agent at each size, as builder-column / tester-column / reviewer: small 0 / 0 / 0, medium 1 / 1 / 0, large 2 / 2 / 1, research 2 / 1 / 2. Builders, investigators and custom kinds use the builder column; testers the tester column; the whole-job reviewer the reviewer number. These are the helpers each agent may use (you may give more); an agent uses them when its part needs wide reading, and none are required.
 
 Choose the graph:
 1. List the agents the job needs, including any the owner named, with each one's job, the paths it will own, and which agents it must wait for.

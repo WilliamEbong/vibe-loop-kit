@@ -62,7 +62,6 @@ function HelperAction {
     RequireGo $n
     if (!$n.session) { throw "Register node $Node first." }
     if (!$State) { throw 'Helper needs -State started, finished or none.' }
-    if ($State -eq 'none' -and [int]$n.spec.helpers -ge 1) { throw "This plan gives $Node $($n.spec.helpers) Sonnet helper(s); -State none is only for a node with none approved." }
     $id = if ($State -eq 'none') { '' } else { "$Helper" }
     if ($State -ne 'none' -and $id -cnotmatch '^[A-Za-z0-9_.-]{1,40}$') { throw 'Helper needs -Helper with an id of letters, digits, dot, dash or underscore.' }
     $said = OneLine $Text 'Text' 300
@@ -199,13 +198,9 @@ function HelperShortfall($n) {
     $open = @(foreach ($h in $ids) { $mine = @($n.helpers | Where-Object { $_.helper -eq $h }); if (@($mine | Where-Object { $_.state -eq 'started' }).Count -gt @($mine | Where-Object { $_.state -eq 'finished' }).Count) { $h } })
     if ($open.Count) { return "Helper(s) $($open -join ', ') started but not finished. Record them finished first." }
     $finished = @($n.helpers | Where-Object { $_.state -eq 'finished' } | ForEach-Object { $_.helper } | Sort-Object -Unique).Count
-    $approvedCount = [int]$n.spec.helpers
-    $none = @($n.helpers | Where-Object { $_.state -eq 'none' }).Count
     $facts = TranscriptFacts $(if ($n.transcript) { $n.transcript } else { FindTranscript $n.claudeId })
-    $used = if ($facts) { [Math]::Min($finished,$facts.sonnet) } else { $finished }
     if ($facts -and $facts.sonnet -lt $finished) { return "Your transcript shows $($facts.sonnet) Sonnet subagent call(s), but $finished helper(s) are recorded. Run your helpers with the Agent tool and model sonnet." }
-    if ($approvedCount -ge 1 -and $used -lt 1) { return "This plan gives you $approvedCount Sonnet helper(s). Run at least one (Agent tool, model sonnet) and record it before NodeDone." }
-    if ($approvedCount -eq 0 -and $used -lt 1 -and !$none) { return 'Use a Sonnet helper and record it, or record -State none with the reason.' }
+    # Backlog 18: helpers are available up to the plan's number, never required; only unbacked or unfinished records refuse.
     return ''
 }
 function NodeDoneAction {

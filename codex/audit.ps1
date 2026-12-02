@@ -71,8 +71,9 @@ function AuditAction {
         $none = @($n.helpers | Where-Object { $_.state -eq 'none' } | Select-Object -Last 1)
         $used = if ($n.facts) { [Math]::Min($records,$n.facts.sonnet) } else { $records }
         $source = if ($n.facts) { "$($n.facts.sonnet) Sonnet subagent call(s) in its transcript, $records recorded" } else { "$records helper record(s), self-reported (no transcript to check)" }
-        $ok = if ($approvedCount -ge 1) { $used -ge 1 } else { $used -ge 1 -or $none.Count }
-        $why = if ($approvedCount -eq 0 -and $used -lt 1 -and $none.Count) { "; none used, reason: $($none[0].text)" } elseif ($n.facts -and $records -gt $n.facts.sonnet) { "; $($records - $n.facts.sonnet) record(s) are not backed by the transcript" } else { '' }
+        # Backlog 18: helpers are optional; a record the transcript does not back is still NOT MET.
+        $ok = !($n.facts -and $records -gt $n.facts.sonnet)
+        $why = if ($used -lt 1 -and $none.Count) { "; none used, reason: $($none[0].text)" } elseif ($n.facts -and $records -gt $n.facts.sonnet) { "; $($records - $n.facts.sonnet) record(s) are not backed by the transcript" } else { '' }
         Line $ok 'R3' "$($n.spec.label) used Sonnet helpers" "used $used of $approvedCount approved ($source)$why"
     }
     # R4: a kit-run Codex review with process evidence per node with review on.

@@ -698,9 +698,9 @@ function WriteBriefs($v) {
             $(if ($upstream.Count) { "Read these reports first:`n$($upstream -join "`n")" } else { '' }), '',
             '## Do not cover', '', $(if ($others.Count) { $others -join "`n" } else { '- Nothing else is assigned.' }), 'Do not edit files you do not own.', '',
             '## Helpers', '',
-            $(if ([int]$s.helpers -ge 1) { "This plan gives you $($s.helpers) Sonnet helper(s). Use them for wide reading or mapping (at least one before NodeDone): the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one:" } else { 'This plan gives you no helper. Use a Sonnet helper if the job needs wide reading (Agent tool, model sonnet), or record why not. Record each one:' }), '',
+            "You may use up to $([Math]::Max(1,[int]$s.helpers)) Sonnet helper(s) when the job needs wide reading or mapping; none are required. Use the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one you run:", '',
             '```powershell', (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State started -Text '<what the helper does>'"), (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State finished -Text '<what it found, one line>'"), '```', '',
-            $(if ([int]$s.helpers -lt 1) { "If you use none, record why:`n`n``````powershell`n$(KitLine 'Helper' "-Node $($s.id) -State none -Text '<reason>'")`n``````" } else { '' }), ''
+            "If you use none, you may say why: $(KitLine 'Helper' "-Node $($s.id) -State none -Text '<reason>'")", ''
         )
         if ($isReviewer) {
             $lines += @('## Verdict', '', 'Wait until the kit says the checks passed (the orchestrator sends you here then). Judge the proof against the criteria first and the diff second. Write your verdict file; for a fail, one line per problem as FINDING: <path>:<line> - <problem>. Then record it:', '',

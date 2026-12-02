@@ -365,7 +365,7 @@ class FakeCodex {
     Transcript 'claude-b2' 0
     $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Register','-Node','builder','-Name','VL builder')
     $r = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-State','none','-Text','No need')
-    Check ($r.out -match '-State none is only for a node with none approved') 'A node with an approved helper cannot record none (F7)'
+    Check ($r.out -match 'Recorded helper none for builder') 'Helpers are optional: a node the plan allows helpers may record none (backlog 18)'
     $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-Helper','h1','-State','started','-Text','Claimed helper')
     $null = Agent $p2 $s2 'claude-b2' 'local_b2' @('-Action','Helper','-Node','builder','-Helper','h1','-State','finished','-Text','Claimed result')
     $null = Agent $p2 $s2 '' 'local_t2' @('-Action','Register','-Node','tester','-Name','VL tester')
@@ -738,7 +738,7 @@ class FakeCodex {
     $p5 = "$fixture\run5"
     $script:rev = 1
     & "$PSScriptRoot\make-trial.ps1" -Path $p5 | Out-Null
-    $g5 = [ordered]@{id='one-builder';label='One builder';reason='A specific change to existing work.';nodes=@([ordered]@{id='builder';kind='builder';label='Builder';job='Fix total() in src/cart.js.';paths=@('src');helpers=0;review=$true;after=@()});reviewer=$false}
+    $g5 = [ordered]@{id='one-builder';label='One builder';reason='A specific change to existing work.';nodes=@([ordered]@{id='builder';kind='builder';label='Builder';job='Fix total() in src/cart.js.';paths=@('src');helpers=1;review=$true;after=@()});reviewer=$false}
     [IO.File]::WriteAllText("$fixture\g5.json",($g5 | ConvertTo-Json -Depth 6))
     $r = Loop $p5 @('-Action','SaveGraph','-GraphFile',"$fixture\g5.json")
     Check ($r.out -match 'Saved:') 'A graph may leave out the reviewer session (backlog 17)'
@@ -757,11 +757,11 @@ class FakeCodex {
     Check (@($first.actions | Where-Object { $_.do -eq 'open' }).Count -eq 1 -and !@($first.actions | Where-Object { $_.node -eq 'reviewer' }).Count -and $plan9 -match 'Later' -and $plan9 -match 'Rename the cart module') 'A small plan opens one agent and no reviewer, and the plan shows the Later list (backlog 17)'
     Transcript 'claude-b9' 0
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Register','-Node','builder','-Name','VL builder')
-    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Helper','-Node','builder','-State','none','-Text','Small job')
     [IO.File]::WriteAllText("$p5\src\cart.js","function total(items) {`n  if (!items || !items.length) return 0;`n  return items.reduce((sum, item) => sum + item.price * item.qty, 0);`n}`nmodule.exports = { total };`n")
     Report $p5 $s9 'builder' 'Fixed total.'
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Review','-Node','builder')
-    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
+    $r = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
+    Check ($r.out -match 'Done: builder') 'Helpers are optional: NodeDone accepts a node that used none of the helpers its plan allows (backlog 18)'
     $null = Loop $p5 @('-Action','Checks','-Session',$s9)
     $n = Next $p5 $s9
     $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
