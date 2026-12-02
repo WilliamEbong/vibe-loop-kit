@@ -92,7 +92,7 @@ function AuditAction {
     }
     # R9: a finding went back and was fixed in the same session (one registration per node means the same session).
     $anyFinding = @($since | Where-Object { ($_.kind -eq 'review' -and $_.state -in 'revise','held') -or ($_.kind -eq 'gate' -and $_.state -eq 'fail') }).Count
-    $reregistered = @(foreach ($n in $agents) { $regs = @($history | Where-Object { $_.kind -eq 'node' -and $_.node -eq $n.spec.id -and $_.registered } | ForEach-Object { "$($_.hostId)|$($_.claudeSessionId)|$($_.session)" } | Sort-Object -Unique); if ($regs.Count -gt 1) { $n.spec.label } })
+    $reregistered = @(foreach ($n in $agents) { $regs = @($history | Where-Object { $_.kind -eq 'node' -and $_.node -eq $n.spec.id -and $_.registered } | ForEach-Object { if ($_.hostId -or $_.claudeSessionId) { "$($_.hostId)|$($_.claudeSessionId)" } else { "|name|$($_.session)" } } | Sort-Object -Unique); if ($regs.Count -gt 1) { $n.spec.label } })
     if (!$anyFinding) { Line $true 'R9' 'Findings looped back to the same session' 'no review or gate found anything in this run, so nothing had to loop back' }
     else { Line ([bool]$looped.Count -and !$reregistered.Count) 'R9' 'Findings looped back to the same session and were fixed there' "fixed after a finding: $(if ($looped.Count) { $looped -join ', ' } else { 'none' })$(if ($reregistered.Count) { "; a different session took over: $($reregistered -join ', ')" })" }
     # R5: full team unless the owner's words say otherwise.

@@ -604,6 +604,10 @@ class FakeCodex {
     [IO.File]::WriteAllText("$p3\.vibe-loop\sessions\$s7\r1\reports\content.md","content done.`nCHECK: node --test -> exit 0`nSKILLS: impeccable; skipped: graphify: not installed")
     $r = Loop $p3 @('-Action','Audit','-Session',$s7)
     Check ($r.out -match 'NOT MET R23 .*plan: ponytail use; Spec Kit skip.*pstack use.*named none of the skills the plan said to use: Content architect' -and $r.out -notmatch 'none of the skills[^\r\n]*Builder') 'The audit flags an agent whose report names none of the skills its plan said to use (backlog 14)'
+    # Backlog 9: the same session registering under a new title (a revision on a smaller graph) is not a takeover.
+    [IO.File]::AppendAllText("$temp\vibe-graph-$s7\events.jsonl",'{"kind":"node","node":"content","state":"working","session":"VL Script fix: Content architect","hostId":"local_content7","claudeSessionId":"claude-content-7","registered":true,"round":3,"utc":"' + [DateTime]::UtcNow.ToString('o') + '"}' + "`n")
+    $r = Loop $p3 @('-Action','Audit','-Session',$s7)
+    Check ($r.out -match 'R9 ' -and $r.out -notmatch 'a different session took over') 'The audit matches sessions by id, not by title (backlog 9)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }
