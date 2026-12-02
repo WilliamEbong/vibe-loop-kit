@@ -61,7 +61,7 @@ Do every action in the latest `Next` JSON, in order:
 - `wait-owner`: tell the owner once "Passed, waiting for your review." (or, when the run is held because the final Codex review did not run or a finding is held, "Held for your review" and why: never "passed"), then, before they decide, any "REDUCED, owner's words: ..." line, every held review finding, unavailable review and NOT MET line from `-Action Audit`, and ask them to accept it or say what is wrong. If the intent check ran out of fix rounds, say instead that it still falls short and give the gap from Status in one sentence.
 - `finished` or `stopped`: report once (step 6); for stopped, read the report and evidence, then fix through a new revision or report the blocker.
 - `wait`: nothing for that node.
-- `propose`, `approve`: go to the proposal or approval part of step 3 for this same session.
+- `propose`, `approve`: go to the proposal or approval part of step 3 for this same session. A `propose` that names a `graph` comes after the round limit stopped a run with findings for one or two agents: propose the next revision on that saved graph (only those agents, under the same node ids, so their sessions take the fix), with the same size and skills and criteria that name each finding in its `findings` file, then approve it.
 
 When an agent says the shared browser (Playwright) is busy or its tools fail, find out whether another agent of this run holds it and is nearly done. If so, tell the waiting agent to wait for it and try again; otherwise tell it to go on without the browser and name the check it could not run. Never tell it to copy the browser profile or start a second browser.
 

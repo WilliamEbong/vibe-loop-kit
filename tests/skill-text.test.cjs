@@ -47,6 +47,7 @@ try {
   // Backlog 4: the log refuses session ids and the kit records them itself, so the skill must not ask to log one.
   assert.doesNotMatch(skill, /opened <node> as/, 'SKILL.md: still asks the orchestrator to log a session id');
   assert.match(skill, /exact file names and counts/, 'SKILL.md: the planner is not told to write exact file names and counts (backlog 10)');
+  assert.match(skill, /`propose` that names a `graph`/, 'SKILL.md: the fix revision after the round limit is not described (backlog 7)');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

@@ -554,20 +554,23 @@ function ProveTest($v,$n,[string]$testRel) {
     return "Test $rel did not prove itself (failed before: $(if ($before.Count) { $before -join ', ' } else { 'none' }); failing now: $(if ($after.Count) { $after -join ', ' } else { 'none' })); kept as an ordinary test."
 }
 
+# The run's graph cut down to the given nodes (their after lists keep only each other), saved in the project.
+function SaveFixGraph($v,[string[]]$ids) {
+    $g = $v.graph
+    $id = ($g.id.Substring(0,[Math]::Min($g.id.Length,36)).TrimEnd('-')) + '-fix'
+    $label = "$($g.label) (fix)"; if ($label.Length -gt 60) { $label = $label.Substring(0,60).TrimEnd() }
+    $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;after=@($n.after | Where-Object { $_ -in $ids })} })
+    $save = [ordered]@{id=$id;label=$label;source='project';reason="Fix revision for the findings left at the round limit: $($ids -join ', ').";defaultId="$($g.defaultId)";nodes=$nodes;reviewer=[ordered]@{job=$g.reviewer.job;helpers=[int]$g.reviewer.helpers}}
+    $null = NormalizeGraph ($save | ConvertTo-Json -Depth 6 | ConvertFrom-Json) (SessionCfg) 'small' 'project'
+    WriteText (Join-Path (GraphFolder) "$id.json") (JsonOut $save)
+    return $id
+}
 # --- Findings go back to the node that owns the path (contract section 4) ----------------------------------------
 # -SameRound (backlog 3): late findings join the round already under way instead of starting the next one.
 function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$SameRound) {
     $r = $v.round
     $cfg = SessionCfg
     foreach ($f in @($findings | Select-Object -First 3)) { AddGapRow "missed before $gate" $f $passed $gate }
-    if (!$SameRound -and $r -ge [int]$cfg.maxRounds) {
-        $why = "The $gate found problems in round $r, and the project's limit is $($cfg.maxRounds) round(s)."
-        Emit ([ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)})
-        Log2 'failed' $why
-        WriteMeasurement $v 'STOP'
-        VibeNotify $kit $dir "stopped/$($v.revision)" 'Vibe Loop: stopped' $why
-        return "STOP. $why"
-    }
     $work = @(WorkNodes $v)
     $byNode = [ordered]@{}
     foreach ($f in $findings) {
@@ -584,6 +587,25 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         if (!$owner) { $owner = @($work)[0] }
         if (!$byNode.Contains($owner.spec.id)) { $byNode[$owner.spec.id] = @() }
         $byNode[$owner.spec.id] += $f
+    }
+    if (!$SameRound -and $r -ge [int]$cfg.maxRounds) {
+        $why = "The $gate found problems in round $r, and the project's limit is $($cfg.maxRounds) round(s)."
+        $end = [ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)}
+        # Backlog 7 (note G-006): findings for one or two agents of a larger graph become a fix revision on a smaller
+        # saved graph with only those agents, under the same node ids, so the same sessions take the fix.
+        if ($byNode.Count -le 2 -and $byNode.Count -lt $work.Count) {
+            $end.fixGraph = SaveFixGraph $v @($byNode.Keys)
+            $end.fixNodes = @($byNode.Keys)
+            $end.fixFindings = Join-Path (RevFolder) "findings\fix-revision-r$r.md"
+            WriteText $end.fixFindings ((@("# Findings left at the round limit (round $r, $gate)", '') + @($findings | ForEach-Object { "- $_" })) -join "`r`n")
+            $why += " The next step is a fix revision for $(@($byNode.Keys) -join ' and ') on graph $($end.fixGraph)."
+            $end.text = $why
+        }
+        Emit $end
+        Log2 'failed' $why
+        WriteMeasurement $v 'STOP'
+        VibeNotify $kit $dir "stopped/$($v.revision)" 'Vibe Loop: stopped' $why
+        return "STOP. $why"
     }
     if (!$SameRound) { $v.round = $r + 1 }
     $batch = @()

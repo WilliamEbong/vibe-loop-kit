@@ -624,6 +624,31 @@ class FakeCodex {
     [IO.File]::AppendAllText("$temp\vibe-graph-$s7\events.jsonl",'{"kind":"node","node":"content","state":"working","session":"VL Script fix: Content architect","hostId":"local_content7","claudeSessionId":"claude-content-7","registered":true,"round":3,"utc":"' + [DateTime]::UtcNow.ToString('o') + '"}' + "`n")
     $r = Loop $p3 @('-Action','Audit','-Session',$s7)
     Check ($r.out -match 'R9 ' -and $r.out -notmatch 'a different session took over') 'The audit matches sessions by id, not by title (backlog 9)'
+    # Backlog 7: the round limit stops the run on findings for one agent; the kit's next step is a fix revision on a
+    # smaller saved graph with only that agent, under its node id, so its session is kept.
+    $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg3.maxRounds = 3
+    [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
+    [IO.File]::WriteAllText("$p3\docs\build\script.html","<p>Line one. SAVE10 takes 10 percent off.</p>")
+    Report $p3 $s7 'content' 'content done.'
+    $null = Agent7 'content' @('-Action','Review','-Node','content'); $null = Agent7 'content' @('-Action','NodeDone','-Node','content')
+    Remove-Item -LiteralPath "$p3\src\audio" -Recurse -Force
+    $null = Agent7 'builder' @('-Action','Review','-Node','builder'); $null = Agent7 'builder' @('-Action','NodeDone','-Node','builder')
+    $null = Next $p3 $s7
+    $r = Loop $p3 @('-Action','Checks','-Session',$s7)
+    $null = Next $p3 $s7
+    [IO.File]::WriteAllText("$fixture\verdict7c.md","FINDING: src/cart.js:2 - applyDiscount is still missing`n")
+    $r = Agent7 'reviewer' @('-Action','ReviewerVerdict','-Verdict','fail','-TextFile',"$fixture\verdict7c.md")
+    $n = Next $p3 $s7
+    $fixGraph = "$p3\.vibe-loop\graphs\script-and-cart-fix.json"
+    $fg = if (Test-Path $fixGraph) { Get-Content -Raw $fixGraph | ConvertFrom-Json } else { $null }
+    Check ($r.out -match 'STOP' -and $n.actions[0].do -eq 'propose' -and $n.actions[0].graph -eq 'script-and-cart-fix' -and $fg -and @($fg.nodes).Count -eq 1 -and $fg.nodes[0].id -eq 'builder' -and !@($fg.nodes[0].after).Count -and [IO.File]::ReadAllText($n.actions[0].findings) -match 'applyDiscount is still missing') 'At the round limit with findings for one agent, Next proposes a fix revision on a smaller graph with only that agent (backlog 7)'
+    $fixProp = [ordered]@{} + $prop3; $fixProp.graph = 'script-and-cart-fix'; $fixProp.criteria = '1. src/cart.js exports applyDiscount.'
+    [IO.File]::WriteAllText("$fixture\p7fix.json",($fixProp | ConvertTo-Json -Depth 4))
+    $null = Loop $p3 @('-Action','Propose','-Session',$s7,'-Revision','1','-ProposalFile',"$fixture\p7fix.json")
+    $r = Agent $p3 $s7 'claude-orch7' 'local_orch7' @('-Action','Approve','-Revision','2')
+    $first = Json $r.out
+    $b = @($first.actions | Where-Object { $_.node -eq 'builder' })
+    Check ($b.Count -eq 1 -and $b[0].do -eq 'send' -and $b[0].hostId -eq 'local_builder7' -and !@($first.actions | Where-Object { $_.node -eq 'content' }).Count) 'The fix revision goes to the same builder session; the other agents are not in it (backlog 7)'
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp\vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }
