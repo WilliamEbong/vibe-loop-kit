@@ -393,12 +393,18 @@ class FakeCodex {
         if ($node -eq 'tester') {
             $before = @(Get-ChildItem "$fixture/fake/prompts").Count
             $r = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node','tester')
-            Check ($r.out -match 'Do not review again: run NodeDone' -and @(Get-ChildItem "$fixture/fake/prompts").Count -eq $before -and !(Test-Path "$p2/.vibe-loop/sessions/$s2/r1/reviews/tester-r1-3.json")) 'A review past the cap is refused without running Codex (review cap)'
+            Check ($r.out -match 'Do not review again' -and @(Get-ChildItem "$fixture/fake/prompts").Count -eq $before -and !(Test-Path "$p2/.vibe-loop/sessions/$s2/r1/reviews/tester-r1-3.json")) 'A review past the cap is refused without running Codex (review cap)'
             # A fix made after the held review gets one more review, so NodeDone is not deadlocked.
             [IO.File]::AppendAllText("$p2\test\cart.test.js","`n// fixed after the held review`n")
             Queue "FINDING: test/cart.test.js:1 - still no empty-cart test`nVERDICT: REVISE"
             $r = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node','tester')
             Check ($r.out -match 'Review 3 of round 1: held') 'Files fixed after a held review can be reviewed again (held-review deadlock)'
+            $cart = Join-Path $p2 "test/cart.test.js"; $cartBefore = [IO.File]::ReadAllText($cart)
+            [IO.File]::AppendAllText($cart,"`n// a second fix after the closing review`n")
+            $before = @(Get-ChildItem "$fixture/fake/prompts").Count
+            $r = Agent $p2 $s2 $cid $hid @('-Action','Review','-Node','tester')
+            Check ($r.out -match 'Do not review again' -and @(Get-ChildItem "$fixture/fake/prompts").Count -eq $before) 'Only one closing review after a held review (review loop bound)'
+            [IO.File]::WriteAllText($cart,$cartBefore)
         }
         $r = Agent $p2 $s2 $cid $hid @('-Action','NodeDone','-Node',$node)
         if ($node -eq 'tester') { Check ($r.out -match 'Done: tester') 'A run approved before R23 is not asked for a SKILLS line (R23 rollout)' }
