@@ -44,6 +44,8 @@ try {
   assert.match(lead, /OBSTACLE[^.]*first/i, 'roles/lead.md: the report must lead with the browser obstacle');
   const skill = fs.readFileSync(path.join(kit, 'commands', 'vibe-loop', 'SKILL.md'), 'utf8');
   assert.match(skill, /shared browser/i, 'SKILL.md: the orchestrator is not told what to do when an agent finds the browser busy');
+  // Backlog 4: the log refuses session ids and the kit records them itself, so the skill must not ask to log one.
+  assert.doesNotMatch(skill, /opened <node> as/, 'SKILL.md: still asks the orchestrator to log a session id');
   console.log('PASS: skill text');
 } finally {
   fs.rmSync(home, { recursive: true, force: true });
