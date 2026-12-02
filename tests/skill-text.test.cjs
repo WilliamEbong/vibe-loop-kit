@@ -41,7 +41,7 @@ try {
   // Backlog 11: what an agent does when the shared Playwright browser is busy or its MCP fails, and what the orchestrator does.
   assert.match(lead, /Playwright[^.]*busy[^.]*\./i, 'roles/lead.md: no rule for a busy shared browser');
   assert.match(lead, /never copy its profile/i, 'roles/lead.md: must forbid copying the browser profile');
-  assert.match(lead, /OBSTACLE[^.]*first/i, 'roles/lead.md: the report must lead with the browser obstacle');
+  assert.match(lead, /OBSTACLE line at the top of your report/i, 'roles/lead.md: the report must lead with the browser obstacle');
   const skill = fs.readFileSync(path.join(kit, 'commands', 'vibe-loop', 'SKILL.md'), 'utf8');
   assert.match(skill, /shared browser/i, 'SKILL.md: the orchestrator is not told what to do when an agent finds the browser busy');
   // Backlog 4: the log refuses session ids and the kit records them itself, so the skill must not ask to log one.
