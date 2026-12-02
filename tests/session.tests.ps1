@@ -514,8 +514,12 @@ class FakeCodex {
     $cfg3.maxRounds = 5
     # Backlog 8: a check about file names in the builder's folder; its output names only a bare file name.
     $cfg3.checks = @($cfg3.checks) + @([ordered]@{id='names';exe='node';args=@('src/check-names.js');expect='exit 0'})
+    # Backlog 6: built output declared with its source; it goes stale when the content agent edits the script.
+    $cfg3 | Add-Member -NotePropertyName artifacts -NotePropertyValue @([ordered]@{output='docs/build';source='docs/script.md'}) -Force
     [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
     [void][IO.Directory]::CreateDirectory("$p3\docs"); [IO.File]::WriteAllText("$p3\docs\script.md","Line one.`n")
+    [void][IO.Directory]::CreateDirectory("$p3\docs\build"); [IO.File]::WriteAllText("$p3\docs\build\script.html","<p>Line one.</p>")
+    [IO.File]::SetLastWriteTimeUtc("$p3\docs\script.md",[DateTime]::UtcNow.AddMinutes(-10)); [IO.File]::SetLastWriteTimeUtc("$p3\docs\build\script.html",[DateTime]::UtcNow.AddMinutes(-5))
     [IO.File]::WriteAllText("$p3\src\check-names.js","const fs = require('fs'); for (const f of fs.existsSync('src/audio') ? fs.readdirSync('src/audio') : []) { if (f !== f.toLowerCase()) { console.log('bad audio name: ' + f); process.exitCode = 1; } }`n")
     $g3 = [ordered]@{id='script-and-cart';label='Script and cart';reason='The builder works from the script the content agent writes.';nodes=@(
         [ordered]@{id='content';kind='content-architect';label='Content architect';job='Write docs/script.md.';paths=@('docs');helpers=0;review=$true;after=@()},
@@ -609,7 +613,9 @@ class FakeCodex {
     $null = Agent7 'builder' @('-Action','Review','-Node','builder')
     $null = Agent7 'builder' @('-Action','NodeDone','-Node','builder')
     $r = Loop $p3 @('-Action','Checks','-Session',$s7)
-    Check ($r.out -match 'sent back to builder for round 3' -and (Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\builder-r3.md") -and !(Test-Path "$p3\.vibe-loop\sessions\$s7\r1\findings\content-r3.md")) 'A failed check is sent to the agent that owns the file it names (backlog 8)'
+    $f3 = "$p3\.vibe-loop\sessions\$s7\r1\findings"
+    Check ($r.out -match 'sent back to (builder, content|content, builder) for round 3' -and [IO.File]::ReadAllText("$f3\builder-r3.md") -match 'clip-01' -and [IO.File]::ReadAllText("$f3\content-r3.md") -notmatch 'clip-01') 'A failed check is sent to the agent that owns the file it names (backlog 8)'
+    Check ([IO.File]::ReadAllText("$f3\content-r3.md") -match 'stale output: docs/build/script.html .*older than its source docs/script.md') 'Built output older than its declared source fails the checks and goes to its owner (backlog 6)'
     # Backlog 14: the audit flags an agent whose SKILLS line names none of the skills the plan said to use.
     [IO.File]::WriteAllText("$p3\.vibe-loop\sessions\$s7\r1\reports\content.md","content done.`nCHECK: node --test -> exit 0`nSKILLS: impeccable; skipped: graphify: not installed")
     $r = Loop $p3 @('-Action','Audit','-Session',$s7)

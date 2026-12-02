@@ -226,6 +226,15 @@ function ChecksAction {
             $failed += "check $($c.id) exited $($res.exit): $(FindingText $tail 600) (command: $($c.exe) $(@($c.args) -join ' '))"
         }
     }
+    # Backlog 6: built output older than its declared source (checks.json artifacts: [{output, source}]) fails.
+    foreach ($a in @((SessionCfg).artifacts | Where-Object { $_ })) {
+        $outRel = RelPath "$($a.output)" 'checks.json artifacts output'; $srcRel = RelPath "$($a.source)" 'checks.json artifacts source'
+        $newest = { param($rels) (FilesUnder $projectPath $rels).GetEnumerator() | ForEach-Object { [pscustomobject]@{rel=$_.Key;utc=[IO.File]::GetLastWriteTimeUtc($_.Value)} } | Sort-Object utc | Select-Object -Last 1 }
+        $src = & $newest @($srcRel); if (!$src) { continue }
+        $built = & $newest @($outRel)
+        if (!$built) { $failed += "stale output: $outRel is missing, but its source $($src.rel) exists; build it (artifacts check in checks.json)" }
+        elseif ($built.utc -lt $src.utc) { $failed += "stale output: $($built.rel) (the newest file in $outRel) is older than its source $($src.rel); build it again (artifacts check in checks.json)" }
+    }
     $hits = @()
     $bans = @(ActiveBans)
     foreach ($b in $bans) {

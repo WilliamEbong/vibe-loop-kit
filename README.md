@@ -160,6 +160,7 @@ Then open `.vibe-loop\checks.json`. This file is your finish line:
 - `sourcePaths`: the files or folders the builder may change, such as `["src"]`.
 - `testPaths`: where tests live, such as `["tests"]`. The builder must leave these alone.
 - `checks`: commands that prove the work, such as your test suite. Setup suggests some under `proposedChecks`; move one into `checks` only if you know what it runs.
+- `artifacts` (optional): built output and the source it is built from, such as `[{"output":"dist","source":"src"}]`. The kit fails the checks when the newest file in the output is older than the newest file in its source, so a forgotten rebuild doesn't pass.
 
 ```json
 {"id":"suite","exe":"npm","args":["test"],"expect":"exit 0"}
