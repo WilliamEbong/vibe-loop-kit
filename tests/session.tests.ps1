@@ -745,6 +745,16 @@ class FakeCodex {
     Check ($r.out -match 'Done: builder') 'Helpers are optional: NodeDone accepts a node that used none of the helpers its plan allows (backlog 18)'
     $null = Loop $p5 @('-Action','Checks','-Session',$s9)
     $n = Next $p5 $s9
+    # Review fix 2: a REVISE whose findings ignore the format is a failed review, never a pass with notes.
+    Queue "FINDING: the total is wrong for an empty cart`nVERDICT: REVISE"
+    $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
+    $fr9 = Get-Content -Raw "$p5\.vibe-loop\sessions\$s9\r1\reviews\final-review-r1.json" | ConvertFrom-Json
+    Check ($r.out -match 'FINDING: the total is wrong' -and $fr9.state -eq 'revise' -and $fr9.reason -match 'format not followed') 'A REVISE whose findings ignore the format still blocks (review fix 2)'
+    $null = Next $p5 $s9
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Review','-Node','builder')
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
+    $null = Loop $p5 @('-Action','Checks','-Session',$s9)
+    $n = Next $p5 $s9
     $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
     Check ($n.actions[0].do -eq 'final-review' -and $r.out -match '^PASS') 'Without a reviewer session the final review follows the checks directly (backlog 17)'
     # Backlog 20: where the time went, per agent, in the audit, the measurements and the Measurements summary.

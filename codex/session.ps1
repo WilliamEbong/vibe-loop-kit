@@ -464,6 +464,15 @@ $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered accep
 # Lean loop (D2): the final review judges the product only. A finding blocks only when it names the criterion or quotes
 # the owner's words it breaks, and points at a file and line or a visible defect; anything else is a note.
 $FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+# Fail-safe (review fix 2): when Codex says REVISE but no finding follows the format, the format is what failed, not
+# the product. Every FINDING then blocks for that review, and the record says so; a defect is never dropped as a note.
+function FindingsFormatOk($rec,[string]$task) {
+    if ($rec.state -ne 'revise' -or !@($rec.findings).Count) { return $true }
+    if (@($rec.findings | Where-Object { FinalFindingBlocks $_ $task }).Count) { return $true }
+    $rec.notes += 'The review did not follow the finding format (criterion or owner''s words, and a place), so every FINDING blocks for this review.'
+    $rec.reason = 'finding format not followed; every FINDING blocks'
+    return $false
+}
 function FinalFindingBlocks([string]$f,[string]$task) {
     if ($f -notmatch '^\s*[`*]*(visible:|[^\s:]+:\d+)') { return $false }
     if ($f -match $CriterionPattern) { return $true }
@@ -722,7 +731,8 @@ function TranscriptTokens([string]$file,[DateTime]$since=[DateTime]::MinValue) {
         if ($line -notmatch '"usage":\{') { continue }
         $id = if ($line -match '"id":"(msg_[^"]+)"') { $Matches[1] } else { '' }
         if ($id -and $seen[$id]) { continue }
-        if ($since -ne [DateTime]::MinValue -and $line -match '"timestamp":"([^"]+)"' -and (ParseUtc $Matches[1]) -lt $since) { continue }
+        # With a start time, a line without a timestamp cannot be placed after it, so it is not counted.
+        if ($since -ne [DateTime]::MinValue -and ($line -notmatch '"timestamp":"([^"]+)"' -or (ParseUtc $Matches[1]) -lt $since)) { continue }
         if ($id) { $seen[$id] = $true }
         foreach ($k in @{input='input_tokens';cacheWrite='cache_creation_input_tokens';cacheRead='cache_read_input_tokens';output='output_tokens'}.GetEnumerator()) { if ($line -match "`"$($k.Value)`":(\d+)") { $t[$k.Key] += [long]$Matches[1] } }
     } } finally { $reader.Dispose() }
@@ -749,12 +759,18 @@ function RunNumbers($v) {
 }
 function NumbersText($m) { "$($m.elapsedMinutes) min elapsed, $($m.agentMinutes) agent min, $($m.sessions) session(s), $(if ($null -ne $m.reviewCalls) { $m.reviewCalls } else { $m.calls }) review call(s), $($m.rounds) round(s)$(if ($m.tokens -and [long]$m.tokens.output -gt 0) { ", tokens: $([long]$m.tokens.input + [long]$m.tokens.cacheWrite) in, $($m.tokens.cacheRead) cache read, $($m.tokens.output) out" } else { ', tokens not read' })" }
 function WriteMeasurement($v,[string]$outcome) {
+    # Review fix 7: a failure while counting never loses the run record (and so its trial input): zeroed numbers and the error are recorded instead.
+    $numbersError = ''
+    try { $m = RunNumbers $v } catch {
+        $numbersError = "$($_.Exception.Message)"
+        $m = [ordered]@{elapsedMinutes=0;agentMinutes=0;sessions=0;reviewCalls=0;rounds=$v.round;tokens=[ordered]@{input=0;cacheWrite=0;cacheRead=0;output=0};tokenTranscripts=0;minutes=[ordered]@{}}
+        try { $m.elapsedMinutes = [Math]::Round(([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes,1) } catch { }
+    }
     try {
-        $m = RunNumbers $v
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes);lessons=@(@($v.proposal.lessonsUsed) | Where-Object { $_ } | ForEach-Object { $_.id })})
+        $null = AddMeasurement $projectPath ([ordered]@{kind='run';numbersError=$numbersError;at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes);lessons=@(@($v.proposal.lessonsUsed) | Where-Object { $_ } | ForEach-Object { $_.id })})
     } catch { return }
     # D8 (b, d, e): the performance record, trial results and any retirement candidate, with no model call.
     try { NodeText (Join-Path $kit 'lessons.cjs') @('settle',$projectPath,$Session,"$($v.revision)") } catch { "Performance record not written: $($_.Exception.Message)" }

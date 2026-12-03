@@ -141,8 +141,10 @@ function ReviewAction {
     $heldCount = @($n.reviews | Where-Object { [int]$_.round -eq $r -and $_.state -eq 'held' }).Count
     # Owner grant: the owner may allow one more review for the nodes named, one per line, in owner-extra-review.txt in the revision folder. Each line is used once.
     $grantFile = Join-Path (RevFolder) 'owner-extra-review.txt'; $granted = $false
-    if ([IO.File]::Exists($grantFile)) { $grantNames = @([IO.File]::ReadAllLines($grantFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($Node -in $grantNames) { $granted = $true; $grantRest = [System.Collections.Generic.List[string]]$grantNames; [void]$grantRest.Remove($Node); [IO.File]::WriteAllLines($grantFile, $grantRest) } }
-    if ($lastDone.Count -and $lastDone[0].state -eq 'held' -and !$granted -and $n.state -ne 'fixing' -and ($heldCount -ge 2 -or !$heldRec -or $heldRec.workHash -eq (WorkHash $n))) { throw "You have used the $cap Codex review(s) this round allows, and the last finding is held for the owner. Do not review again and do not edit your files or report again: run NodeDone; the held finding goes to the owner." }
+    $wouldHold = $lastDone.Count -and $lastDone[0].state -eq 'held' -and $n.state -ne 'fixing' -and ($heldCount -ge 2 -or !$heldRec -or $heldRec.workHash -eq (WorkHash $n))
+    # The grant is spent only when it lifts a hold, never on a review that was allowed anyway.
+    if ($wouldHold -and [IO.File]::Exists($grantFile)) { $grantNames = @([IO.File]::ReadAllLines($grantFile) | ForEach-Object { $_.Trim() } | Where-Object { $_ }); if ($Node -in $grantNames) { $granted = $true; $grantRest = [System.Collections.Generic.List[string]]$grantNames; [void]$grantRest.Remove($Node); [IO.File]::WriteAllLines($grantFile, $grantRest) } }
+    if ($wouldHold -and !$granted) { throw "You have used the $cap Codex review(s) this round allows, and the last finding is held for the owner. Do not review again and do not edit your files or report again: run NodeDone; the held finding goes to the owner." }
     $base = Join-Path (RevFolder) "reviews\$Node-r$r-$k"
     Emit ([ordered]@{kind='review';node=$Node;round=$r;n=$k;state='running';pid=$PID;findings=@();file="$base.json";text="The kit is running Codex on this agent's work.";utc=(NowUtc)})
     NodeEvent $v $n 'reviewing' "Codex review $k of round $r."
@@ -169,9 +171,10 @@ function ReviewAction {
     $earlierFiles = @($earlier | ForEach-Object { & $fileOf $_ })
     # A finding on a file this round was reopened for keeps blocking, criterion or not.
     $reopenedFiles = @(if ($n.file -and [IO.File]::Exists($n.file)) { [regex]::Matches([IO.File]::ReadAllText($n.file),'[\w.\-]+(?:/[\w.\-]+)+') | ForEach-Object { $_.Value } })
+    $formatOk = FindingsFormatOk $rec $v.proposal.task
     $kept = @(); foreach ($f in @($rec.findings)) {
         $file = & $fileOf $f
-        if ($f -notmatch $CriterionPattern -and $file -notin $reopenedFiles) { $rec.notes += "Not blocking (names no criterion): $f" }
+        if ($formatOk -and !(FinalFindingBlocks $f $v.proposal.task) -and $file -notin $reopenedFiles) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
         elseif ($since -and $file -notin $changedSince -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last review): $f" }
         else { $kept += $f }
     }
@@ -421,10 +424,11 @@ function FinalReviewAction {
     $fileOf = { param($t) if ($t -match '^\s*([^\s:]+)') { (($Matches[1] -replace '[`*]','') -replace '\\','/') -replace '^(\./)+','' } else { '' } }
     $changedFiles = if ($verify) { @((DiffChunks @(AllPaths $v.graph) 150000 $diffBase) -join "`n" | Select-String '(?m)^=== (\S+)' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }) } else { @() }
     $earlierFiles = @($earlier | ForEach-Object { & $fileOf $_ })
+    $formatOk = FindingsFormatOk $rec $v.proposal.task
     $kept = @(); foreach ($f in @($rec.findings)) {
         $file = & $fileOf $f
-        if (!(FinalFindingBlocks $f $v.proposal.task)) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
-        elseif ($verify -and $file -ne 'visible' -and $file -notin $changedFiles -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last final review): $f" }
+        if ($formatOk -and !(FinalFindingBlocks $f $v.proposal.task)) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
+        elseif ($formatOk -and $verify -and $file -ne 'visible' -and $file -notin $changedFiles -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last final review): $f" }
         else { $kept += $f }
     }
     $rec.findings = @($kept)
@@ -456,14 +460,16 @@ function FinishRun($v,$rec,$open) {
     $r = $v.round
     $checks = @(foreach ($c in @(BoundChecks)) { [ordered]@{id=$c.id;command="$($c.exe) $(@($c.args) -join ' ')";exit=0;file=(Join-Path (RevFolder) "checks\r$r-$($c.id).txt")} })
     $held = @(foreach ($n in (WorkNodes $v)) { $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastHeld = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'held') { $lastHeld = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastHeld -gt $lastPass) { "$($n.spec.label): $(@($done[$lastHeld].findings) | Select-Object -First 1)" } })
+    $heldAll = @(foreach ($n in (WorkNodes $v)) { $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastHeld = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'held') { $lastHeld = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastHeld -gt $lastPass) { foreach ($f in @($done[$lastHeld].findings)) { "$($n.spec.label) review: $f" } } })
     $reasons = @()
     $openFile = ''
-    if ($open.Count) {
+    if ($open.Count -or $heldAll.Count) {
         $openFile = Join-Path (RevFolder) 'open-findings.md'
-        WriteText $openFile ((@("# Open findings after round $r (the round limit)", '') + @($open | ForEach-Object { "- $_" })) -join "`r`n")
-        $reasons += "$($open.Count) final-review finding(s) still open after $r round(s), listed in $openFile"
-    } elseif ($rec.state -ne 'pass') { $reasons += "the final Codex review did not run ($($rec.reason))" }
-    if ($held.Count) { $reasons += "a risky agent's review left findings ($($held -join '; '))" }
+        WriteText $openFile ((@("# Open findings after round $r", '') + @(if ($open.Count) { '## Final review (the round limit)'; ''; $open | ForEach-Object { "- $_" }; '' }) + @(if ($heldAll.Count) { '## Held by a risky agent''s own review'; ''; $heldAll | ForEach-Object { "- $_" } })) -join "`r`n")
+    }
+    if ($open.Count) { $reasons += "$($open.Count) final-review finding(s) still open after $r round(s), listed in $openFile" }
+    elseif ($rec.state -ne 'pass') { $reasons += "the final Codex review did not run ($($rec.reason))" }
+    if ($held.Count) { $reasons += "a risky agent's review left findings ($($held -join '; ')), listed in $openFile" }
     $unreviewed = @(foreach ($n in (WorkNodes $v)) { if (!$n.spec.review) { continue }; $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastNa = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'unavailable') { $lastNa = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastNa -gt $lastPass) { $n.spec.label } })
     if ($unreviewed.Count) { $reasons += "the Codex review of $($unreviewed -join ', ') did not run" }
     $ownerOn = if ($reasons.Count) { $true } elseif ($null -ne $v.team.ownerReview) { [bool]$v.team.ownerReview } else { $true }
