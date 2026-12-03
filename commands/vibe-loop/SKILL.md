@@ -34,7 +34,7 @@ The graph: built-ins `standard` (builder and tester side by side) and `investiga
 
 Give a node `worktree: true` only in a git repository's root folder where agents would get in each other's way: code that overlaps, or builds and tests run in parallel that interfere. Keep long machine jobs (renders, speech) early and off the critical path.
 
-Proposal: a UTF-8 JSON under the system temp folder with `run: "session"`, `task` (the owner's words), `criteria` (numbered lines read literally by the final review: exact file names and counts), `graph`, `reason`, `size`; optional `title`, `later` (up to 10), `skills` (keys from `-Action Skills`: `"use"` or `"skip: <reason>"`, plus `others`), `lessonsUsed`, `minutesBudget` (with `budgetReason` above the computed one), `ownerReview`, `mode: "review-first"` if the owner wants to see the plan first. Run `-Action Propose -ProposalFile <file> -Revision 0` (later: `-Revision <last shown>`) and heed its warnings.
+Proposal: a UTF-8 JSON under the system temp folder with `run: "session"`, `task` (the owner's words), `criteria` (numbered lines read literally by the final review: exact file names and counts), `graph`, `reason`, `size`; optional `title`, `later` (up to 10), `skills` (keys from `-Action Skills`: `"use"` or `"skip: <reason>"`, plus `others`), `lessonsUsed` (lessons and notes that fit; `L-003:builder` limits one to a kind; always include a trial whose kind is in the team; they go into briefs, 1,500 characters per agent at most), `minutesBudget` (with `budgetReason` above the computed one), `ownerReview`, `mode: "review-first"` if the owner wants to see the plan first. Run `-Action Propose -ProposalFile <file> -Revision 0` (later: `-Revision <last shown>`) and heed its warnings.
 
 `-Action Approve -Revision <shown>` from this chat: at once, or in review-first mode on the owner's go-ahead with `-By owner`. It prints the first `Next` JSON: act on it.
 
@@ -67,6 +67,10 @@ Decide and continue with the reversible, simplest option; log it with `-Action L
 End with a short report: Built; how it was checked; open findings and anything not done; the numbers from `-Action Audit` (its RUN lines: this run against the last comparable one); decisions you made. Report what the records show; an unavailable review is reported as such.
 
 Learning: propose a fact about a host, tool or model with `node {{KIT}}/notes.cjs propose --text "<fact>" --applies "<when>" --evidence "<what>" --project <project>` (exit 2: it is a project lesson for `.vibe-loop/lessons.md`). Nothing proposed steers a run until the owner approves it.
+
+## 7. One improvement per run
+
+The kit's end output compares this run's numbers with earlier comparable runs and names trials kept or switched off and any lesson to retire; tell the owner. Then propose at most one change, only for a problem the records show, or say none. Prefer a check or ban, then a script or procedure in `.vibe-loop/` a lesson points to, then a one-line rule. File it as a proposed row in `.vibe-loop/lessons.md` ending `sign: <number>; kind: <kind or all>`, the number it should lower (elapsedMinutes, agentMinutes, sessions, reviewCalls, rounds, fixRounds, tokensOut). "approve L-nnn": `node {{KIT}}/lessons.cjs approve <project> L-nnn` (three-run trial, one per kind); "retire L-nnn": `... retire <project> L-nnn`.
 
 ## What the owner may type
 

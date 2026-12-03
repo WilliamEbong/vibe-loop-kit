@@ -54,7 +54,10 @@ try {
   assert.doesNotMatch(skill, /Never cut helpers, reviews or nodes/, 'SKILL.md: still forbids a smaller team (backlog 17)');
   assert.match(skill, /Smallest team: one builder/, 'SKILL.md: no smallest-team rule (lean D4)');
   // Lean loop D5: the skill and the shared role text stay short.
-  assert.ok(skill.length <= 10500, `SKILL.md is ${skill.length} characters; keep it near 9,000 (lean D5)`);
+  // About 1,000 characters of that is the one-change-per-run step (D8 c).
+  assert.ok(skill.length <= 11100, `SKILL.md is ${skill.length} characters; keep it near 9,000 (lean D5)`);
+  assert.match(skill, /at most one change, only for a problem the records show/, 'SKILL.md: no one-change step (D8 c)');
+  assert.match(skill, /lessons\.cjs approve/, 'SKILL.md: approval does not start a trial (D8 d)');
   assert.ok(lead.length <= 2500, `roles/lead.md is ${lead.length} characters (lean D5)`);
   assert.doesNotMatch(skill, /-Action Intent -Revision <approved> -Verdict met/, 'SKILL.md: session mode has no separate intent step (lean D1)');
   assert.match(skill, /`later`/, 'SKILL.md: no Later list (backlog 17)');
