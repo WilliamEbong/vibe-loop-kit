@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Numbers a sign may name; lower is better for each.
-const NUMBERS = ['elapsedMinutes', 'agentMinutes', 'sessions', 'reviewCalls', 'rounds', 'fixRounds', 'tokensOut'];
+const NUMBERS = ['elapsedMinutes', 'agentMinutes', 'sessions', 'reviewCalls', 'rounds', 'firstPassMisses', 'fixRounds', 'tokensOut'];
 const TRIAL_RUNS = 3, RETIRE_RUNS = 4, BASELINE_RUNS = 5;
 
 const lessonsFile = project => path.join(project, '.vibe-loop', 'lessons.md');

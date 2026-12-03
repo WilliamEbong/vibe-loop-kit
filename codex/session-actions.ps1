@@ -440,12 +440,24 @@ function FinalReviewAction {
     # Rounds follow gain: rank what is left; another round only for a blocking finding or a high-gain item, and only
     # on the top areas (at most three). Fine areas that did not change are frozen.
     $frozen = @($prevFine | ForEach-Object { AreaOf $_ } | Where-Object { $fa = $_; $fa -and !@($changedFiles | Where-Object { Under $_ $fa }).Count })
+    # Round 1 is the build: "BUILT: no" is a blocking defect even when no finding names it.
+    $k1 = Round1Pass
+    if (!$k1 -and "$($rec.built)" -like 'no*' -and !$rec.findings.Count) { $rec.findings = @("visible: the plan - criterion 1: not built to plan: $($rec.built -replace '^no:?\s*','')"); $rec.state = 'revise' }
     $items = @(GainItems $rec $frozen)
-    $targets = @(if ($rec.state -ne 'unavailable') { TopTargets $items })
-    $again = $targets.Count -and $r -lt $limit
+    $built = ''
+    if (!$k1) {
+        # Still round 1: every blocking finding goes back (a repair pass), never only the top three; improvement waits.
+        $built = if ($rec.findings.Count) { "no: $(@($rec.findings).Count) blocking defect(s)" } elseif ($rec.state -eq 'unavailable') { 'not checked: the final review did not run' } else { 'yes' }
+        if (!$rec.findings.Count -and $rec.state -ne 'unavailable') { $e1 = [ordered]@{kind='round1';pass=$r;text='Round 1 is finished: built to plan, checks pass, no blocking defect.';utc=(NowUtc)}; Emit $e1; $script:history = @($script:history) + @([pscustomobject]$e1); $k1 = $r }
+    }
+    $loopRound = if ($k1) { 1 + $r - $k1 } else { 1 }
+    $repairing = !$k1 -and $rec.findings.Count
+    $targets = @(if ($repairing) { $rec.findings } elseif ($rec.state -ne 'unavailable') { TopTargets $items })
+    $again = $targets.Count -and $(if ($repairing) { $r -lt 1 + (RepairLimit) } else { $loopRound -lt $limit })
+    $unfinished = $repairing -and !$again
     $moved = @(if ($prevRec) { "blocking findings $(@($prevRec.findings).Count) -> $(@($rec.findings).Count)"; "high-gain items $(@(@($prevRec.items) | Where-Object { $_.gain -eq 'high' }).Count) -> $(@($items | Where-Object { $_.gain -eq 'high' }).Count)" })
     $moved += @(@(1..([Math]::Max(1,$r) - 1) | Where-Object { $v.gates["checks/$_"] -eq 'fail' }) | Select-Object -Last 1 | ForEach-Object { "the checks pass again (they failed in round $_)" })
-    $summary = RoundSummary $v $r $items $earlier $moved
+    $summary = RoundSummary $v $r $items $earlier $moved $built
     if ($rec.state -in 'pass','revise') { CopySnapshot @(AllPaths $v.graph) (ReviewedDir 'final-review' $r 1) }
     $ideas = @(foreach ($b in $rec.bans) { $hits = @(); try { $hits = @(BanHits $b.pattern @(AllPaths $v.graph)) } catch { }; [ordered]@{pattern=$b.pattern;message=$b.message;matchedBefore=$(if ($hits.Count) { $hits[0] } else { '' })} })
     WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state=$rec.state;reason=$rec.reason;findings=@($rec.findings);notes=@($rec.notes);items=@($items);fine=@($rec.fine);ratings=$rec.ratings;targets=@($targets);bans=@($ideas);tests=@($rec.tests);process=$rec.process;processes=@($rec.processes)}))
@@ -453,7 +465,7 @@ function FinalReviewAction {
     $open = @()
     if ($again) {
         # Below the round limit the owners of the top areas get only those targets.
-        Emit ([ordered]@{kind='gate';gate='final-review';state='fail';round=$r;findings=@($targets);file="$base.json";text="The final Codex review left $($targets.Count) high-gain item(s) worth another round.";utc=(NowUtc)})
+        Emit ([ordered]@{kind='gate';gate='final-review';state='fail';round=$r;findings=@($targets);file="$base.json";text=$(if ($repairing) { "Round 1 is not finished: $($targets.Count) blocking defect(s) go back for a repair pass." } else { "The final Codex review left $($targets.Count) high-gain item(s) worth another round." });utc=(NowUtc)})
         if ($ideas.Count -and $rec.state -eq 'revise') { ProveBans $ideas @(AllPaths $v.graph) 'final-review' }
         $rec.findings | ForEach-Object { "FINDING: $_" }
         RouteFindings $v $targets 'final-review' @('checks' + @(if ($hasReviewer) { 'reviewer' }))
@@ -473,12 +485,12 @@ function FinalReviewAction {
         $prior = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter 'final-review-r*.json' -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
         if ($prior.Count) { ProveBans $prior @(AllPaths $v.graph) 'final-review' }
     }
-    FinishRun $v $rec $open $items
+    FinishRun $v $rec $open $items $unfinished
     $summary
 }
 # The end of a run after its last final review (D1, D3): no separate intent step. The owner gets the result with any
 # open findings, an unavailable review or held per-agent findings listed; a clean pass with owner review off finishes.
-function FinishRun($v,$rec,$open,$items=@()) {
+function FinishRun($v,$rec,$open,$items=@(),[bool]$unfinished=$false) {
     $r = $v.round
     $checks = @(foreach ($c in @(BoundChecks)) { [ordered]@{id=$c.id;command="$($c.exe) $(@($c.args) -join ' ')";exit=0;file=(Join-Path (RevFolder) "checks\r$r-$($c.id).txt")} })
     $held = @(foreach ($n in (WorkNodes $v)) { $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastHeld = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'held') { $lastHeld = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastHeld -gt $lastPass) { "$($n.spec.label): $(@($done[$lastHeld].findings) | Select-Object -First 1)" } })
@@ -489,13 +501,14 @@ function FinishRun($v,$rec,$open,$items=@()) {
         $openFile = Join-Path (RevFolder) 'open-findings.md'
         WriteText $openFile ((@("# Open findings after round $r", '') + @(if ($open.Count) { '## Final review (the round limit)'; ''; $open | ForEach-Object { "- $_" }; '' }) + @(if ($heldAll.Count) { '## Held by a risky agent''s own review'; ''; $heldAll | ForEach-Object { "- $_" } })) -join "`r`n")
     }
-    if ($open.Count) { $reasons += "$($open.Count) final-review finding(s) still open after $r round(s), listed in $openFile" }
+    if ($unfinished) { $reasons += "Round 1 is not finished: after $($r - 1) repair pass(es) the product is still not built to plan; $($open.Count) blocking defect(s), listed in $openFile" }
+    elseif ($open.Count) { $reasons += "$($open.Count) final-review finding(s) still open after round $(LoopRound $r), listed in $openFile" }
     elseif ($rec.state -ne 'pass') { $reasons += "the final Codex review did not run ($($rec.reason))" }
     if ($held.Count) { $reasons += "a risky agent's review left findings ($($held -join '; ')), listed in $openFile" }
     $unreviewed = @(foreach ($n in (WorkNodes $v)) { if (!$n.spec.review) { continue }; $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastNa = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'unavailable') { $lastNa = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastNa -gt $lastPass) { $n.spec.label } })
     if ($unreviewed.Count) { $reasons += "the Codex review of $($unreviewed -join ', ') did not run" }
     $ownerOn = if ($reasons.Count) { $true } elseif ($null -ne $v.team.ownerReview) { [bool]$v.team.ownerReview } else { $true }
-    $holdText = if ($reasons.Count) { "Held for the owner: $($reasons -join '; ')." } else { '' }
+    $holdText = if ($unfinished) { "$($reasons -join '; '). It is not done; nothing moved on to improvement." } elseif ($reasons.Count) { "Held for the owner: $($reasons -join '; ')." } else { '' }
     $said = if ($reasons.Count) { $holdText } else { 'The final Codex review passed it.' }
     $notes = @(@(SinceApproval | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) + @($rec.notes) | Where-Object { $_ } | Select-Object -Unique)
     $status = if ($reasons.Count) { 'HELD' } else { 'PASS' }
@@ -507,6 +520,6 @@ function FinishRun($v,$rec,$open,$items=@()) {
     if ($reasons.Count) { $end.held = $holdText }
     Emit $end
     Log2 $(if ($reasons.Count) { 'held' } else { 'done' }) "Round ${r}: $said"
-    $perf = WriteMeasurement $v $(if ($open.Count) { 'OPEN' } elseif ($rec.state -ne 'pass') { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
+    $perf = WriteMeasurement $v $(if ($unfinished) { 'UNFINISHED' } elseif ($open.Count) { 'OPEN' } elseif ($rec.state -ne 'pass') { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
     "$status. $said$(if ($ownerOn) { ' Waiting for the owner: tell them the result, the open items and the notes.' } else { ' Finished (owner review is off).' })$(if ($perf) { "`n$perf" })"
 }

@@ -299,7 +299,9 @@ try {
                 if ($say -eq 'intent') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Intent -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($intentWait.revision) -Verdict met" }
                 # Backlog 7: a run stopped at its round limit with a saved fix graph proposes that fix revision next.
                 $lastEnd = @($history | Where-Object { $_.kind -eq 'end' } | Select-Object -Last 1)
-                if ($say -eq 'stopped' -and $lastEnd.Count -and $lastEnd[0].fixGraph -and [IO.File]::Exists((Join-Path $projectPath ".vibe-loop\graphs\$($lastEnd[0].fixGraph).json"))) {
+                # Round 1 not finished within its repair passes: stop and tell the owner; never continue on its own.
+                if ($say -eq 'stopped' -and $lastEnd.Count -and $lastEnd[0].round1Unfinished) { $act.say = "$($lastEnd[0].text) Tell the owner plainly that round 1 is not finished and what is missing; never present it as done.$(if ($lastEnd[0].fixGraph) { " A fix revision on graph '$($lastEnd[0].fixGraph)' is ready if the owner wants it." })" }
+                elseif ($say -eq 'stopped' -and $lastEnd.Count -and $lastEnd[0].fixGraph -and [IO.File]::Exists((Join-Path $projectPath ".vibe-loop\graphs\$($lastEnd[0].fixGraph).json"))) {
                     $act = [ordered]@{do='propose';say="The round limit stopped the run with findings for $(@($lastEnd[0].fixNodes) -join ' and ') only. Propose the fix as the next revision (-Revision $($latest.revision)) with graph '$($lastEnd[0].fixGraph)' (saved: only those agents, under the same node ids, so their sessions take the fix), the same size and skills, and criteria that name each finding in the findings file as fixed. Then approve it.";graph=$lastEnd[0].fixGraph;nodes=@($lastEnd[0].fixNodes);findings=$lastEnd[0].fixFindings}
                 }
                 if ($say -eq 'approve') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Approve -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($latest.revision)" }

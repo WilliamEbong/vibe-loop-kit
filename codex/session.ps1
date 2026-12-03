@@ -375,7 +375,7 @@ function KitCodexChunked([string]$head,[string[]]$chunks,[string]$tail,[string]$
         $part = if ($chunks.Count -gt 1) { "This is part $($i + 1) of $($chunks.Count) of the changes; the other parts are reviewed separately.`n" } else { '' }
         $rec = KitCodex "$head`n$part$($chunks[$i])`n$tail" $(if ($chunks.Count -gt 1) { "$recordBase-part$($i + 1)" } else { $recordBase })
         if ($rec.process) { $all.processes += @($rec.processes | Where-Object { $_ }); if (!@($rec.processes).Count) { $all.processes += $rec.process }; $all.process = $rec.process }
-        $all.findings += @($rec.findings); $all.bans += @($rec.bans); $all.tests += @($rec.tests); $all.notes += @($rec.notes); $all.improve += @($rec.improve); $all.fine += @($rec.fine)
+        $all.findings += @($rec.findings); $all.bans += @($rec.bans); $all.tests += @($rec.tests); $all.notes += @($rec.notes); $all.improve += @($rec.improve); $all.fine += @($rec.fine); if ("$($rec.built)" -like 'no*' -or !$all.built) { $all.built = "$($rec.built)" }
         if ($rec.state -eq 'revise') { $all.state = 'revise'; $all.verdict = 'REVISE' }
         elseif ($rec.state -eq 'unavailable' -and $all.state -ne 'revise') { $all.state = 'unavailable'; $all.reason = $rec.reason }
     }
@@ -431,6 +431,7 @@ function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
     # Gain ratings (rounds follow gain): IMPROVE: <high|medium|low>: <area> - <what>, and FINE: <area> for parts already fine.
     $rec.improve = @($lines | Where-Object { $_ -cmatch '^IMPROVE: (high|medium|low): \S' } | ForEach-Object { $null = $_ -cmatch '^IMPROVE: (high|medium|low): (.+)$'; [ordered]@{gain=$Matches[1];text=(FindingText $Matches[2].Trim() 300)} })
     $rec.fine = @($lines | Where-Object { $_ -cmatch '^FINE: \S' } | ForEach-Object { FindingText ($_ -creplace '^FINE:\s*','') 200 })
+    $rec.built = @($lines | Where-Object { $_ -cmatch '^BUILT: (yes|no)\b' } | Select-Object -First 1 | ForEach-Object { FindingText ($_ -creplace '^BUILT:\s*','') 300 })
     $rec.tests = @($lines | Where-Object { $_ -cmatch '^TEST: \S' } | ForEach-Object { FindingText ($_ -creplace '^TEST:\s*','') 300 })
     $rec.bans = @($lines | Where-Object { $_ -cmatch '^BAN: (.+?) :: (.+)$' } | ForEach-Object { $null = $_ -cmatch '^BAN: (.+?) :: (.+)$'; [ordered]@{pattern=$Matches[1].Trim();message=$Matches[2].Trim()} })
     # REVISE with no FINDING line: ask once more, with a short repair prompt. A second REVISE without a FINDING is a
@@ -466,7 +467,7 @@ $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered accep
 
 # Lean loop (D2): the final review judges the product only. A finding blocks only when it names the criterion or quotes
 # the owner's words it breaks, and points at a file and line or a visible defect; anything else is a note.
-$FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. A blocking defect counts as high gain. Then rate what could still be improved against the owner''s request, one line each, as "IMPROVE: <high|medium|low>: <path or area> - <what and why it matters to the request>"; high only when the owner would clearly notice the gain. List each part that is already fine as "FINE: <path or area>". When nothing left is worth another round, give no high item and say so on a NOTE line. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+$FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. First say on one line whether everything the plan lays out is built and working: "BUILT: yes" or "BUILT: no: <what is missing or broken>"; anything missing is a blocking defect. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. A blocking defect counts as high gain. Then rate what could still be improved against the owner''s request, one line each, as "IMPROVE: <high|medium|low>: <path or area> - <what and why it matters to the request>"; high only when the owner would clearly notice the gain. List each part that is already fine as "FINE: <path or area>". When nothing left is worth another round, give no high item and say so on a NOTE line. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
 # Rounds follow gain (owner, 2026-12-03). Everything left after a final review, highest gain first: a blocking finding
 # is high; an IMPROVE line carries the reviewer's rating; with no ratings at all the notes count as low (fail-safe).
 function AreaOf([string]$t) { if ($t -match '^\s*[`*]*([^\s:`*]+)') { ($Matches[1] -replace '\\','/') -replace '^(\./)+','' } else { '' } }
@@ -485,6 +486,13 @@ function GainItems($rec,[string[]]$frozen=@()) {
     $rank = @{high=0;medium=1;low=2}
     $k = 0; @($items | ForEach-Object { [pscustomobject]@{i=$_;r=$rank[$_.gain];k=($k++)} } | Sort-Object r,k | ForEach-Object { $_.i })
 }
+# Round 1 is the build (owner, 2026-12-03): it ends only when the product is built to plan, the checks pass and the final
+# review finds no blocking defect. Passes that repair it stay round 1 (at most repairPasses, default 2); rounds 2 and 3
+# only improve. The kit records the pass that finished round 1 as a 'round1' event.
+function RepairLimit { $c = SessionCfg; if ($null -ne $c.repairPasses) { [int]$c.repairPasses } else { 2 } }
+function Round1Pass { $e = @(SinceApproval | Where-Object { $_.kind -eq 'round1' } | Select-Object -First 1); if ($e.Count) { [int]$e[0].pass } else { 0 } }
+function LoopRound([int]$pass) { $k = Round1Pass; if ($k) { 1 + $pass - $k } else { 1 } }
+function RoundLabel([int]$pass) { $k = Round1Pass; if ($k -and $pass -gt $k) { "Round $(1 + $pass - $k)" } elseif ($pass -gt 1) { "Round 1, repair pass $($pass - 1)" } else { 'Round 1' } }
 # The next round's targets: the high items in the (at most three) areas with the most to gain.
 function TopTargets($items) {
     $areas = @()
@@ -492,13 +500,14 @@ function TopTargets($items) {
     @($items | Where-Object { $_.gain -eq 'high' -and (AreaOf $_.text) -in $areas } | ForEach-Object { $_.text })
 }
 # The two lists every round ends with, written beside the reviews, logged and returned for printing.
-function RoundSummary($v,[int]$r,$items,[string[]]$prevTargets,[string[]]$moved) {
+function RoundSummary($v,[int]$r,$items,[string[]]$prevTargets,[string[]]$moved,[string]$built='') {
+    $label = RoundLabel $r
     $nowAreas = @($items | Where-Object { $_.gain -eq 'high' } | ForEach-Object { AreaOf $_.text })
     $improved = @(@($prevTargets | Where-Object { $_ -and (AreaOf $_) -notin $nowAreas } | ForEach-Object { "closed: $_" }) + @($moved | Where-Object { $_ }))
-    if (!$improved.Count) { $improved = @(if ($r -eq 1) { 'first round: the change was built and the checks pass' } else { 'nothing measurable' }) }
+    if (!$improved.Count) { $improved = @(if ($r -eq 1) { 'first pass' } else { 'nothing measurable' }) }
     $left = @($items | Select-Object -First 10 | ForEach-Object { "[$($_.gain)$(if ($_.blocking) { ', blocking' })] $($_.text)" })
-    WriteText (Join-Path (RevFolder) "round-$r-summary.md") ((@("# Round $r", '', 'Improved this round:') + @($improved | ForEach-Object { "- $_" }) + @('', 'Could still be improved (highest gain first):') + @(if ($left.Count) { $left | ForEach-Object { "- $_" } } else { '- nothing worth another round' })) -join "`r`n")
-    $line = "Round ${r}: improved: $($improved -join '; '). Could still be improved: $(if ($left.Count) { $left -join '; ' } else { 'nothing worth another round' })."
+    WriteText (Join-Path (RevFolder) "round-$r-summary.md") ((@("# $label", '') + @(if ($built) { "Built to plan: $built"; '' }) + @('Improved this round:') + @($improved | ForEach-Object { "- $_" }) + @('', 'Could still be improved (highest gain first):') + @(if ($left.Count) { $left | ForEach-Object { "- $_" } } else { '- nothing worth another round' })) -join "`r`n")
+    $line = "${label}: $(if ($built) { "built to plan: $built. " })improved: $($improved -join '; '). Could still be improved: $(if ($left.Count) { $left -join '; ' } else { 'nothing worth another round' })."
     Log2 'done' $line
     return $line
 }
@@ -685,9 +694,12 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         if (!$byNode.Contains($owner.spec.id)) { $byNode[$owner.spec.id] = @() }
         $byNode[$owner.spec.id] += $f
     }
-    if (!$SameRound -and $r -ge [int]$cfg.maxRounds) {
-        $why = "The $gate found problems in round $r, and the project's limit is $($cfg.maxRounds) round(s)."
-        $end = [ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;utc=(NowUtc)}
+    $k1 = Round1Pass
+    $unfinished = !$k1 -and $gate -ne 'final-review' -and $r -ge 1 + (RepairLimit)
+    if (!$SameRound -and ($unfinished -or ($k1 -and (LoopRound $r) -ge [int]$cfg.maxRounds) -or (!$k1 -and $r -ge [int]$cfg.maxRounds -and $gate -eq 'final-review'))) {
+        $why = if ($unfinished) { "Round 1 is not finished: the $gate still found problems after $($r - 1) repair pass(es), so the product is not yet built to plan. Missing or failing: $(@($findings | Select-Object -First 5) -join ' | ')" } else { "The $gate found problems in round $(LoopRound $r), and the project's limit is $($cfg.maxRounds) round(s)." }
+        $end = [ordered]@{kind='end';status='STOP';run='session';round=$r;text=$why;round1Unfinished=[bool]$unfinished;utc=(NowUtc)}
+        if ($unfinished) { $null = RoundSummary $v $r @($findings | ForEach-Object { [ordered]@{gain='high';text=$_;blocking=$true} }) @() @() "no: $(@($findings).Count) failure(s) from the $gate" }
         # Backlog 7 (note G-006): findings for one or two agents of a larger graph become a fix revision on a smaller
         # saved graph with only those agents, under the same node ids, so the same sessions take the fix.
         $fixGraph = ''
@@ -723,7 +735,7 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         $batch += [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state='fixing';session=$n.session;hostId=$n.hostId;round=$v.round;text="$gate found $(@($byNode[$id]).Count) problem(s); sent back.";utc=(NowUtc);sent=$false;file=$file;findings=@($byNode[$id])}
     }
     Emit @($batch)
-    if (!$SameRound -and $gate -ne 'final-review') { $null = RoundSummary $v $r @($findings | ForEach-Object { [ordered]@{gain='high';text=$_;blocking=$true} }) @() @() }
+    if (!$SameRound -and $gate -ne 'final-review') { $null = RoundSummary $v $r @($findings | ForEach-Object { [ordered]@{gain='high';text=$_;blocking=$true} }) @() @() $(if (!$k1) { "no: the $gate failed" } else { '' }) }
     if ($SameRound) { Log2 'failed' "Late $gate finding(s) in round ${r}: $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ')."; return "Late finding(s): $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ') in round $r." }
     Log2 'failed' "$gate failed in round ${r}: $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ')."
     return "FAIL. $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ') for round $($v.round)."
@@ -790,7 +802,10 @@ function RunNumbers($v) {
         agentMinutes=$agentMinutes
         sessions=1 + @($v.nodes.Values | Where-Object { $_.session }).Count
         reviewCalls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count
-        rounds=$v.round
+        rounds=(LoopRound $v.round)
+        passes=$v.round
+        round1Done=[bool](Round1Pass)
+        firstPassMisses=$(if (Round1Pass) { (Round1Pass) - 1 } else { $v.round })
         tokens=$tokens
         tokenTranscripts=$read
         minutes=$times
@@ -802,14 +817,14 @@ function WriteMeasurement($v,[string]$outcome) {
     $numbersError = ''
     try { $m = RunNumbers $v } catch {
         $numbersError = "$($_.Exception.Message)"
-        $m = [ordered]@{elapsedMinutes=0;agentMinutes=0;sessions=0;reviewCalls=0;rounds=$v.round;tokens=[ordered]@{input=0;cacheWrite=0;cacheRead=0;output=0};tokenTranscripts=0;minutes=[ordered]@{}}
+        $m = [ordered]@{elapsedMinutes=0;agentMinutes=0;sessions=0;reviewCalls=0;rounds=$v.round;passes=$v.round;round1Done=$false;firstPassMisses=0;tokens=[ordered]@{input=0;cacheWrite=0;cacheRead=0;output=0};tokenTranscripts=0;minutes=[ordered]@{}}
         try { $m.elapsedMinutes = [Math]::Round(([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes,1) } catch { }
     }
     try {
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        $null = AddMeasurement $projectPath ([ordered]@{kind='run';numbersError=$numbersError;at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes);lessons=@(@($v.proposal.lessonsUsed) | Where-Object { $_ } | ForEach-Object { $_.id })})
+        $null = AddMeasurement $projectPath ([ordered]@{kind='run';numbersError=$numbersError;at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;passes=$m.passes;round1Done=$m.round1Done;firstPassMisses=$m.firstPassMisses;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes);lessons=@(@($v.proposal.lessonsUsed) | Where-Object { $_ } | ForEach-Object { $_.id })})
     } catch { return }
     # D8 (b, d, e): the performance record, trial results and any retirement candidate, with no model call.
     try { NodeText (Join-Path $kit 'lessons.cjs') @('settle',$projectPath,$Session,"$($v.revision)") } catch { "Performance record not written: $($_.Exception.Message)" }
