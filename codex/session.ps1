@@ -655,9 +655,9 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         }
         Emit $end
         Log2 'failed' $why
-        WriteMeasurement $v 'STOP'
+        $perf = WriteMeasurement $v 'STOP'
         VibeNotify $kit $dir "stopped/$($v.revision)" 'Vibe Loop: stopped' $why
-        return "STOP. $why"
+        return "STOP. $why$(if ($perf) { "`n$perf" })"
     }
     if (!$SameRound) { $v.round = $r + 1 }
     $batch = @()
@@ -754,8 +754,10 @@ function WriteMeasurement($v,[string]$outcome) {
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes)})
-    } catch { }
+        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes);lessons=@(@($v.proposal.lessonsUsed) | Where-Object { $_ } | ForEach-Object { $_.id })})
+    } catch { return }
+    # D8 (b, d, e): the performance record, trial results and any retirement candidate, with no model call.
+    try { NodeText (Join-Path $kit 'lessons.cjs') @('settle',$projectPath,$Session,"$($v.revision)") } catch { "Performance record not written: $($_.Exception.Message)" }
 }
 
 # --- Approve (session mode) ---------------------------------------------------------------------------------------
@@ -773,6 +775,8 @@ function WriteBriefs($v) {
         $isReviewer = $s.id -eq 'reviewer'
         $others = @(foreach ($o in (WorkNodes $v)) { if ($o.spec.id -ne $s.id) { "$($o.spec.id) ($(if (@($o.spec.paths).Count) { @($o.spec.paths) -join ', ' } else { 'report only' }))" } })
         $followers = @(WorkNodes $v | Where-Object { @($_.spec.after) -contains $s.id }).Count
+        # D8 (a): the lessons and notes the plan chose for this agent's kind; Propose capped them at 1,500 characters.
+        $lessons = @(foreach ($l in @($prop.lessonsUsed)) { if ($l -and (!@($l.kinds).Count -or @($l.kinds) -contains $s.kind)) { "- $($l.id): $($l.text)" } })
         $cmds = @((KitLine 'Register' "-Node $($s.id) -Name $(Q (SessionName $v $s))"))
         if ($isReviewer) { $cmds += (KitLine 'ReviewerVerdict' "-Verdict pass -TextFile '<verdict file>'"); $cmds += (KitLine 'ReviewerVerdict' "-Verdict fail -TextFile '<verdict file>'") }
         else {
@@ -797,6 +801,7 @@ function WriteBriefs($v) {
             $(if (@($s.after).Count) { "Read first: $(@($s.after | ForEach-Object { ReportFile $_ }) -join ', ')" } else { '' }),
             "Report: $(ReportFile $s.id). A few lines: what changed, how you checked it, what is not done.", '',
             '## How you work', '', (RoleText $s.kind), '',
+            $(if ($lessons.Count) { "## Lessons from earlier runs`n`n$($lessons -join "`n")`n" } else { '' }),
             $(if ($isReviewer) { "Verdict file: one 'FINDING: <path>:<line> - criterion <n>: <problem>' per problem, and for a pass at least one 'EVIDENCE: <command> exit 0' line.`n" } else { '' }),
             $(if ($s.review) { "Your part is marked risky ($($s.risk)): run Review before NodeDone, fix what you confirm, and Review once more at most.`n" } else { '' }),
             '## Commands (run exactly as written)', '', '```powershell') + $cmds + @('```')

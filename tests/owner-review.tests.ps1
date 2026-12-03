@@ -150,7 +150,7 @@ class Worker {
     $s2 = $Matches[1]; $sessions += $s2
     $used = (Events $s2 | Where-Object kind -eq 'proposal')[0].lessonsUsed
     if ($used.id -ne $ownerLesson -or $used.store -ne 'project' -or $used.text -notmatch 'phone width') { throw 'lessonsUsed not resolved' }
-    Refused @('-Action','Propose','-ProposalFile',(Proposal @{lessonsUsed=@('L-999')})) 'not an observed or approved lesson'
+    Refused @('-Action','Propose','-ProposalFile',(Proposal @{lessonsUsed=@('L-999')})) 'not an observed, approved or trial lesson'
     Loop @('-Action','Approve','-Session',$s2,'-Revision','1') 0 'checks the result against the request' | Out-Null
     Loop @('-Action','Intent','-Session',$s2,'-Revision','1','-Verdict','met') 0 'waiting for your review' | Out-Null
     if (@(PromptLog | Where-Object { $_ -match '^(reviewer|codex-review\S*) .*gap=True' }).Count -ne 2) { throw 'Earlier gap did not reach the next run' }

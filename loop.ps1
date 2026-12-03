@@ -596,12 +596,21 @@ try {
             if ([IO.File]::Exists($lessonsFile)) { $lessonRows = @([IO.File]::ReadAllLines($lessonsFile,$utf8)) }
             $globalRows = @()
             if (@($p.lessonsUsed | Where-Object { "$_" -like 'G-*' }).Count) { $globalRows = @((NodeText (Join-Path $PSScriptRoot 'notes.cjs') @('read')) -split '\r?\n') }
-            foreach ($id in @($p.lessonsUsed | Select-Object -Unique)) {
-                if ($id -isnot [string] -or $id -cnotmatch '^[LG]-\d{3,}$') { throw "lessonsUsed has an invalid ID: $id" }
+            # D8: "L-003" reaches every agent (or the row's own kind:), "L-003:builder,tester" only those kinds.
+            foreach ($item in @($p.lessonsUsed | Select-Object -Unique)) {
+                if ($item -isnot [string] -or $item -cnotmatch '^([LG]-\d{3,})(?::([a-z][\w-]*(?:,[a-z][\w-]*)*))?$') { throw "lessonsUsed has an invalid ID: $item" }
+                $id = $Matches[1]; $kinds = @(if ($Matches[2]) { $Matches[2] -split ',' })
                 $rows = if ($id -like 'L-*') { $lessonRows } else { $globalRows }
-                $row = $rows | Where-Object { $_ -match "^\|\s*$id\s*\|\s*(observed|approved)\s*\|" } | Select-Object -First 1
-                if (!$row) { throw "lessonsUsed names $id, which is not an observed or approved lesson or note." }
-                $lessonsUsed += [ordered]@{id=$id;store=$(if ($id -like 'L-*') { 'project' } else { 'global' });text=(LessonText (($row -split '\|')[4].Trim()) '(not shown: the stored text looks sensitive)')}
+                $row = $rows | Where-Object { $_ -match "^\|\s*$id\s*\|\s*(observed|approved|trial)\s*\|" } | Select-Object -First 1
+                if (!$row) { throw "lessonsUsed names $id, which is not an observed, approved or trial lesson or note." }
+                $cells = $row -split '\|'
+                if (!$kinds.Count -and $cells.Count -gt 6 -and $cells[6] -match '\bkind:\s*([a-z][\w-]*)' -and $Matches[1] -ne 'all') { $kinds = @($Matches[1]) }
+                $lessonsUsed += [ordered]@{id=$id;store=$(if ($id -like 'L-*') { 'project' } else { 'global' });text=(LessonText $cells[4].Trim() '(not shown: the stored text looks sensitive)' 300);kinds=$kinds}
+            }
+            # A hard cap on what any one agent's brief receives.
+            foreach ($kind in @(@($lessonsUsed | ForEach-Object { $_.kinds }) + '(all)' | Select-Object -Unique)) {
+                $chars = (@($lessonsUsed | Where-Object { !$_.kinds.Count -or $_.kinds -contains $kind } | ForEach-Object { $_.text.Length + 10 }) + 0 | Measure-Object -Sum).Sum
+                if ($chars -gt 1500) { throw "lessonsUsed gives $kind agents $chars characters of lessons; the cap is 1500. Choose fewer." }
             }
         }
         if ($runSession) {

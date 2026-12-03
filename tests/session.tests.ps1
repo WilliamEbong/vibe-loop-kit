@@ -108,6 +108,9 @@ class FakeCodex {
     [IO.File]::AppendAllText("$p1\.vibe-loop\graphs\cart-with-theme.json"," ")
     $r = Loop $p1 @('-Action','Approve','-Session',$s1,'-Revision','1')
     Check ($r.out -match 'Graph changed') 'Approve refuses a graph that changed after Propose'
+    # D8 (a): a lesson chosen for one kind reaches only that kind's brief.
+    [IO.File]::WriteAllText("$p1\.vibe-loop\lessons.md","| ID | State | Applies when | Observation and next check | Evidence | Revisit when |`n|---|---|---|---|---|---|`n| L-001 | approved | Cart work | Run the cart suite before NodeDone. | Run 1 | sign: rounds; kind: builder |`n")
+    $withLesson = (Get-Content -Raw $proposal | ConvertFrom-Json); $withLesson | Add-Member lessonsUsed @('L-001:builder'); [IO.File]::WriteAllText($proposal,($withLesson | ConvertTo-Json -Depth 4))
     $r = Loop $p1 @('-Action','Propose','-Session',$s1,'-Revision','1','-ProposalFile',$proposal)
     $r = Agent $p1 $s1 'claude-orch' 'local_orch' @('-Action','Approve','-Revision','2')
     $first = Json $r.out
@@ -120,8 +123,9 @@ class FakeCodex {
     Check ($brief -match '## How you work' -and $brief.Contains($customFirst)) 'A custom kind''s brief carries the lead and custom role text'
     $bbrief = [IO.File]::ReadAllText("$p1\.vibe-loop\sessions\$s1\r2\briefs\builder.md")
     Check ($bbrief -match "wait for the kit's go message \(when designer is done\)") 'A node that must wait is told so in its brief'
+    Check ($bbrief -match '- L-001: Run the cart suite before NodeDone\.' -and $brief -notmatch 'L-001') 'A lesson chosen for the builder reaches only the builder brief (D8 a)'
     # Lean loop D5: a brief stays near 4,000 characters beside the owner's task and criteria.
-    $fixedPart = $bbrief.Length - 'Fix the cart and add a theme'.Length - '1. total() of an empty cart is 0. 2. applyDiscount works. Prove with the suite.'.Length
+    $fixedPart = $bbrief.Length - '## Lessons from earlier runs - L-001: Run the cart suite before NodeDone.'.Length - 'Fix the cart and add a theme'.Length - '1. total() of an empty cart is 0. 2. applyDiscount works. Prove with the suite.'.Length
     Write-Output "     builder brief: $($bbrief.Length) characters, $fixedPart without the task and criteria"
     Check ($fixedPart -le 4500) 'A brief is short (lean D5)'
     $n = Next $p1 $s1

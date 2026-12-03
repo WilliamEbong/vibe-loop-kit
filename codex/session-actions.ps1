@@ -479,6 +479,6 @@ function FinishRun($v,$rec,$open) {
     if ($reasons.Count) { $end.held = $holdText }
     Emit $end
     Log2 $(if ($reasons.Count) { 'held' } else { 'done' }) "Round ${r}: $said"
-    WriteMeasurement $v $(if ($open.Count) { 'OPEN' } elseif ($rec.state -ne 'pass') { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
-    "$status. $said$(if ($ownerOn) { ' Waiting for the owner: tell them the result, the open items and the notes.' } else { ' Finished (owner review is off).' })"
+    $perf = WriteMeasurement $v $(if ($open.Count) { 'OPEN' } elseif ($rec.state -ne 'pass') { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
+    "$status. $said$(if ($ownerOn) { ' Waiting for the owner: tell them the result, the open items and the notes.' } else { ' Finished (owner review is off).' })$(if ($perf) { "`n$perf" })"
 }
