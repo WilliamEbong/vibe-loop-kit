@@ -15,35 +15,28 @@ Vibe Loop runs in one of two modes, and the chat tells you which one in its firs
 - asks the kit for a Codex review of its own changes, fixes what it confirms in the same session, and asks again (the whole-job reviewer is the exception: its work is covered by the final Codex review);
 - writes a short report and tells the kit it is done. The kit refuses "done" until the review, the helpers and the report are all on record.
 
-The kit decides what happens next. After each step the orchestrator asks it (`loop.ps1 -Action Next`), and it answers with the exact actions: open this agent with this brief, send these findings to that agent's existing session, run the checks, open the reviewer, run the final review, do the intent check, wait for you. The kit runs your checks and every Codex review itself and keeps the evidence, so a step counts as done only when the record shows it.
+The kit decides what happens next. After each step the orchestrator asks it (`loop.ps1 -Action Next`), and it answers with the exact actions: open this agent with this brief, send these findings to that agent's existing session, run the checks, run the final review, wait for you. The kit runs your checks and every Codex review itself and keeps the evidence, so a step counts as done only when the record shows it.
 
 **Background mode** is the fallback for hosts that cannot open sessions, such as a terminal or Codex. The kit's script (`loop.ps1`, which drives `codex\run.ps1`) runs each role as a one-shot call that gets the text of the files in its scope, has no tools and returns proposed edits; the script applies the edits, runs your checks and calls Codex. In Claude Code Opus carries the builder, tester and reviewer and Sonnet the investigator and specialist; Codex uses its CLI's default model throughout. These calls are not sessions, and the window, Status and the plan say so. Only the two built-in graphs run in background mode, and there an investigate-first run can also call one read-only specialist (`maxSpecialistCalls` in `checks.json`, 0 or 1).
 
 ## Team shape
 
-Every plan runs as a full team: each agent has its own helpers and its own Codex review, followed by the checks, the reviewer, the final Codex review, the orchestrator's intent check and your review (on by default).
+The team is as small as the job allows: one builder, unless the work has clearly separate parts that can run at the same time. Agents that do not need each other's output start together. Criteria come only from your sentences; anything else goes on the plan's Later list.
 
-The plan states a size, and each agent's helpers start from that size:
+After the agents finish, the kit runs your checks and bans, then one final Codex review of the product. That review judges the result against the criteria and your request, and a finding blocks only when it names the criterion or quotes your words it breaks and points at a file and line or a visible defect; anything else (procedure, style, who did what) is a note. After a failed final review only the agents that own the files fix them, and the next review only verifies those findings and the lines that changed. If it still fails at the round limit (2 by default, `maxRounds`), the run comes to you with the open findings listed.
 
-| Size | When | Helpers (builder and other makers / tester / reviewer) | Fix rounds |
-|---|---|---|---|
-| small | one file or one mechanical change | 0 / 0 / 0 | 1 |
-| medium | a few files or steps | 1 / 1 / 0 | 1 |
-| large | many files or artifacts | 2 / 2 / 1 | 2 |
-| research | evidence retrieval or many sources | 2 / 1 / 2 | 2 |
-
-An agent of a kind the job added (a visual designer, say) uses the builder column, and an investigator does too. Every agent's review is on. The orchestrator may raise any number, but a plan that gives an agent fewer helpers than its size row, or turns a review off, is refused unless it carries your own words asking for that. A reason from the orchestrator is not enough.
+An agent gets its own Codex review only when the plan marks its node as risky (`review: true` with `risk: "<why>"`). A separate reviewer session runs only when you ask for one. There is no separate intent step in session mode: the final review's prompt asks whether the product meets your request.
 
 | Setting | Range | What it does |
 |---|---|---|
-| `helpers` (per agent) | 0 to 5 | Sonnet helpers the agent is expected to use |
-| `review` (per agent) | true or false | The agent's own Codex review (off only on your request) |
-| `fixRounds` | 0 to 2 | Extra reviews an agent gets for its own fixes within one round |
+| `helpers` (per agent) | 0 to 5 | Sonnet helpers the agent may use; none are required |
+| `review` + `risk` (per agent) | true + one line | The agent's own Codex review, for a risky node only |
+| `maxRounds` (checks.json) | whole number | Final-review rounds before the run comes to you (default 2) |
 | `ownerReview` | true or false | Whether a passing run waits for your review (default true) |
 
 ## Choosing a graph
 
-A graph is the set of agents for a job, what each one does, which files each one owns, and which agent waits for which. The fixed steps after them (checks, reviewer, final review, intent check, your review) are added by the kit to every graph.
+A graph is the set of agents for a job, what each one does, which files each one owns, and which agent waits for which. The fixed steps after them (checks, final review, your review) are added by the kit to every graph.
 
 The orchestrator first lists the agents the job needs, including any you named, then looks for a graph that has all of them:
 
@@ -53,7 +46,7 @@ The orchestrator first lists the agents the job needs, including any you named, 
 
 The orchestrator never folds an agent you asked for into another one. Two agents never own the same files, and up to eight agents fit in one graph.
 
-The plan also says which of your installed skills the run uses, such as ponytail, Spec Kit or graphify in one owner's setup, and why any is skipped; each agent's report says which skills it used.
+The plan may name which of your installed skills the agents should use.
 
 ## Aiming higher
 
@@ -125,19 +118,14 @@ Ask the chat for "the Vibe Loop status" at any time. `loop.ps1 -Action Status` g
 
 ## Checking a run
 
-Say "Audit this run." and the chat runs `loop.ps1 -Action Audit`. It prints one line for each thing Vibe Loop promises, as MET or NOT MET, with the evidence from the records or what is missing:
+Say "Audit this run." and the chat runs `loop.ps1 -Action Audit`. It prints, from the records:
 
-- every agent had its own session, and the session ran Opus;
-- every agent used its helpers (counted from the session's own record where the kit can find it, otherwise from what the agent reported, and labelled that way), or recorded why it needed none;
-- every agent had a kit-run Codex review, and a finding that went back was fixed in the same session;
-- the team was not made smaller, or you asked for that in your own words;
-- a custom graph is saved in the project;
-- the checks, the reviewer and the final review ran in that order, and a failure went back for fixing;
-- the intent check and your review were recorded;
-- what the run learned was filed, and the plan and the session log exist;
-- every agent that went quiet was reminded and, if it stayed quiet, reported.
+- whether every agent had its own session on Opus;
+- whether the checks and the final Codex review passed, any open findings (OPEN lines) and the review's notes;
+- your review state, and any agent that went quiet;
+- where each agent's time went (TIME), the time budget (BUDGET), and this run's numbers next to the last comparable run's (RUN): elapsed minutes, agent minutes, sessions, review calls, rounds and tokens read from the Claude Code transcripts.
 
-A step skipped without a recorded reason counts as NOT MET.
+
 
 ## The window
 

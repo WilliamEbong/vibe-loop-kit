@@ -7,6 +7,25 @@ it is recorded there as A24. Events still carry `kind`; the viewer ignores kinds
 Paths below: `<kit>` is the installed kit folder, `<project>` the project, `<S>` the 32-hex graph session id,
 `<live>` = `%TEMP%\vibe-graph-<S>`, `<sf>` = `<project>\.vibe-loop\sessions\<S>`.
 
+## 0. Lean loop amendments (2026-12-03, `specs/lean-loop/spec.md`)
+
+These override the sections below where they differ.
+- Graph: node `review` defaults to false and is honoured only with `risk` (one line) in a project graph; built-in and
+  catalog graphs carry no per-agent review and no reviewer. A reviewer session exists only for a project graph with a
+  `reviewer` object. `reviewer: false` is no longer needed. `gates` is `checks, final-review, owner` (plus `reviewer`).
+- Propose: `skills` is optional; no teamCut refusal in session mode; a warning when numbered criteria exceed the
+  owner's sentences by more than two.
+- NodeDone needs a non-empty report only (no SKILLS, CHECK or helper-record checks).
+- Final review: prompt holds the intent question; protocol `$FinalProtocol`; findings without a criterion or quoted
+  task words, or without a `path:line` / `visible:` place, become notes. Round k>1 after a failed final review diffs
+  against that review's snapshot and verifies only its findings. At `maxRounds` the findings are written to
+  `<sf>\r<n>\open-findings.md` and the run goes to the owner (`owner` waiting with `openFindings`, then `end` HELD).
+  A pass emits `owner` waiting (or `end` PASS with ownerReview off). No `intent` event in session mode.
+- Begin requires `-Display none|image|live`, stored as `display` in `<live>\session.json`; only `live` starts the viewer;
+  `image` writes `<sf>\graph.svg` at Propose and prints `Graph picture: <path>`.
+- Measurement record adds `agentMinutes`, `sessions`, `reviewCalls`, `tokens {input, cacheWrite, cacheRead, output}`,
+  `tokenTranscripts`; Audit prints NOTE, OPEN, TIME, BUDGET and two RUN lines.
+
 ## 1. Two run modes (D1)
 
 - **Session mode** (`"run":"session"` in the proposal). The orchestrator chat opens every agent node as a real
