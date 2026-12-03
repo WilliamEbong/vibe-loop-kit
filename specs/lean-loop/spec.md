@@ -16,6 +16,11 @@ second session's.
 5. Measurement (D7): elapsed and agent minutes, sessions, review calls, rounds, tokens from transcripts; the audit
    compares with the last comparable run.
 
+6. Gain-ranked rounds (owner, 2026-12-03): the final review rates what is left high, medium or low and names what is
+   fine; another round (limit 3) only for a blocking finding or a high-gain item, on the top three areas, fine areas
+   frozen; every round ends with "improved this round" and "could still be improved"; the performance record names the
+   number furthest behind, where the run's one proposal aims.
+
 ## Done when
 
 The touched suites pass, `build-docs/lean/RESULT-lean-run.md` records sizes before and after and what only a real run

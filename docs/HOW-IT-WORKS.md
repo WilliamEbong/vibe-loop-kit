@@ -23,7 +23,9 @@ The kit decides what happens next. After each step the orchestrator asks it (`lo
 
 The team is as small as the job allows: one builder, unless the work has clearly separate parts that can run at the same time. Agents that do not need each other's output start together. Criteria come only from your sentences; anything else goes on the plan's Later list.
 
-After the agents finish, the kit runs your checks and bans, then one final Codex review of the product. That review judges the result against the criteria and your request, and a finding blocks only when it names the criterion or quotes your words it breaks and points at a file and line or a visible defect; anything else (procedure, style, who did what) is a note. After a failed final review only the agents that own the files fix them, and the next review only verifies those findings and the lines that changed. If it still fails at the round limit (2 by default, `maxRounds`), the run comes to you with the open findings listed.
+After the agents finish, the kit runs your checks and bans, then one final Codex review of the product. That review judges the result against the criteria and your request, and a finding blocks only when it names the criterion or quotes your words it breaks and points at a file and line or a visible defect; anything else (procedure, style, who did what) is a note. After a failed final review only the agents that own the files fix them, and the next review only verifies those findings and the lines that changed. If it still fails at the round limit (3 by default, `maxRounds`), the run comes to you with the open findings listed.
+
+Rounds follow gain. The final review also rates what could still be improved as high, medium or low gain against your request, and names the parts that are already fine. Another round starts only for a blocking finding or a high-gain item; it gets only the top three areas, goes only to the agents that own them, and leaves the fine parts alone. With only medium or low items left the run ends and lists them for you. Every round ends with two lists, printed and kept in the session log: what improved this round, and what could still be improved, highest gain first. At the end of a run the performance record also names the number furthest behind earlier runs, and the one improvement the orchestrator may propose aims there, or is skipped when nothing is behind.
 
 An agent gets its own Codex review only when the plan marks its node as risky (`review: true` with `risk: "<why>"`). A separate reviewer session runs only when you ask for one. There is no separate intent step in session mode: the final review's prompt asks whether the product meets your request.
 
@@ -31,7 +33,7 @@ An agent gets its own Codex review only when the plan marks its node as risky (`
 |---|---|---|
 | `helpers` (per agent) | 0 to 5 | Sonnet helpers the agent may use; none are required |
 | `review` + `risk` (per agent) | true + one line | The agent's own Codex review, for a risky node only |
-| `maxRounds` (checks.json) | whole number | Final-review rounds before the run comes to you (default 2) |
+| `maxRounds` (checks.json) | whole number | Final-review rounds before the run comes to you (default 3) |
 | `ownerReview` | true or false | Whether a passing run waits for your review (default true) |
 
 ## Choosing a graph

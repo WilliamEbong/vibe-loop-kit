@@ -56,7 +56,7 @@ When nothing is left but waits or actions you already reported, start `-Action W
 
 ## 5. The owner's review
 
-The kit's one final Codex review judges the product; only findings that cite a criterion or the owner's words and a place block. The owning agents fix, the next review only verifies, and at the round limit the run comes to the owner with the findings open. On `wait-owner`, tell the owner plainly what was built, how it was checked, and the open findings, held items and notes (`-Action Audit`), and ask them to accept or say what is wrong. Never call a held run passed.
+The kit's one final Codex review judges the product; only findings that cite a criterion or the owner's words and a place block. It ranks what is left by gain; a round (max 3) runs only for a blocking or high-gain item, on the top three areas; at the limit open findings go to the owner. Each round ends listing what improved and what could still improve. On `wait-owner`, tell the owner plainly what was built, how it was checked, and the open findings, held items and notes (`-Action Audit`), and ask them to accept or say what is wrong. Never call a held run passed.
 
 On acceptance run `-Action Accept -Revision <approved>`. On a complaint, put the owner's exact words in a temp file, run `-Action SendBack -Revision <approved> -FeedbackFile <file>`, and propose the fix with `ownerFix`: `lesson` (the owner's words, one sentence), `category`, and `check` (`{id, exe, args}`) or `noCheckReason`. Never pass `-By orchestrator` to Accept or SendBack.
 
@@ -64,13 +64,13 @@ On acceptance run `-Action Accept -Revision <approved>`. On a complaint, put the
 
 Decide and continue with the reversible, simplest option; log it with `-Action Log -Kind decision -Text "<what, why, how to undo>"` (also `failed`, `blocker`, `held`). Stop early only for a missing secret, account or payment; an irreversible or outward-facing action; ambiguity where a wrong guess wastes most of the work; being stuck after three approaches; the kit's limits. Then finish what you can, write `-Action Handoff -TextFile <file>`, and ask once with recommendations.
 
-End with a short report: Built; how it was checked; open findings and anything not done; the numbers from `-Action Audit` (its RUN lines: this run against the last comparable one); decisions you made. Report what the records show; an unavailable review is reported as such.
+End with a short report: Built; how it was checked; each round's two lists (audit ROUND); open findings and anything not done; the numbers from `-Action Audit` (its RUN lines: this run against the last comparable one); decisions you made. Report what the records show; an unavailable review is reported as such.
 
 Learning: propose a fact about a host, tool or model with `node {{KIT}}/notes.cjs propose --text "<fact>" --applies "<when>" --evidence "<what>" --project <project>` (exit 2: it is a project lesson for `.vibe-loop/lessons.md`). Nothing proposed steers a run until the owner approves it.
 
 ## 7. One improvement per run
 
-The kit's end output compares this run's numbers with earlier comparable runs and names trials kept or switched off and any lesson to retire; tell the owner. Then propose at most one change, only for a problem the records show, or say none. Prefer a check or ban, then a script or procedure in `.vibe-loop/` a lesson points to, then a one-line rule. File it as a proposed row in `.vibe-loop/lessons.md` ending `sign: <number>; kind: <kind or all>`, the number it should lower (elapsedMinutes, agentMinutes, sessions, reviewCalls, rounds, fixRounds, tokensOut). "approve L-nnn": `node {{KIT}}/lessons.cjs approve <project> L-nnn` (three-run trial, one per kind); "retire L-nnn": `... retire <project> L-nnn`.
+The kit's end output compares this run's numbers with earlier comparable runs and names trials kept or switched off and any lesson to retire; tell the owner. Then propose at most one change, aimed at the number the record marks furthest behind, or none if none is. Prefer a check or ban, then a script or procedure in `.vibe-loop/` a lesson points to, then a one-line rule. File it as a proposed row in `.vibe-loop/lessons.md` ending `sign: <number>; kind: <kind or all>`, the number it should lower (elapsedMinutes, agentMinutes, sessions, reviewCalls, rounds, fixRounds, tokensOut). "approve L-nnn": `node {{KIT}}/lessons.cjs approve <project> L-nnn` (three-run trial, one per kind); "retire L-nnn": `... retire <project> L-nnn`.
 
 ## What the owner may type
 
