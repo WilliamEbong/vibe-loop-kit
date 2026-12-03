@@ -77,7 +77,7 @@ PLAN -> (BUILD || TEST) -> CHECK -> REVIEW -> PASS -> LESSON -> report
 
 ## Lessons
 
-`.vibe-loop/lessons.md` is a Markdown table: `ID | State | Applies when | Observation and next check | Evidence | Revisit when`.
+`.vibe-loop/lessons.md` is a Markdown table: `ID | State | Applies when | Observation and next check | Evidence | Revisit when`. States: proposed, observed, approved, trial, waiting, off, retired. A row whose last column holds `sign: <number>; kind: <kind>` is a measured change: `lessons.cjs` runs its three-run trial and switches it off when the number does not fall (D8).
 
 - At most one new row per run, state `observed`, appended only after a PASS in which a real failure was found and then fixed. Evidence names the check id and what failed.
 - Never append secrets, file contents or anything unrelated to the project.
