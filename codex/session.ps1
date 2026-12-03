@@ -370,12 +370,12 @@ function DiffChunks([string[]]$rels,[int]$max=150000,[string]$base=(BaselineDir)
 }
 # One Codex review per chunk; every chunk must pass. The record keeps every chunk's process evidence.
 function KitCodexChunked([string]$head,[string[]]$chunks,[string]$tail,[string]$recordBase) {
-    $all = [ordered]@{state='pass';reason='';verdict='PASS';findings=@();bans=@();tests=@();notes=@();process=$null;processes=@()}
+    $all = [ordered]@{state='pass';reason='';verdict='PASS';findings=@();bans=@();tests=@();notes=@();improve=@();fine=@();process=$null;processes=@()}
     for ($i = 0; $i -lt $chunks.Count; $i++) {
         $part = if ($chunks.Count -gt 1) { "This is part $($i + 1) of $($chunks.Count) of the changes; the other parts are reviewed separately.`n" } else { '' }
         $rec = KitCodex "$head`n$part$($chunks[$i])`n$tail" $(if ($chunks.Count -gt 1) { "$recordBase-part$($i + 1)" } else { $recordBase })
         if ($rec.process) { $all.processes += @($rec.processes | Where-Object { $_ }); if (!@($rec.processes).Count) { $all.processes += $rec.process }; $all.process = $rec.process }
-        $all.findings += @($rec.findings); $all.bans += @($rec.bans); $all.tests += @($rec.tests); $all.notes += @($rec.notes)
+        $all.findings += @($rec.findings); $all.bans += @($rec.bans); $all.tests += @($rec.tests); $all.notes += @($rec.notes); $all.improve += @($rec.improve); $all.fine += @($rec.fine)
         if ($rec.state -eq 'revise') { $all.state = 'revise'; $all.verdict = 'REVISE' }
         elseif ($rec.state -eq 'unavailable' -and $all.state -ne 'revise') { $all.state = 'unavailable'; $all.reason = $rec.reason }
     }
@@ -410,7 +410,7 @@ function RunProcess([string]$exe,[string[]]$argv,[string]$stdin,[int]$seconds,[s
     return [ordered]@{exe=$exe;args=@($argv);pid=$p.Id;startUtc=$start;endUtc=(NowUtc);exit=$(if ($timedOut) { $null } else { $p.ExitCode });timedOut=$timedOut;stdout=$so.Result;stderr=$se.Result}
 }
 function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
-    $rec = [ordered]@{state='unavailable';reason='';verdict='';findings=@();bans=@();tests=@();notes=@();process=$null}
+    $rec = [ordered]@{state='unavailable';reason='';verdict='';findings=@();bans=@();tests=@();notes=@();improve=@();fine=@();process=$null}
     if ($env:VIBE_LOOP_CODEX_REVIEW -eq 'off') { $rec.reason = 'turned off by VIBE_LOOP_CODEX_REVIEW=off'; return $rec }
     $cli = FindCodexCli
     if (!$cli) { $rec.reason = 'codex CLI not found'; return $rec }
@@ -428,6 +428,9 @@ function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
     $rec.verdict = $Matches[1]
     $rec.findings = @($lines | Where-Object { $_ -cmatch '^(FINDING|CLAIM): \S' } | ForEach-Object { FindingText ($_ -creplace '^FINDING:\s*','') 400 })
     $rec.notes = @($lines | Where-Object { $_ -cmatch '^NOTE: \S' } | ForEach-Object { FindingText ($_ -creplace '^NOTE:\s*','') 300 })
+    # Gain ratings (rounds follow gain): IMPROVE: <high|medium|low>: <area> - <what>, and FINE: <area> for parts already fine.
+    $rec.improve = @($lines | Where-Object { $_ -cmatch '^IMPROVE: (high|medium|low): \S' } | ForEach-Object { $null = $_ -cmatch '^IMPROVE: (high|medium|low): (.+)$'; [ordered]@{gain=$Matches[1];text=(FindingText $Matches[2].Trim() 300)} })
+    $rec.fine = @($lines | Where-Object { $_ -cmatch '^FINE: \S' } | ForEach-Object { FindingText ($_ -creplace '^FINE:\s*','') 200 })
     $rec.tests = @($lines | Where-Object { $_ -cmatch '^TEST: \S' } | ForEach-Object { FindingText ($_ -creplace '^TEST:\s*','') 300 })
     $rec.bans = @($lines | Where-Object { $_ -cmatch '^BAN: (.+?) :: (.+)$' } | ForEach-Object { $null = $_ -cmatch '^BAN: (.+?) :: (.+)$'; [ordered]@{pattern=$Matches[1].Trim();message=$Matches[2].Trim()} })
     # REVISE with no FINDING line: ask once more, with a short repair prompt. A second REVISE without a FINDING is a
@@ -463,7 +466,42 @@ $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered accep
 
 # Lean loop (D2): the final review judges the product only. A finding blocks only when it names the criterion or quotes
 # the owner's words it breaks, and points at a file and line or a visible defect; anything else is a note.
-$FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+$FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. A blocking defect counts as high gain. Then rate what could still be improved against the owner''s request, one line each, as "IMPROVE: <high|medium|low>: <path or area> - <what and why it matters to the request>"; high only when the owner would clearly notice the gain. List each part that is already fine as "FINE: <path or area>". When nothing left is worth another round, give no high item and say so on a NOTE line. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+# Rounds follow gain (owner, 2026-12-03). Everything left after a final review, highest gain first: a blocking finding
+# is high; an IMPROVE line carries the reviewer's rating; with no ratings at all the notes count as low (fail-safe).
+function AreaOf([string]$t) { if ($t -match '^\s*[`*]*([^\s:`*]+)') { ($Matches[1] -replace '\\','/') -replace '^(\./)+','' } else { '' } }
+function GainItems($rec,[string[]]$frozen=@()) {
+    $items = @(foreach ($f in @($rec.findings)) { [ordered]@{gain='high';text=$f;blocking=$true} })
+    foreach ($i in @($rec.improve)) {
+        # An area the last review called fine and that did not change stays frozen: its suggestions are notes.
+        $ia = AreaOf $i.text
+        if (@($frozen | Where-Object { Under $ia $_ }).Count) { $rec.notes += "Not reworked (an area already called fine): $($i.text)"; continue }
+        $items += [ordered]@{gain=$i.gain;text=$i.text;blocking=$false}
+    }
+    if (!@($rec.improve).Count -and !@($rec.fine).Count) {
+        $rec.ratings = 'none given: blocking findings count as high, the notes as low'
+        $items += @(foreach ($nt in @($rec.notes)) { [ordered]@{gain='low';text=$nt;blocking=$false} })
+    } else { $rec.ratings = 'given' }
+    $rank = @{high=0;medium=1;low=2}
+    $k = 0; @($items | ForEach-Object { [pscustomobject]@{i=$_;r=$rank[$_.gain];k=($k++)} } | Sort-Object r,k | ForEach-Object { $_.i })
+}
+# The next round's targets: the high items in the (at most three) areas with the most to gain.
+function TopTargets($items) {
+    $areas = @()
+    foreach ($i in @($items | Where-Object { $_.gain -eq 'high' })) { $a = AreaOf $i.text; if ($a -notin $areas -and $areas.Count -lt 3) { $areas += $a } }
+    @($items | Where-Object { $_.gain -eq 'high' -and (AreaOf $_.text) -in $areas } | ForEach-Object { $_.text })
+}
+# The two lists every round ends with, written beside the reviews, logged and returned for printing.
+function RoundSummary($v,[int]$r,$items,[string[]]$prevTargets,[string[]]$moved) {
+    $nowAreas = @($items | Where-Object { $_.gain -eq 'high' } | ForEach-Object { AreaOf $_.text })
+    $improved = @(@($prevTargets | Where-Object { $_ -and (AreaOf $_) -notin $nowAreas } | ForEach-Object { "closed: $_" }) + @($moved | Where-Object { $_ }))
+    if (!$improved.Count) { $improved = @(if ($r -eq 1) { 'first round: the change was built and the checks pass' } else { 'nothing measurable' }) }
+    $left = @($items | Select-Object -First 10 | ForEach-Object { "[$($_.gain)$(if ($_.blocking) { ', blocking' })] $($_.text)" })
+    WriteText (Join-Path (RevFolder) "round-$r-summary.md") ((@("# Round $r", '', 'Improved this round:') + @($improved | ForEach-Object { "- $_" }) + @('', 'Could still be improved (highest gain first):') + @(if ($left.Count) { $left | ForEach-Object { "- $_" } } else { '- nothing worth another round' })) -join "`r`n")
+    $line = "Round ${r}: improved: $($improved -join '; '). Could still be improved: $(if ($left.Count) { $left -join '; ' } else { 'nothing worth another round' })."
+    Log2 'done' $line
+    return $line
+}
 # Fail-safe (review fix 2): when Codex says REVISE but no finding follows the format, the format is what failed, not
 # the product. Every FINDING then blocks for that review, and the record says so; a defect is never dropped as a note.
 function FindingsFormatOk($rec,[string]$task) {
@@ -685,6 +723,7 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
         $batch += [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state='fixing';session=$n.session;hostId=$n.hostId;round=$v.round;text="$gate found $(@($byNode[$id]).Count) problem(s); sent back.";utc=(NowUtc);sent=$false;file=$file;findings=@($byNode[$id])}
     }
     Emit @($batch)
+    if (!$SameRound -and $gate -ne 'final-review') { $null = RoundSummary $v $r @($findings | ForEach-Object { [ordered]@{gain='high';text=$_;blocking=$true} }) @() @() }
     if ($SameRound) { Log2 'failed' "Late $gate finding(s) in round ${r}: $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ')."; return "Late finding(s): $(@($findings).Count) sent to $(@($byNode.Keys) -join ', ') in round $r." }
     Log2 'failed' "$gate failed in round ${r}: $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ')."
     return "FAIL. $(@($findings).Count) finding(s) sent back to $(@($byNode.Keys) -join ', ') for round $($v.round)."

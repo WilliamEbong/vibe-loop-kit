@@ -81,6 +81,9 @@ function AuditAction {
     Line ($second.Count -le $blockers) 'R17' 'Stalls detected and reported' $(if (!$stalls.Count) { 'no agent went quiet' } else { "$(@($stalls | Where-Object { [int]$_.attempt -eq 1 }).Count) nudge(s), $($second.Count) reported" })
     $notes = @($since | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) + @(if ($fr) { @($fr.notes) }) | Where-Object { $_ } | Select-Object -Unique
     foreach ($nt in @($notes | Select-Object -First 10)) { $lines.Add(("{0,-8}{1}" -f 'NOTE',$nt)) }
+    # Each round's two lists, from the session log.
+    $logFile = Join-Path $sessionFolder 'log.md'
+    if ([IO.File]::Exists($logFile)) { foreach ($l in @([IO.File]::ReadAllLines($logFile) | Where-Object { $_ -match '\[done\] (Round \d+: improved: .*)$' })) { $null = $l -match '\[done\] (Round \d+: improved: .*)$'; $lines.Add(("{0,-8}{1}" -f 'ROUND',$Matches[1])) } }
     # Where the time went, the budget, and the run's numbers against the last comparable run (D7).
     $times = TimeBreakdown $v
     foreach ($n in @($v.nodes.Values)) { $t = $times[$n.spec.id]; $lines.Add(("{0,-8}{1}" -f 'TIME',"$($n.spec.label): working $($t.working) min, in review $($t.review) min, waiting $($t.waiting) min")) }
