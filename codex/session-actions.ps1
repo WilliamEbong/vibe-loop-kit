@@ -171,10 +171,11 @@ function ReviewAction {
     $earlierFiles = @($earlier | ForEach-Object { & $fileOf $_ })
     # A finding on a file this round was reopened for keeps blocking, criterion or not.
     $reopenedFiles = @(if ($n.file -and [IO.File]::Exists($n.file)) { [regex]::Matches([IO.File]::ReadAllText($n.file),'[\w.\-]+(?:/[\w.\-]+)+') | ForEach-Object { $_.Value } })
-    $formatOk = FindingsFormatOk $rec $v.proposal.task
+    # The same finding test as the final review (review fix 5); no format fail-safe here: the final review still reads
+    # the whole change, and a node review's unformatted findings stay notes so its rounds converge (backlog 16).
     $kept = @(); foreach ($f in @($rec.findings)) {
         $file = & $fileOf $f
-        if ($formatOk -and !(FinalFindingBlocks $f $v.proposal.task) -and $file -notin $reopenedFiles) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
+        if (!(FinalFindingBlocks $f $v.proposal.task) -and $file -notin $reopenedFiles) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
         elseif ($since -and $file -notin $changedSince -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last review): $f" }
         else { $kept += $f }
     }
