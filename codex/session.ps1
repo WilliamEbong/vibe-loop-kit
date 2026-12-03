@@ -51,6 +51,8 @@ function StandardSkillList {
 }
 function SkillChoices($p) {
     $list = @(StandardSkillList)
+    # Lean loop (D4): skills are optional; a plan names them only when they matter for the job.
+    if (!(Has $p 'skills')) { return $null }
     $sk = $p.skills
     $example = '{' + ((@($list | ForEach-Object { "`"$($_.key)`": `"$(if ($_.installed) { 'use' } else { 'skip: not installed' })`"" }) + '"others": ["<installed skill>: use", "<installed skill>: skip: <reason>"]') -join ', ') + '}'
     $need = "A session-mode proposal needs skills (R23). Add this key to the proposal JSON and propose again: `"skills`": $example. Each of $(@($list | ForEach-Object { $_.key }) -join ', ') is exactly `"use`" or `"skip: <reason>`"; the kit finds which are installed itself (-Action Skills lists them), and one that is not installed is `"skip: not installed`"; others may be []."
@@ -108,7 +110,7 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
     if ($g.id -isnot [string] -or !(SlugOk $g.id 40)) { throw 'Graph id must be lower-case words joined by hyphens, at most 40 characters.' }
     $source = if ($forceSource) { $forceSource } else { "$($g.source)" }
     if ($source -cnotin 'built-in','catalog','project') { throw 'Graph source must be built-in, catalog or project.' }
-    $out = [ordered]@{id=$g.id;label=(OneLine $g.label 'Graph label' 60);source=$source;reason=(OneLine $g.reason 'Graph reason' 300 -Optional);defaultId="$(if (Has $g 'defaultId') { $g.defaultId })";nodes=@();reviewer=$null;gates=@('checks','reviewer','final-review','intent','owner')}
+    $out = [ordered]@{id=$g.id;label=(OneLine $g.label 'Graph label' 60);source=$source;reason=(OneLine $g.reason 'Graph reason' 300 -Optional);defaultId="$(if (Has $g 'defaultId') { $g.defaultId })";nodes=@();reviewer=$null;gates=@('checks','final-review','owner')}
     if ($source -eq 'project' -and !$out.reason) { throw 'A project graph needs reason: why no default fitted.' }
     if ($out.defaultId -and !(SlugOk $out.defaultId 80)) { throw 'Graph defaultId is not a catalog id.' }
     $nodes = @($g.nodes)
@@ -117,7 +119,7 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
     $ids = @{}
     foreach ($n in $nodes) {
         if ($n -isnot [Management.Automation.PSCustomObject]) { throw 'Each node must be an object.' }
-        foreach ($prop in $n.PSObject.Properties) { if ($prop.Name -cnotin 'id','kind','label','job','paths','helpers','review','after','worktree') { throw "Unsupported node key: $($prop.Name)." } }
+        foreach ($prop in $n.PSObject.Properties) { if ($prop.Name -cnotin 'id','kind','label','job','paths','helpers','review','risk','after','worktree') { throw "Unsupported node key: $($prop.Name)." } }
         if ($n.id -isnot [string] -or !(SlugOk $n.id 30) -or $n.id -in $SessionReserved) { throw "Invalid node id: $($n.id). Use lower-case words joined by hyphens, not a gate name." }
         if ($ids[$n.id]) { throw "Duplicate node id: $($n.id)." }
         $ids[$n.id] = $true
@@ -131,14 +133,19 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
         if (!(($helpers -is [int] -or $helpers -is [long]) -and $helpers -ge 0 -and $helpers -le 5)) { throw "Node $($n.id) helpers must be a whole number from 0 to 5." }
         # Built-in shapes and catalog drafts are starting points: they never cut below the proposal's size.
         if ($source -ne 'project') { $helpers = [Math]::Max([int]$helpers,$default) }
-        $review = if (Has $n 'review') { $n.review } else { $true }
+        # Lean loop (D1): no per-agent Codex review by default. A project graph turns one on for a node it names as
+        # risky, with the reason in risk. Built-in and catalog drafts never carry one.
+        $review = if (Has $n 'review') { $n.review } else { $false }
         if ($review -isnot [bool]) { throw "Node $($n.id) review must be true or false." }
+        $risk = if ($source -eq 'project') { OneLine $(if (Has $n 'risk') { $n.risk } else { $null }) "Node $($n.id) risk" 200 -Optional } else { '' }
+        if ($review -and $source -eq 'project' -and !$risk) { throw "Node $($n.id) asks for its own Codex review: that is only for a risky node. Add risk: one line saying what is risky, or leave review out (the final review covers it)." }
+        $review = $review -and [bool]$risk
         $after = @($n.after | Where-Object { $null -ne $_ })
         # Backlog 12: a node may run in its own git worktree, only when the project is the root of a git repository.
         $worktree = if (Has $n 'worktree') { $n.worktree } else { $false }
         if ($worktree -isnot [bool]) { throw "Node $($n.id) worktree must be true or false." }
         if ($worktree -and !(SamePath (RepoTop $projectPath) $projectPath)) { throw "Node $($n.id) asks for its own worktree, but the project is not the root of a git repository. Leave worktree out: the agents share the project folder." }
-        $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;after=@($after);defaultHelpers=$default;worktree=$worktree}
+        $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;risk=$risk;after=@($after);defaultHelpers=$default;worktree=$worktree}
     }
     foreach ($n in $out.nodes) { foreach ($a in $n.after) { if ($a -isnot [string] -or !$ids[$a] -or $a -eq $n.id) { throw "Node $($n.id) follows an unknown node: $a." } } }
     # No cycles: repeatedly remove nodes whose predecessors are gone.
@@ -155,20 +162,36 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
             if ((Under $a $b) -or (Under $b $a)) { throw "Nodes $($out.nodes[$i].id) and $($out.nodes[$j].id) both own $a / $b. Give each node its own paths." }
         } }
     } }
-    $rv = if (Has $g 'reviewer') { $g.reviewer } else { $null }
-    # Backlog 17: a small plan may leave out the reviewer session (one agent, the checks, one final review).
-    if ($rv -is [bool] -and !$rv) {
-        if ($size -ne 'small') { throw "reviewer: false is only for a small plan (one agent, the checks and the final review); this plan's size is $size." }
-        $out.reviewer = $null
-        return $out
-    }
-    if ($rv -is [bool]) { $rv = $null }
+    # Lean loop (D1): no reviewer session by default. Only a project graph may add one, as an object.
+    $rv = if ($source -eq 'project' -and (Has $g 'reviewer') -and $g.reviewer -isnot [bool]) { $g.reviewer } else { $null }
+    if (!$rv) { return $out }
+    $out.gates = @('checks','reviewer','final-review','owner')
     $rvHelpers = if ($rv -and (Has $rv 'helpers')) { $rv.helpers } else { $row[2] }
     if (!(($rvHelpers -is [int] -or $rvHelpers -is [long]) -and $rvHelpers -ge 0 -and $rvHelpers -le 5)) { throw 'reviewer.helpers must be a whole number from 0 to 5.' }
     if ($source -ne 'project') { $rvHelpers = [Math]::Max([int]$rvHelpers,$row[2]) }
     $rvJob = if ($rv -and (Has $rv 'job')) { OneLine $rv.job 'reviewer.job' 600 } else { 'Judge the proof against the criteria first and the diff second; record a verdict.' }
     $out.reviewer = [ordered]@{job=$rvJob;helpers=[int]$rvHelpers;defaultHelpers=$row[2]}
     return $out
+}
+# Lean loop (D6, display "image"): one static SVG picture of the graph and its gates; returns the file path.
+function GraphSvg($g,[string]$file) {
+    $nodes = @($g.nodes); $depth = @{}
+    while ($depth.Count -lt $nodes.Count) { foreach ($n in $nodes) { if (!$depth.ContainsKey($n.id) -and !@(@($n.after) | Where-Object { !$depth.ContainsKey($_) }).Count) { $depth[$n.id] = 1 + [int](@(@($n.after) | ForEach-Object { $depth[$_] }) + -1 | Measure-Object -Maximum).Maximum } } }
+    $pos = @{}; $rows = @{}
+    foreach ($n in $nodes) { $c = $depth[$n.id]; $row = [int]$rows[$c]; $rows[$c] = $row + 1; $pos[$n.id] = @((20 + 230 * $c),(20 + 80 * $row),"$($n.label)$(if ($n.review) { ' (own review)' })") }
+    $maxCol = [int]($depth.Values | Measure-Object -Maximum).Maximum
+    $tall = [int]($rows.Values | Measure-Object -Maximum).Maximum
+    $gates = @('Checks') + @(if ($g.reviewer) { 'Reviewer' }) + @('Final review','Owner')
+    for ($i = 0; $i -lt $gates.Count; $i++) { $pos["gate$i"] = @((20 + 230 * ($maxCol + 1 + $i)),(20 + 40 * ($tall - 1)),$gates[$i]) }
+    $edges = @(foreach ($n in $nodes) { foreach ($a in @($n.after)) { "$a|$($n.id)" } }) + @(foreach ($n in $nodes) { if (!@($nodes | Where-Object { @($_.after) -contains $n.id }).Count) { "$($n.id)|gate0" } }) + @(for ($i = 1; $i -lt $gates.Count; $i++) { "gate$($i - 1)|gate$i" })
+    $esc = { param($t) [Security.SecurityElement]::Escape("$t") }
+    $out = @("<svg xmlns='http://www.w3.org/2000/svg' width='$(20 + 230 * ($maxCol + 1 + $gates.Count))' height='$(40 + 80 * $tall)' font-family='Segoe UI, sans-serif' font-size='13'>",
+        "<defs><marker id='a' markerWidth='8' markerHeight='8' refX='8' refY='4' orient='auto'><path d='M0,0 L8,4 L0,8 z' fill='#555'/></marker></defs>",
+        "<rect width='100%' height='100%' fill='#fff'/>")
+    foreach ($e in $edges) { $f, $t = $e -split '\|'; $a = $pos[$f]; $b = $pos[$t]; $out += "<line x1='$($a[0] + 190)' y1='$($a[1] + 25)' x2='$($b[0])' y2='$($b[1] + 25)' stroke='#555' marker-end='url(#a)'/>" }
+    foreach ($k in $pos.Keys) { $q = $pos[$k]; $gate = $k -like 'gate*'; $out += "<rect x='$($q[0])' y='$($q[1])' width='190' height='50' rx='8' fill='$(if ($gate) { '#eef2f7' } else { '#fdf6e3' })' stroke='#555'/><text x='$($q[0] + 95)' y='$($q[1] + 30)' text-anchor='middle'>$(& $esc $q[2])</text>" }
+    WriteText $file (($out + '</svg>') -join "`n")
+    return $file
 }
 function GraphFolder { Join-Path $projectPath '.vibe-loop\graphs' }
 # Resolve a proposal's graph name to its raw object and, for a project graph, its file hash.
@@ -199,17 +222,6 @@ function SaveGraphAction([string]$graphFile) {
     $file = Join-Path (GraphFolder) "$($norm.id).json"
     WriteText $file (JsonOut $save)
     return $file
-}
-
-# Team cut (D10): a node below its size default, a review turned off, or fewer reviewer helpers.
-function TeamCuts($graph) {
-    $cuts = @()
-    foreach ($n in $graph.nodes) {
-        if ($n.helpers -lt $n.defaultHelpers) { $cuts += "$($n.id) helpers $($n.helpers) of $($n.defaultHelpers)" }
-        if (!$n.review) { $cuts += "$($n.id) review off" }
-    }
-    if ($graph.reviewer -and $graph.reviewer.helpers -lt $graph.reviewer.defaultHelpers) { $cuts += "reviewer helpers $($graph.reviewer.helpers) of $($graph.reviewer.defaultHelpers)" }
-    return $cuts
 }
 
 # --- State from the records -------------------------------------------------------------------------------------
@@ -449,6 +461,17 @@ $CriterionPattern = '(?i)\bcriteri(?:on|a)\s*[:#]?\s*\d+|\bAC\s*-?\s*\d+'
 $NodeReviewRule = 'Each FINDING must name the numbered acceptance criterion it breaks, as "criterion <n>"; a finding that names none is recorded as a note and does not block.'
 $ReviewProtocol = 'Raise FINDING only for something that breaks a numbered acceptance criterion, the request of this round (the findings it was reopened for), or the agent''s own paths. Report any other behaviour change or edge case the criteria do not ask about as "NOTE: <text>"; notes are reported to the owner and are never sent back as work. Never ask to remove or weaken an existing test. Report each problem as "FINDING: <project-relative path>:<line> - <problem, the criterion it breaks, and proof>". Report a pattern agents must never write as "BAN: <regular expression> :: <message>". Report a test that would have caught a problem as "TEST: <what the test checks>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
 
+# Lean loop (D2): the final review judges the product only. A finding blocks only when it names the criterion or quotes
+# the owner's words it breaks, and points at a file and line or a visible defect; anything else is a note.
+$FinalProtocol = 'Judge the product only, against the criteria and the owner''s request. Write each blocking defect as "FINDING: <path>:<line> - criterion <n>: <defect and proof>" or "FINDING: <path>:<line> - request \"<the owner''s exact words>\": <defect and proof>"; for a defect seen in the output rather than at a line, write "visible: <where>" in place of <path>:<line>. Procedure, process, style, who did what, which tool or browser was used, and anything the criteria and request do not ask for go on "NOTE: <text>" lines; notes never block. Never ask to remove or weaken a test. Report a test that would have caught a defect as "TEST: <what it checks>", and a pattern agents must never write as "BAN: <regular expression> :: <message>". End with exactly one last line: "VERDICT: PASS" or "VERDICT: REVISE".'
+function FinalFindingBlocks([string]$f,[string]$task) {
+    if ($f -notmatch '^\s*[`*]*(visible:|[^\s:]+:\d+)') { return $false }
+    if ($f -match $CriterionPattern) { return $true }
+    $norm = { param($t) ("$t".ToLowerInvariant() -replace '\s+',' ').Trim() }
+    foreach ($m in [regex]::Matches($f,'["“]([^"”]{3,})["”]')) { if ((& $norm $task).Contains((& $norm $m.Groups[1].Value))) { return $true } }
+    return $false
+}
+
 # --- Learning (D8): same files and formats as the runner ----------------------------------------------------------
 function WithLearnLock([scriptblock]$body) {
     $path = Join-Path $projectPath '.vibe-loop\learn.lock'
@@ -586,7 +609,7 @@ function SaveFixGraph($v,[string[]]$ids) {
     $g = $v.graph
     $id = ($g.id.Substring(0,[Math]::Min($g.id.Length,36)).TrimEnd('-')) + '-fix'
     $label = "$($g.label) (fix)"; if ($label.Length -gt 60) { $label = $label.Substring(0,60).TrimEnd() }
-    $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;after=@($n.after | Where-Object { $_ -in $ids });worktree=[bool]$n.worktree} })
+    $nodes = @(foreach ($n in @($g.nodes | Where-Object { $_.id -in $ids })) { [ordered]@{id=$n.id;kind=$n.kind;label=$n.label;job=$n.job;paths=@($n.paths);helpers=[int]$n.helpers;review=[bool]$n.review;risk="$($n.risk)";after=@($n.after | Where-Object { $_ -in $ids });worktree=[bool]$n.worktree} })
     $save = [ordered]@{id=$id;label=$label;source='project';reason="Fix revision for the findings left at the round limit: $($ids -join ', ').";defaultId="$($g.defaultId)";nodes=$nodes;reviewer=$(if ($g.reviewer) { [ordered]@{job=$g.reviewer.job;helpers=[int]$g.reviewer.helpers} } else { $false })}
     $null = NormalizeGraph ($save | ConvertTo-Json -Depth 6 | ConvertFrom-Json) (SessionCfg) 'small' 'project'
     WriteText (Join-Path (GraphFolder) "$id.json") (JsonOut $save)
@@ -647,7 +670,7 @@ function RouteFindings($v,[string[]]$findings,[string]$gate,$passed,[switch]$Sam
             [IO.File]::AppendAllText($file,"`r`n`r`nAdded later by the $($gate):`r`n$($items -join "`r`n")`r`n",$utf8)
         } else {
             $file = Join-Path (RevFolder) "findings\$id-r$($v.round)$(if ($SameRound) { '-late' }).md"
-            WriteText $file ((@("# Findings for $($n.spec.label), round $($v.round)", '', "Found by: $gate$(if ($SameRound) { ', added after this round started' } else { " in round $r" }).", '') + $items + @('', 'Fix each one you confirm in your own paths, then run Review and NodeDone again (the lines are in your brief).')) -join "`r`n")
+            WriteText $file ((@("# Findings for $($n.spec.label), round $($v.round)", '', "Found by: $gate$(if ($SameRound) { ', added after this round started' } else { " in round $r" }).", '') + $items + @('', 'Fix each one you confirm in your own paths, then run NodeDone again (Review first if your brief has a Review line).')) -join "`r`n")
         }
         CopySnapshot @($n.spec.paths) (Join-Path $dir "prefix-r$($v.revision)\$id-r$($v.round)-gate")
         $batch += [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state='fixing';session=$n.session;hostId=$n.hostId;round=$v.round;text="$gate found $(@($byNode[$id]).Count) problem(s); sent back.";utc=(NowUtc);sent=$false;file=$file;findings=@($byNode[$id])}
@@ -689,66 +712,94 @@ function BudgetWarning {
     if (!@(SinceApproval | Where-Object { $_.kind -eq 'log' -and "$($_.text)" -match $key }).Count) { Log2 'held' $text }
     return $text
 }
+# Lean loop (D7): token use read from Claude Code transcripts. Each assistant message carries message.usage; a message
+# is written once per content block, so it is counted once by its id. Only lines at or after $since count.
+function TranscriptTokens([string]$file,[DateTime]$since=[DateTime]::MinValue) {
+    if (!$file -or ![IO.File]::Exists($file)) { return $null }
+    $t = [ordered]@{input=0;cacheWrite=0;cacheRead=0;output=0}; $seen = @{}
+    $reader = New-Object IO.StreamReader((New-Object IO.FileStream($file,'Open','Read','ReadWrite')),$utf8)
+    try { while ($null -ne ($line = $reader.ReadLine())) {
+        if ($line -notmatch '"usage":\{') { continue }
+        $id = if ($line -match '"id":"(msg_[^"]+)"') { $Matches[1] } else { '' }
+        if ($id -and $seen[$id]) { continue }
+        if ($since -ne [DateTime]::MinValue -and $line -match '"timestamp":"([^"]+)"' -and (ParseUtc $Matches[1]) -lt $since) { continue }
+        if ($id) { $seen[$id] = $true }
+        foreach ($k in @{input='input_tokens';cacheWrite='cache_creation_input_tokens';cacheRead='cache_read_input_tokens';output='output_tokens'}.GetEnumerator()) { if ($line -match "`"$($k.Value)`":(\d+)") { $t[$k.Key] += [long]$Matches[1] } }
+    } } finally { $reader.Dispose() }
+    return $t
+}
+# The numbers a run is judged by (L5): elapsed and agent minutes, sessions, review calls, rounds and tokens.
+function RunNumbers($v) {
+    $start = ParseUtc $approved.utc
+    $times = TimeBreakdown $v
+    $agentMinutes = [Math]::Round([double](@($times.Values | ForEach-Object { $_.working + $_.review }) + 0 | Measure-Object -Sum).Sum,1)
+    $tokens = [ordered]@{input=0;cacheWrite=0;cacheRead=0;output=0}; $read = 0
+    $files = @(foreach ($n in $v.nodes.Values) { if ($n.session) { @{file=$(if ($n.transcript) { $n.transcript } else { FindTranscript $n.claudeId });since=[DateTime]::MinValue} } }) + @(@{file=(FindTranscript "$($approved.orchestratorSessionId)");since=$start})
+    foreach ($f in $files) { $t = TranscriptTokens $f.file $f.since; if ($t) { $read++; foreach ($k in @($tokens.Keys)) { $tokens[$k] += $t[$k] } } }
+    [ordered]@{
+        elapsedMinutes=$(if ($start -eq [DateTime]::MinValue) { 0 } else { [Math]::Round(([DateTime]::UtcNow - $start).TotalMinutes,1) })
+        agentMinutes=$agentMinutes
+        sessions=1 + @($v.nodes.Values | Where-Object { $_.session }).Count
+        reviewCalls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count
+        rounds=$v.round
+        tokens=$tokens
+        tokenTranscripts=$read
+        minutes=$times
+    }
+}
+function NumbersText($m) { "$($m.elapsedMinutes) min elapsed, $($m.agentMinutes) agent min, $($m.sessions) session(s), $(if ($null -ne $m.reviewCalls) { $m.reviewCalls } else { $m.calls }) review call(s), $($m.rounds) round(s)$(if ($m.tokens -and [long]$m.tokens.output -gt 0) { ", tokens: $([long]$m.tokens.input + [long]$m.tokens.cacheWrite) in, $($m.tokens.cacheRead) cache read, $($m.tokens.output) out" } else { ', tokens not read' })" }
 function WriteMeasurement($v,[string]$outcome) {
     try {
+        $m = RunNumbers $v
         $helpers = @(foreach ($n in $v.nodes.Values) { [ordered]@{lead=$n.spec.id;approved=[int]$n.spec.helpers;asked=[int]$n.spec.helpers;ran=@($n.helpers | Where-Object { $_.state -eq 'finished' }).Count} })
         $fix = [ordered]@{}; foreach ($n in (WorkNodes $v)) { $fix[$n.spec.id] = [Math]::Max(0,@($n.reviews | Where-Object { $_.state -eq 'pass' -or $_.state -eq 'revise' -or $_.state -eq 'held' }).Count - 1) }
         $caught = [ordered]@{}; foreach ($e in @(SinceApproval | Where-Object { $_.kind -eq 'gap' })) { $caught[$e.caughtBy] = 1 + [int]$caught[$e.caughtBy] }
-        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$v.round;calls=@(SinceApproval | Where-Object { ($_.kind -eq 'review' -or ($_.kind -eq 'gate' -and $_.gate -eq 'final-review')) -and $_.state -notin 'running','unavailable' }).Count;promptChars=0;tokensIn=0;tokensOut=0;codexTokens=0;outcome=$outcome;run='session';minutes=(TimeBreakdown $v);elapsedMinutes=$(if ((ParseUtc $approved.utc) -eq [DateTime]::MinValue) { 0 } else { [Math]::Round(([DateTime]::UtcNow - (ParseUtc $approved.utc)).TotalMinutes,1) });budgetMinutes=(BudgetMinutes)})
+        AddMeasurement $projectPath ([ordered]@{kind='run';at=(NowUtc);session=$Session;revision=$v.revision;runId=$Session;graph=$v.graph.id;size=$v.team.size;teamReason=$v.team.teamReason;teamSource=$v.team.source;helpers=$helpers;fixRounds=$fix;caught=$caught;rounds=$m.rounds;calls=$m.reviewCalls;reviewCalls=$m.reviewCalls;sessions=$m.sessions;agentMinutes=$m.agentMinutes;tokens=$m.tokens;tokenTranscripts=$m.tokenTranscripts;promptChars=0;tokensIn=([long]$m.tokens.input + [long]$m.tokens.cacheWrite + [long]$m.tokens.cacheRead);tokensOut=[long]$m.tokens.output;codexTokens=0;outcome=$outcome;run='session';minutes=$m.minutes;elapsedMinutes=$m.elapsedMinutes;budgetMinutes=(BudgetMinutes)})
     } catch { }
 }
 
 # --- Approve (session mode) ---------------------------------------------------------------------------------------
-# roles/lead.md, then roles/<kind>.md for a known kind, else roles/custom.md (custom kinds such as visual-design).
+# Lean loop (D5): roles/lead.md for every agent, plus roles/custom.md for a kind with no fixed role. The background
+# role files (builder.md, tester.md, ...) belong to codex/run.ps1 and stay out of session briefs.
 function RoleText([string]$kind) {
     $roles = Join-Path $kit 'roles'
-    $file = if ($kind -in 'builder','tester','investigator','specialist','reviewer') { Join-Path $roles "$kind.md" } else { Join-Path $roles 'custom.md' }
-    (@((Join-Path $roles 'lead.md'),$file) | Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [IO.File]::ReadAllText($_,$utf8).Trim() }) -join "`r`n`r`n"
+    $files = @((Join-Path $roles 'lead.md')) + @(if ($kind -notin 'builder','tester','investigator','specialist','reviewer') { Join-Path $roles 'custom.md' })
+    (@($files | Where-Object { [IO.File]::Exists($_) } | ForEach-Object { [IO.File]::ReadAllText($_,$utf8).Trim() })) -join "`r`n`r`n"
 }
 function WriteBriefs($v) {
     $prop = $v.proposal
     foreach ($n in $v.nodes.Values) {
         $s = $n.spec
         $isReviewer = $s.id -eq 'reviewer'
-        $others = @(foreach ($o in (WorkNodes $v)) { if ($o.spec.id -ne $s.id) { "- $($o.spec.label) ($($o.spec.id)): $(if (@($o.spec.paths).Count) { @($o.spec.paths) -join ', ' } else { 'no project files' }). $($o.spec.job)" } })
-        $upstream = @(foreach ($a in @($s.after)) { "- $(ReportFile $a)" })
-        $need = [Math]::Max(1,[int]$s.helpers)
+        $others = @(foreach ($o in (WorkNodes $v)) { if ($o.spec.id -ne $s.id) { "$($o.spec.id) ($(if (@($o.spec.paths).Count) { @($o.spec.paths) -join ', ' } else { 'report only' }))" } })
+        $followers = @(WorkNodes $v | Where-Object { @($_.spec.after) -contains $s.id }).Count
+        $cmds = @((KitLine 'Register' "-Node $($s.id) -Name $(Q (SessionName $v $s))"))
+        if ($isReviewer) { $cmds += (KitLine 'ReviewerVerdict' "-Verdict pass -TextFile '<verdict file>'"); $cmds += (KitLine 'ReviewerVerdict' "-Verdict fail -TextFile '<verdict file>'") }
+        else {
+            if ($s.review) { $cmds += (KitLine 'Review' "-Node $($s.id)") }
+            $cmds += (KitLine 'NodeDone' "-Node $($s.id) -Text '<one-line summary>'")
+            if ($followers) { $cmds += (KitLine 'Ready' "-Node $($s.id) -Text '<what is final>'") }
+            $cmds += (KitLine 'Working' "-Node $($s.id) -Minutes 20 -Text '<what is running>'")
+        }
+        $cmds += (KitLine 'Log' "-Kind blocker -Text '<why>'")
         $lines = @(
             "# $($s.label)", '',
-            "You are an Opus lead in a Vibe Loop run (graph $($v.graph.id), revision $($v.revision)). Node id: $($s.id). Session name: $(SessionName $v $s).",
-            $(if ($isReviewer -or @($s.after).Count) { "You are opened early so the run never waits on a new session. Read this brief and register now, then do nothing else until you receive the kit's go message: $(if ($isReviewer) { 'it comes when every agent is done and the checks pass' } else { "it comes when $(@($s.after) -join ', ') $(if (@($s.after).Count -gt 1) { 'are' } else { 'is' }) done" })." } else { 'Start as soon as you have registered.' }),
-            'First, register this session with the kit (run it from your shell tool exactly as written):', '',
-            '```powershell', (KitLine 'Register' "-Node $($s.id) -Name $(Q (SessionName $v $s))"), '```', '',
-            '## Your job', '', $s.job, '', "Task: $($prop.task)", '', 'Acceptance criteria:', '', $prop.text, '',
-            "$(if ($prop.skills) { "## Skills for this run`n`nThe plan chose: $(SkillsText $prop.skills).`nUse the chosen skills in your own work, and consider any other installed skill that fits your job. Put one line in your report: 'SKILLS: <skills you used>; skipped: <skill: reason, ...>'. NodeDone refuses a report without it.`n" })",
-            "$(if ($prop.ownerFix) { "This revision fixes what the owner sent back: $($prop.ownerFix.feedback)`n" })$(if ($prop.intentFix) { "This revision fixes a gap the orchestrator found against the request: $($prop.intentFix.gap)`n" })",
+            "Vibe Loop agent. Node $($s.id), graph $($v.graph.id), revision $($v.revision).",
+            $(if ($isReviewer -or @($s.after).Count) { "Register now, then wait for the kit's go message ($(if ($isReviewer) { 'after the checks pass' } else { "when $(@($s.after) -join ', ') is done" }))." } else { 'Register, then start.' }), '',
+            '## Job', '', $s.job, '', "Owner's request: $($prop.task)", '', 'Criteria:', $prop.text, '',
+            $(if ($prop.ownerFix) { "This revision fixes what the owner sent back: $($prop.ownerFix.feedback)`n" } else { '' }),
+            $(if ($prop.intentFix) { "This revision fixes a gap against the request: $($prop.intentFix.gap)`n" } else { '' }),
+            $(if ($prop.skills) { "Skills the plan chose: $(SkillsText $prop.skills).`n" } else { '' }),
+            '## Paths', '',
+            $(if ($isReviewer) { 'You edit no project files; you judge the whole change.' } elseif (@($s.paths).Count) { "You own: $(@($s.paths) -join ', '). Edit nothing else." } else { 'You own no project files; your report is your output.' }),
+            $(if ($others.Count) { "Other agents: $($others -join '; ')." } else { '' }),
+            $(if ($s.worktree) { "You work in your own git worktree. Run kit commands from it. Commit your own paths on your branch before NodeDone$(if ($s.review) { ' and Review' }); the kit merges them into $projectPath. Never push or commit in the project folder. On a merge conflict, settle the named files in your worktree, commit, and run the command again." } else { '' }),
+            $(if (@($s.after).Count) { "Read first: $(@($s.after | ForEach-Object { ReportFile $_ }) -join ', ')" } else { '' }),
+            "Report: $(ReportFile $s.id). A few lines: what changed, how you checked it, what is not done.", '',
             '## How you work', '', (RoleText $s.kind), '',
-            '## Your paths', '',
-            $(if ($isReviewer) { 'You edit no project files. You judge the whole change.' } elseif (@($s.paths).Count) { "You own: $(@($s.paths) -join ', '). Edit nothing else." } else { 'You edit no project files; your report is your output.' }),
-            $(if ($s.worktree) { "You work in your own git worktree, on your own branch, opened from the project's last commit; run every kit command from that worktree folder. Other agents' files are in the project folder $projectPath, so read them there. Commit your own paths on your branch (git add $(@($s.paths) -join ' '); git commit -m '<what>') before each Review and NodeDone: the kit merges your branch's commits into the project folder then, so the agents that follow you see them. That is the one commit you make: never push, merge, or commit in the project folder. If the kit reports a merge conflict, decide each named file's content in your worktree, commit, and run Review again; the kit then takes your committed file." } else { '' }),
-            "Write your report to $(ReportFile $s.id): what you did, what is left, and for each check you ran one line 'CHECK: <command> -> <result>' (or one line 'NOCHECK: <reason>' when none can run). NodeDone refuses a report without one.",
-            $(if ($upstream.Count) { "Read these reports first:`n$($upstream -join "`n")" } else { '' }), '',
-            '## Do not cover', '', $(if ($others.Count) { $others -join "`n" } else { '- Nothing else is assigned.' }), 'Do not edit files you do not own.', '',
-            '## Helpers', '',
-            "$(if ([int]$s.helpers -ge 1) { "You may use up to $($s.helpers) Sonnet helper(s) when the job needs wide reading or mapping; none are required." } else { 'This plan gives you no helpers; use one only if the job turns out to need wide reading or mapping.' }) Use the Agent tool with model sonnet, each with an objective, an output format, its tools and a do-not-cover line. Record each one you run:", '',
-            '```powershell', (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State started -Text '<what the helper does>'"), (KitLine 'Helper' "-Node $($s.id) -Helper h1 -State finished -Text '<what it found, one line>'"), '```', '',
-            "If you use none, you may say why: $(KitLine 'Helper' "-Node $($s.id) -State none -Text '<reason>'")", ''
-        )
-        if ($isReviewer) {
-            $lines += @('## Verdict', '', 'Wait until the kit says the checks passed (the orchestrator sends you here then). Judge the proof against the criteria first and the diff second. Write your verdict file; for a fail, one line per problem as FINDING: <path>:<line> - <problem>. Then record it:', '',
-                '```powershell', (KitLine 'ReviewerVerdict' "-Verdict pass -TextFile '<your verdict file>'"), (KitLine 'ReviewerVerdict' "-Verdict fail -TextFile '<your verdict file>'"), '```', '')
-        } else {
-            $lines += @('## Review and done', '',
-                $(if ($s.review) { 'When your work and report are ready, ask the kit for your Codex review. It runs Codex itself and prints the findings:' } else { 'Your Codex review is off for this plan (the owner asked for it).' }), '',
-                '```powershell', $(if ($s.review) { KitLine 'Review' "-Node $($s.id)" } else { '# (review is off for this plan)' }), (KitLine 'NodeDone' "-Node $($s.id) -Text '<one-line summary>'"), '```', '',
-                'Confirm each finding against the code, fix what is real, and run Review again until it passes. If you add a test that catches a finding, name it so the kit can prove it: add -Test <test file> to NodeDone.', '')
-        }
-        $lines += @('## Fix rounds', '', 'Findings may arrive later as a message naming a findings file. Fix them in this same session, then run Review and NodeDone again.', '',
-            '## Rules', '', '- Do not commit, push, publish or message any person. Purchases, posts and sends are only drafted and proposed.',
-            "- Record an obstacle with: $(KitLine 'Log' "-Kind tried -Text '<what happened>'")",
-            $(if (@(WorkNodes $v | Where-Object { @($_.spec.after) -contains $s.id }).Count) { "- Agents follow your work. When part of your output is final before your review ends (an interface, a script, generated files), publish it so they can start: $(KitLine 'Ready' "-Node $($s.id) -Text '<what is final>'"). If it changes later, the kit sends them back to check against it." } else { '' }),
-            "- Waiting on a long job of your own (speech, a build, a render)? Say when you will next have news (1 to 60 minutes), so the kit does not nudge you as quiet: $(KitLine 'Working' "-Node $($s.id) -Minutes 20 -Text '<what is running>'")",
-            "- If you are truly blocked, record it with -Kind blocker and say why in your last message.")
+            $(if ($isReviewer) { "Verdict file: one 'FINDING: <path>:<line> - criterion <n>: <problem>' per problem, and for a pass at least one 'EVIDENCE: <command> exit 0' line.`n" } else { '' }),
+            $(if ($s.review) { "Your part is marked risky ($($s.risk)): run Review before NodeDone, fix what you confirm, and Review once more at most.`n" } else { '' }),
+            '## Commands (run exactly as written)', '', '```powershell') + $cmds + @('```')
         WriteText (Brief $s.id) (($lines | Where-Object { $null -ne $_ }) -join "`r`n")
     }
 }
@@ -880,7 +931,7 @@ function NextActions {
             else { $acts += GoAction $v $n "Vibe Loop: go. The work you follow is done or ready; read the reports your brief names, then do your job ($(Brief $n.spec.id))." }
         } elseif ($n.state -eq 'fixing' -and !$n.sent) {
             NodeEvent $v $n 'fixing' 'Findings sent to this session.' @{sent=$true;file=$n.file}
-            $acts += [ordered]@{do='send';node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId;file=$n.file;prompt="Vibe Loop round ${r}: findings for you are in $($n.file). Fix them in your paths, then run Review and NodeDone again (your brief: $(Brief $n.spec.id)).";say="Send the findings to the existing session '$($n.session)'."}
+            $acts += [ordered]@{do='send';node=$n.spec.id;label=$n.spec.label;session=$n.session;hostId=$n.hostId;file=$n.file;prompt="Vibe Loop round ${r}: findings for you are in $($n.file). Fix them in your paths, then run NodeDone again (your brief: $(Brief $n.spec.id)).";say="Send the findings to the existing session '$($n.session)'."}
         } else { $acts += StallAction $v $n $cfg }
     }
     if (!@($work | Where-Object { $_.state -ne 'done' }).Count) {

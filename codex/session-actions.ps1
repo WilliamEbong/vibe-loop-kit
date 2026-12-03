@@ -22,7 +22,7 @@ function SendDependentsBack($v,$n,[string]$hash) {
     $deps = @(WorkNodes $v | Where-Object { $_.state -in 'done','working' -and $_.go -and @($_.spec.after) -contains $n.spec.id })
     foreach ($d in $deps) {
         $file = Join-Path (RevFolder) "findings\$($d.spec.id)-r$($v.round)-after-$($n.spec.id).md"
-        WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $n.spec.id)). Your work follows it. Check your files against the new output, fix what no longer matches, then run Review and NodeDone again.`r`n"
+        WriteText $file "# $($d.spec.label): check your work again`r`n`r`nThe $($n.spec.label) changed its output in round $($v.round) (its report: $(ReportFile $n.spec.id)). Your work follows it. Check your files against the new output, fix what no longer matches, then run NodeDone again.`r`n"
         NodeEvent $v $d 'fixing' "The $($n.spec.label) changed its output; sent back to check against it." @{sent=$false;file=$file;findings=@("[node:$($d.spec.id)] the $($n.spec.label) changed its output in round $($v.round)")}
     }
     if ($deps.Count) { "Sent back in this round, because they follow $($n.spec.id) and its output changed: $(@($deps | ForEach-Object { $_.spec.id }) -join ', ')." }
@@ -235,16 +235,6 @@ function MergeNode($v,$n) {
     Emit ([ordered]@{kind='merge';node=$n.spec.id;state='merged';branch=$n.branch;commit=$head;from=$from;files=@($take | ForEach-Object { $_.rel });text="Merged $($take.Count) file(s) from branch $($n.branch).";utc=(NowUtc)})
     Log2 'done' "Merged $($n.spec.id)'s branch $($n.branch) into the project folder ($($take.Count) file(s))."
 }
-function HelperShortfall($n) {
-    $ids = @($n.helpers | Where-Object { $_.helper } | ForEach-Object { $_.helper } | Sort-Object -Unique)
-    $open = @(foreach ($h in $ids) { $mine = @($n.helpers | Where-Object { $_.helper -eq $h }); if (@($mine | Where-Object { $_.state -eq 'started' }).Count -gt @($mine | Where-Object { $_.state -eq 'finished' }).Count) { $h } })
-    if ($open.Count) { return "Helper(s) $($open -join ', ') started but not finished. Record them finished first." }
-    $finished = @($n.helpers | Where-Object { $_.state -eq 'finished' } | ForEach-Object { $_.helper } | Sort-Object -Unique).Count
-    $facts = TranscriptFacts $(if ($n.transcript) { $n.transcript } else { FindTranscript $n.claudeId })
-    if ($facts -and $facts.sonnet -lt $finished) { return "Your transcript shows $($facts.sonnet) Sonnet subagent call(s), but $finished helper(s) are recorded. Run your helpers with the Agent tool and model sonnet." }
-    # Backlog 18: helpers are available up to the plan's number, never required; only unbacked or unfinished records refuse.
-    return ''
-}
 function NodeDoneAction {
     $v = View; NeedRunning $v
     $n = NodeOf $v $Node
@@ -256,9 +246,6 @@ function NodeDoneAction {
     MergeNode $v $n
     $report = ReportFile $Node
     if (![IO.File]::Exists($report) -or ![IO.File]::ReadAllText($report).Trim()) { throw "Write your report first: $report" }
-    # A run approved before R23 (no skills in its plan) is not asked for a SKILLS line.
-    if ($v.proposal.skills -and [IO.File]::ReadAllText($report) -notmatch '(?m)^[ \t]*SKILLS:[ \t]*\S') { throw "Your report needs one line 'SKILLS: <skills you used>; skipped: <skill: reason, ...>' in exactly this form (R23), for example: SKILLS: ponytail; skipped: graphify: not installed" }
-    if ([IO.File]::ReadAllText($report) -notmatch '(?m)^[ \t]*(CHECK:[ \t]*\S.*->[ \t]*\S|NOCHECK:[ \t]*\S)') { throw "Your report needs at least one line 'CHECK: <command> -> <result>' for a check you ran, or 'NOCHECK: <reason>'." }
     if ($n.spec.review) {
         $last = @($n.reviews | Where-Object { [int]$_.round -eq $v.round -and $_.state -ne 'running' } | Select-Object -Last 1)
         if (!$last.Count) { throw "No Codex review record for $Node in round $($v.round). Run: $(KitLine 'Review' "-Node $Node")" }
@@ -268,8 +255,6 @@ function NodeDoneAction {
         if ($record.process -and $record.process.outSha256 -and (![IO.File]::Exists($record.process.outFile) -or (Get-FileHash -LiteralPath $record.process.outFile).Hash -ne $record.process.outSha256)) { throw 'The Codex answer behind your last review changed or is missing. Run Review again.' }
         if ($record.workHash -ne (WorkHash $n)) { throw 'Your files or report changed after your last review. Run Review again so Codex sees what you hand over.' }
     }
-    $short = HelperShortfall $n
-    if ($short) { throw $short }
     $summary = OneLine $Text 'Text' 300 -Optional
     $lock.Dispose()
     if ($Test) { ProveTest $v $n $Test }
@@ -375,8 +360,6 @@ function ReviewerVerdictAction {
     if ($v.gates["reviewer/$r"]) { throw "The reviewer verdict for round $r is already recorded." }
     if ($Verdict -notin 'pass','fail') { throw 'ReviewerVerdict needs -Verdict pass or fail.' }
     if (!$TextFile) { throw 'ReviewerVerdict needs -TextFile with your verdict.' }
-    $short = HelperShortfall $n
-    if ($short) { throw $short }
     $body = FileText (Resolve-Path -LiteralPath $TextFile).Path
     $findings = @($body -split '\r?\n' | Where-Object { $_ -cmatch '^\s*FINDING:\s*\S' } | ForEach-Object { FindingText ($_ -creplace '^\s*FINDING:\s*','') 400 })
     if (!$body.Trim()) { throw 'The verdict file is empty. Say what you checked and how.' }
@@ -400,7 +383,7 @@ function SendBackChanged($v,$nodes,[string]$when) {
     $findings = @(foreach ($n in $nodes) { "[node:$($n.spec.id)] the $($n.spec.label)'s files changed $when; review them again" })
     Emit ([ordered]@{kind='gate';gate='final-review';state='fail';round=$v.round;findings=@($findings);text="Files changed $when; sent back.";utc=(NowUtc)})
     "Files changed $when in: $(@($nodes | ForEach-Object { $_.spec.id }) -join ', ')."
-    RouteFindings $v $findings 'final-review' @('checks','reviewer')
+    RouteFindings $v $findings 'final-review' @('checks')
 }
 function FinalReviewAction {
     $v = View; NeedRunning $v
@@ -415,56 +398,87 @@ function FinalReviewAction {
     $base = Join-Path (RevFolder) "reviews\final-review-r$r"
     Emit ([ordered]@{kind='gate';gate='final-review';state='running';pid=$PID;round=$r;findings=@();file="$base.json";text='The kit is running the final Codex review.';utc=(NowUtc)})
     $lock.Dispose()
-    $reports = @(foreach ($n in (WorkNodes $v)) { $f = ReportFile $n.spec.id; "--- $($n.spec.label) report:`n$(if ([IO.File]::Exists($f)) { [IO.File]::ReadAllText($f) })" }) -join "`n"
+    $limit = [int](SessionCfg).maxRounds; if ($limit -lt 1) { $limit = 2 }
+    # Lean loop (D3): after a failed final review the next one only verifies those findings and the lines changed since.
+    $lastFail = @(for ($k = $r - 1; $k -ge 1; $k--) { if ($v.gates["final-review/$k"] -eq 'fail' -and [IO.Directory]::Exists((ReviewedDir 'final-review' $k 1))) { $k; break } })
+    $verify = [bool]$lastFail.Count
+    $earlier = @(if ($verify) { $v.gateFindings["final-review/$($lastFail[0])"] | Where-Object { $_ } })
+    $diffBase = if ($verify) { ReviewedDir 'final-review' $lastFail[0] 1 } else { BaselineDir }
+    $reports = @(foreach ($n in (WorkNodes $v)) { $f = ReportFile $n.spec.id; "--- $($n.spec.label):`n$(if ([IO.File]::Exists($f)) { [IO.File]::ReadAllText($f) })" }) -join "`n"
     $checksFile = $v.gateFiles["checks/$r"]
-    $prompt = @('Independent final review of a whole change that passed its checks and a reviewer. You did not write it; assume it is broken. Read only.',
-        "Task: $($v.proposal.task)", "Acceptance criteria: $($v.proposal.text)", 'Judge the proof against the criteria first and the diff second.',
+    $prompt = @('Final review of a whole change that passed its checks. You did not write it; read only.',
+        "The owner's request, in their words: $($v.proposal.task)", "Acceptance criteria: $($v.proposal.text)",
+        'Decide whether the product does what the owner asked: the criteria first, then the request as a whole.',
         "Check results:`n$(if ($checksFile -and [IO.File]::Exists($checksFile)) { [IO.File]::ReadAllText($checksFile) })",
-        $(if ($hasReviewer) { "Reviewer's verdict:`n$(FileText (Join-Path (RevFolder) "reviews\reviewer-r$r.md"))" } else { 'This small plan has no reviewer session; you are the only review after the checks.' }), "Agent reports:`n$reports",
-        $(if ($r -gt 1) { "This is round $r. Earlier rounds' fixes are already in the files. This round was reopened for: $(@(SinceApproval | Where-Object { $_.kind -eq 'node' -and $_.state -eq 'fixing' -and [int]$_.round -eq $r } | ForEach-Object { @($_.findings) }) -join ' | '). Judge whether those are fixed and nothing the criteria ask for broke." } else { '' }),
-        "Notes the agents' reviews raised (not findings): $(@(SinceApproval | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) -join ' | ')",
-        'All changes since the run started:') -join "`n"
-    $rec = KitCodexChunked $prompt @(DiffChunks @(AllPaths $v.graph)) "$(GapNoteText)`n$ReviewProtocol" $base
+        $(if ($hasReviewer) { "Reviewer's verdict:`n$(FileText (Join-Path (RevFolder) "reviews\reviewer-r$r.md"))" } else { '' }), "Agent reports:`n$reports",
+        $(if ($verify) { "This is a verification round. Verify only these earlier findings: $($earlier -join ' | '). Judge only the lines changed since the last final review, shown below; raise no new finding on a line that did not change." } else { '' }),
+        $(if ($verify) { 'Changes since the last final review:' } else { 'All changes since the run started:' })) -join "`n"
+    $rec = KitCodexChunked $prompt @(DiffChunks @(AllPaths $v.graph) 150000 $diffBase) "$(GapNoteText)`n$FinalProtocol" $base
     $during = @(ChangedNodes $v $checked[0].nodeHashes (NodeHashes $v))
     if ($during.Count) { WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state='stale';reason='files changed during the review';findings=@();bans=@();process=$rec.process;processes=@($rec.processes)})); return (SendBackChanged $v $during 'while the final review read them') }
+    # D2: findings that cite no criterion or owner's words, or no place, become notes; in a verification round so does a
+    # new finding on a file that did not change since the last final review.
+    $fileOf = { param($t) if ($t -match '^\s*([^\s:]+)') { (($Matches[1] -replace '[`*]','') -replace '\\','/') -replace '^(\./)+','' } else { '' } }
+    $changedFiles = if ($verify) { @((DiffChunks @(AllPaths $v.graph) 150000 $diffBase) -join "`n" | Select-String '(?m)^=== (\S+)' -AllMatches | ForEach-Object { $_.Matches } | ForEach-Object { $_.Groups[1].Value }) } else { @() }
+    $earlierFiles = @($earlier | ForEach-Object { & $fileOf $_ })
+    $kept = @(); foreach ($f in @($rec.findings)) {
+        $file = & $fileOf $f
+        if (!(FinalFindingBlocks $f $v.proposal.task)) { $rec.notes += "Not blocking (cites no criterion or owner's words, or no place): $f" }
+        elseif ($verify -and $file -ne 'visible' -and $file -notin $changedFiles -and $file -notin $earlierFiles) { $rec.notes += "Not blocking (new finding on lines unchanged since the last final review): $f" }
+        else { $kept += $f }
+    }
+    $rec.findings = @($kept)
+    if ($rec.state -eq 'revise' -and !$kept.Count) { $rec.state = 'pass' }
+    if ($rec.state -in 'pass','revise') { CopySnapshot @(AllPaths $v.graph) (ReviewedDir 'final-review' $r 1) }
     $ideas = @(foreach ($b in $rec.bans) { $hits = @(); try { $hits = @(BanHits $b.pattern @(AllPaths $v.graph)) } catch { }; [ordered]@{pattern=$b.pattern;message=$b.message;matchedBefore=$(if ($hits.Count) { $hits[0] } else { '' })} })
-    WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state=$rec.state;reason=$rec.reason;findings=@($rec.findings);bans=@($ideas);tests=@($rec.tests);process=$rec.process;processes=@($rec.processes)}))
-    # #15: TEST ideas from the final review reach learning (proposed for the owner).
+    WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state=$rec.state;reason=$rec.reason;findings=@($rec.findings);notes=@($rec.notes);bans=@($ideas);tests=@($rec.tests);process=$rec.process;processes=@($rec.processes)}))
     foreach ($t in @($rec.tests)) { RecordLearnedItem ([ordered]@{id='';type='test';state='proposed';path='';text="Test idea from the final review: $t";proof=$null;finding=$t;caughtBy='final-review'}) }
+    $open = @()
     if ($rec.state -eq 'revise') {
         Emit ([ordered]@{kind='gate';gate='final-review';state='fail';round=$r;findings=@($rec.findings);file="$base.json";text="The final Codex review found $($rec.findings.Count) problem(s).";utc=(NowUtc)})
         if ($ideas.Count) { ProveBans $ideas @(AllPaths $v.graph) 'final-review' }
         $rec.findings | ForEach-Object { "FINDING: $_" }
-        RouteFindings $v $rec.findings 'final-review' @(@(WorkNodes $v | Where-Object { $_.spec.review } | ForEach-Object { "$($_.spec.id)-review" }) + 'checks' + 'reviewer')
-        return
+        # D3: below the round limit only the owning agents fix; at the limit the run ends with the findings listed for the owner.
+        if ($r -lt $limit) { RouteFindings $v $rec.findings 'final-review' @('checks' + @(if ($hasReviewer) { 'reviewer' })); return }
+        $open = @($rec.findings)
+        foreach ($f in @($open | Select-Object -First 3)) { AddGapRow 'missed before final-review' $f @('checks') 'final-review' }
+    } else {
+        $said = if ($rec.state -eq 'pass') { 'The final Codex review passed it.' } else { "The final Codex review was unavailable: $($rec.reason)." }
+        Emit ([ordered]@{kind='gate';gate='final-review';state=$rec.state;round=$r;findings=@();file="$base.json";text=$said;utc=(NowUtc)})
+        $prior = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter 'final-review-r*.json' -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
+        if ($prior.Count) { ProveBans $prior @(AllPaths $v.graph) 'final-review' }
     }
-    $said = if ($rec.state -eq 'pass') { 'The final Codex review passed it.' } else { "The final Codex review was unavailable: $($rec.reason)." }
-    Emit ([ordered]@{kind='gate';gate='final-review';state=$rec.state;round=$r;findings=@();file="$base.json";text=$said;utc=(NowUtc)})
-    # BAN ideas from earlier final reviews are proven now: they matched the change then and match nothing now.
-    # Every BAN idea of the final reviews, this one included: adopted when it matched then and matches nothing now,
-    # otherwise filed as proposed.
-    $prior = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter 'final-review-r*.json' -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
-    if ($prior.Count) { ProveBans $prior @(AllPaths $v.graph) 'final-review' }
+    FinishRun $v $rec $open
+}
+# The end of a run after its last final review (D1, D3): no separate intent step. The owner gets the result with any
+# open findings, an unavailable review or held per-agent findings listed; a clean pass with owner review off finishes.
+function FinishRun($v,$rec,$open) {
+    $r = $v.round
     $checks = @(foreach ($c in @(BoundChecks)) { [ordered]@{id=$c.id;command="$($c.exe) $(@($c.args) -join ' ')";exit=0;file=(Join-Path (RevFolder) "checks\r$r-$($c.id).txt")} })
-    # A run the final Codex review did not read, or with findings held for the owner, never ends as a plain pass:
-    # it goes to the owner whatever ownerReview says.
     $held = @(foreach ($n in (WorkNodes $v)) { $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastHeld = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'held') { $lastHeld = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastHeld -gt $lastPass) { "$($n.spec.label): $(@($done[$lastHeld].findings) | Select-Object -First 1)" } })
     $reasons = @()
-    if ($rec.state -ne 'pass') { $reasons += "the final Codex review did not run ($($rec.reason))" }
-    if ($held.Count) { $reasons += "it has unresolved findings ($($held -join '; '))" }
+    $openFile = ''
+    if ($open.Count) {
+        $openFile = Join-Path (RevFolder) 'open-findings.md'
+        WriteText $openFile ((@("# Open findings after round $r (the round limit)", '') + @($open | ForEach-Object { "- $_" })) -join "`r`n")
+        $reasons += "$($open.Count) final-review finding(s) still open after $r round(s), listed in $openFile"
+    } elseif ($rec.state -ne 'pass') { $reasons += "the final Codex review did not run ($($rec.reason))" }
+    if ($held.Count) { $reasons += "a risky agent's review left findings ($($held -join '; '))" }
     $unreviewed = @(foreach ($n in (WorkNodes $v)) { if (!$n.spec.review) { continue }; $done = @($n.reviews | Where-Object { $_.state -ne 'running' }); $lastNa = -1; $lastPass = -1; for ($i = 0; $i -lt $done.Count; $i++) { if ($done[$i].state -eq 'unavailable') { $lastNa = $i }; if ($done[$i].state -eq 'pass') { $lastPass = $i } }; if ($lastNa -gt $lastPass) { $n.spec.label } })
     if ($unreviewed.Count) { $reasons += "the Codex review of $($unreviewed -join ', ') did not run" }
     $ownerOn = if ($reasons.Count) { $true } elseif ($null -ne $v.team.ownerReview) { [bool]$v.team.ownerReview } else { $true }
     $holdText = if ($reasons.Count) { "Held for the owner: $($reasons -join '; ')." } else { '' }
-    $allNotes = @(@(SinceApproval | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) + @($rec.notes) | Where-Object { $_ } | Select-Object -Unique)
-    $intent = [ordered]@{kind='intent';state='waiting';revision=$v.revision;ownerReview=$ownerOn;notes=@($allNotes);proof=[ordered]@{notes=@($allNotes);criteria=$v.proposal.text;checks=$checks;reviews=(Join-Path (RevFolder) 'reviews')};text=$(if ($reasons.Count) { "$holdText The orchestrator checks it against the request first." } else { 'Passed. The orchestrator checks it against the request.' });utc=(NowUtc)}
-    if ($reasons.Count) { $intent.held = $holdText }
-    Emit $intent
+    $said = if ($reasons.Count) { $holdText } else { 'The final Codex review passed it.' }
+    $notes = @(@(SinceApproval | Where-Object { $_.kind -eq 'review' -and $_.notes } | ForEach-Object { @($_.notes) }) + @($rec.notes) | Where-Object { $_ } | Select-Object -Unique)
     $status = if ($reasons.Count) { 'HELD' } else { 'PASS' }
-    $end = [ordered]@{kind='end';status=$status;run='session';round=$r;ownerReview=$(if ($ownerOn) { 'on' } else { 'off' });intent='waiting';codexReview=$rec.state;text=$(if ($reasons.Count) { $holdText } else { $said });utc=(NowUtc)}
+    if ($ownerOn) {
+        Emit ([ordered]@{kind='owner';state='waiting';revision=$v.revision;text=$(if ($reasons.Count) { "$holdText Waiting for your review." } else { 'Passed, waiting for your review.' });held=$holdText;openFindings=@($open);proof=[ordered]@{notes=$notes;criteria=$v.proposal.text;checks=$checks;reviews=(Join-Path (RevFolder) 'reviews');openFindings=$openFile}})
+        VibeNotify $kit $dir "waiting/$($v.revision)" 'Vibe Loop: waiting for your review' $said
+    } else { VibeNotify $kit $dir "finished/$($v.revision)" 'Vibe Loop: finished' $said }
+    $end = [ordered]@{kind='end';status=$status;run='session';round=$r;ownerReview=$(if ($ownerOn) { 'on' } else { 'off' });codexReview=$rec.state;openFindings=@($open);text=$said;utc=(NowUtc)}
     if ($reasons.Count) { $end.held = $holdText }
     Emit $end
-    Log2 $(if ($reasons.Count) { 'held' } else { 'done' }) "Round ${r}: $(if ($reasons.Count) { $holdText } else { $said }) Waiting for the intent check."
-    WriteMeasurement $v $(if ($rec.state -ne 'pass' -or $unreviewed.Count) { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
-    "$status. $(if ($reasons.Count) { $holdText } else { $said }) Next: check the result against the request, then run $(KitLine 'Intent' "-Revision $($v.revision) -Verdict met")"
+    Log2 $(if ($reasons.Count) { 'held' } else { 'done' }) "Round ${r}: $said"
+    WriteMeasurement $v $(if ($open.Count) { 'OPEN' } elseif ($rec.state -ne 'pass') { 'UNREVIEWED' } elseif ($held.Count) { 'HELD' } else { 'PASS' })
+    "$status. $said$(if ($ownerOn) { ' Waiting for the owner: tell them the result, the open items and the notes.' } else { ' Finished (owner review is off).' })"
 }
