@@ -793,7 +793,7 @@ function WriteBriefs($v) {
             '## Paths', '',
             $(if ($isReviewer) { 'You edit no project files; you judge the whole change.' } elseif (@($s.paths).Count) { "You own: $(@($s.paths) -join ', '). Edit nothing else." } else { 'You own no project files; your report is your output.' }),
             $(if ($others.Count) { "Other agents: $($others -join '; ')." } else { '' }),
-            $(if ($s.worktree) { "You work in your own git worktree. Run kit commands from it. Commit your own paths on your branch before NodeDone$(if ($s.review) { ' and Review' }); the kit merges them into $projectPath. Never push or commit in the project folder. On a merge conflict, settle the named files in your worktree, commit, and run the command again." } else { '' }),
+            $(if ($s.worktree) { "You work in your own git worktree. Run kit commands from it. Commit your own paths on your branch (git add $(@($s.paths) -join ' '); git commit -m '<what>') before NodeDone$(if ($s.review) { ' and Review' }); the kit merges them into $projectPath. Never push or commit in the project folder. On a merge conflict, settle the named files in your worktree, commit, and run the command again." } else { '' }),
             $(if (@($s.after).Count) { "Read first: $(@($s.after | ForEach-Object { ReportFile $_ }) -join ', ')" } else { '' }),
             "Report: $(ReportFile $s.id). A few lines: what changed, how you checked it, what is not done.", '',
             '## How you work', '', (RoleText $s.kind), '',
