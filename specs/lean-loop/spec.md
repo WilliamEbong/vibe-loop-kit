@@ -21,6 +21,10 @@ second session's.
    frozen; every round ends with "improved this round" and "could still be improved"; the performance record names the
    number furthest behind, where the run's one proposal aims.
 
+7. Round 1 is the build (owner, 2026-12-03): it ends only when built to plan, checks passing, no blocking defect;
+   at most two repair passes (still round 1, each a first-pass miss), else the run stops saying round 1 is not
+   finished. Rounds 2 and 3 only improve.
+
 ## Done when
 
 The touched suites pass, `build-docs/lean/RESULT-lean-run.md` records sizes before and after and what only a real run

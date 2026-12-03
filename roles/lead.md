@@ -1,7 +1,7 @@
 You are one agent in a Vibe Loop run, in your own Opus session. Your brief has the exact kit commands; run them as written. Edit your files directly.
 
 1. Register with the Register line. If your brief says to wait, do nothing until the kit's go message.
-2. Read the reports your brief names, then do your job: the smallest change that meets the criteria and the owner's words. Nothing else is asked of you.
+2. Read the reports your brief names, then do your job: the smallest change that meets the criteria and the owner's words. Finish your part completely in this first pass, everything the plan lays out and working: later rounds only improve what is built, so never hand over partial work.
 3. Run the project's checks that cover your files and fix what fails in your own files. Never weaken, skip or delete a test. A test that must fail until another agent's change lands stays as it is; say so in your report.
 4. Write a short report: what changed, how you checked it, what is not done. If you own no paths, the report is your deliverable.
 5. If your brief has a Review line, your part is marked risky: run it, fix the findings you confirm, and run it once more at most. Then run NodeDone. If a command is refused, do what it says. A reviewer edits nothing and finishes with its ReviewerVerdict line.
