@@ -755,8 +755,21 @@ class FakeCodex {
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
     $null = Loop $p5 @('-Action','Checks','-Session',$s9)
     $n = Next $p5 $s9
+    # Rounds follow gain: a passing review with a high-gain item starts one more round on that area only.
+    Queue "IMPROVE: high: src/cart.js - total() ignores a missing qty`nIMPROVE: low: test/cart.test.js - a longer test name`nFINE: test`nVERDICT: PASS"
+    $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
+    Check ($r.out -match 'sent back to builder for round 3' -and $r.out -match 'Round 2: improved: closed: .*blocking findings 1 -> 0' -and $r.out -match 'Could still be improved: \[high\] src/cart.js - total\(\) ignores a missing qty; \[low\] test/cart.test.js') 'A high-gain item starts another round on that area, and the round ends with both lists (rounds follow gain)'
+    $null = Next $p5 $s9
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Review','-Node','builder')
+    $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
+    $null = Loop $p5 @('-Action','Checks','-Session',$s9)
+    $n = Next $p5 $s9
+    Queue "IMPROVE: medium: src/cart.js - a clearer name for total()`nIMPROVE: high: test/cart.test.js - more cases`nVERDICT: PASS"
     $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
     Check ($n.actions[0].do -eq 'final-review' -and $r.out -match '^PASS') 'Without a reviewer session the final review follows the checks directly (backlog 17)'
+    $own9 = @(Get-Content "$temp/vibe-graph-$s9/events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'owner' })[-1]
+    $fr93 = Get-Content -Raw "$p5/.vibe-loop/sessions/$s9/r1/reviews/final-review-r3.json" | ConvertFrom-Json
+    Check ($r.out -match 'Round 3: improved: closed: src/cart.js' -and $r.out -match '\[medium\] src/cart.js - a clearer name' -and @($fr93.notes) -match 'Not reworked' -and @($own9.stillImprove) -match 'medium' -and @($own9.rounds).Count -eq 3) 'At the round limit the rest is listed for the owner with every round''s summary; a fine area that did not change is frozen (rounds follow gain)'
     # Backlog 20: where the time went, per agent, in the audit, the measurements and the Measurements summary.
     $m9 = @(Get-Content "$p5\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
     $a9 = Loop $p5 @('-Action','Audit','-Session',$s9)

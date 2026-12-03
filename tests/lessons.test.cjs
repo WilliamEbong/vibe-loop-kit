@@ -39,10 +39,12 @@ assert.match(third, /L-002 starts its trial/);
 assert.equal(state('L-001'), 'off');
 assert.equal(state('L-002'), 'trial');
 assert.match(third, /\| rounds \| 3 \| 2 \|/);
+assert.match(third, /Furthest behind: rounds 3 against 2 \(\+50%\)/, 'the number furthest behind is named');
 
 // Retirement: L-004 has been used in every run, with no earlier runs without it, so no evidence either way;
 // add runs without it that were faster, then one with it, and it becomes a candidate.
 for (let i = 0; i < 3; i++) run([], 2, 5);
 for (let i = 0; i < 3; i++) run(['L-004'], 2, 12);
 assert.match(run(['L-004'], 2, 12), /Retire L-004\?/);
+assert.match(run([], 1), /Improved against earlier runs: .*rounds 1 \(earlier 2\)/, 'a lower number is listed as improved');
 console.log('lessons.test.cjs: PASS');
