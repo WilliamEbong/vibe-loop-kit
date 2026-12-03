@@ -74,7 +74,7 @@ class FakeCodex {
     $script:engine = 'claude'   # the desktop host; every command line in the brief must carry it
     $script:rev = 2             # run 1 is approved as revision 2 (revision 1 is refused for a changed graph)
     & "$PSScriptRoot\make-trial.ps1" -Path $p1 | Out-Null
-    $cfg1 = Get-Content -Raw "$p1\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg1.maxRounds = 5
+    $cfg1 = Get-Content -Raw "$p1\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg1.maxRounds = 5; $cfg1 | Add-Member -NotePropertyName repairPasses -NotePropertyValue 5 -Force
     [IO.File]::WriteAllText("$p1\.vibe-loop\checks.json",($cfg1 | ConvertTo-Json -Depth 6))
     [void][IO.Directory]::CreateDirectory("$p1\assets")
     [IO.File]::WriteAllText("$p1\assets\theme.css",'body { color: black; }')
@@ -481,6 +481,7 @@ class FakeCodex {
     $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json
     $cfg3 | Add-Member -NotePropertyName stallMinutes -NotePropertyValue 0.02 -Force
     $cfg3.maxRounds = 5
+    $cfg3 | Add-Member -NotePropertyName repairPasses -NotePropertyValue 5 -Force
     # Backlog 8: a check about file names in the builder's folder; its output names only a bare file name.
     $cfg3.checks = @($cfg3.checks) + @([ordered]@{id='names';exe='node';args=@('src/check-names.js');expect='exit 0'})
     # Backlog 6: built output declared with its source; it goes stale when the content agent edits the script.
@@ -623,7 +624,7 @@ class FakeCodex {
     $r = Loop $p3 @('-Action','Audit','-Session',$s7)
     # Backlog 7: the round limit stops the run on findings for one agent; the kit's next step is a fix revision on a
     # smaller saved graph with only that agent, under its node id, so its session is kept.
-    $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg3.maxRounds = 3
+    $cfg3 = Get-Content -Raw "$p3\.vibe-loop\checks.json" | ConvertFrom-Json; $cfg3.maxRounds = 3; $cfg3.repairPasses = 2
     [IO.File]::WriteAllText("$p3\.vibe-loop\checks.json",($cfg3 | ConvertTo-Json -Depth 6))
     [IO.File]::WriteAllText("$p3\docs\build\script.html","<p>Line one. SAVE10 takes 10 percent off.</p>")
     Report $p3 $s7 'content' 'content done.'
@@ -638,7 +639,7 @@ class FakeCodex {
     $n = Next $p3 $s7
     $fixGraph = "$p3\.vibe-loop\graphs\script-and-cart-fix.json"
     $fg = if (Test-Path $fixGraph) { Get-Content -Raw $fixGraph | ConvertFrom-Json } else { $null }
-    Check ($r.out -match 'STOP' -and $n.actions[0].do -eq 'propose' -and $n.actions[0].graph -eq 'script-and-cart-fix' -and $fg -and @($fg.nodes).Count -eq 1 -and $fg.nodes[0].id -eq 'builder' -and !@($fg.nodes[0].after).Count -and [IO.File]::ReadAllText($n.actions[0].findings) -match 'applyDiscount is still missing') 'At the round limit with findings for one agent, Next proposes a fix revision on a smaller graph with only that agent (backlog 7)'
+    Check ($r.out -match 'STOP' -and $n.actions[0].do -eq 'stopped' -and $n.actions[0].say -match 'Round 1 is not finished' -and $n.actions[0].say -match 'never present it as done' -and $n.actions[0].say -match 'script-and-cart-fix' -and $fg -and @($fg.nodes).Count -eq 1 -and $fg.nodes[0].id -eq 'builder' -and !@($fg.nodes[0].after).Count -and [IO.File]::ReadAllText("$p3\.vibe-loop\sessions\$s7\r1\findings\fix-revision-r3.md") -match 'applyDiscount is still missing') 'Round 1 not finished after two repair passes stops and says so plainly; the fix revision on a smaller graph is ready for the owner (owner 2026-12-03, backlog 7)'
     $fixProp = [ordered]@{} + $prop3; $fixProp.graph = 'script-and-cart-fix'; $fixProp.criteria = '1. src/cart.js exports applyDiscount.'
     [IO.File]::WriteAllText("$fixture\p7fix.json",($fixProp | ConvertTo-Json -Depth 4))
     $null = Loop $p3 @('-Action','Propose','-Session',$s7,'-Revision','1','-ProposalFile',"$fixture\p7fix.json")
@@ -758,7 +759,7 @@ class FakeCodex {
     # Rounds follow gain: a passing review with a high-gain item starts one more round on that area only.
     Queue "IMPROVE: high: src/cart.js - total() ignores a missing qty`nIMPROVE: low: test/cart.test.js - a longer test name`nFINE: test`nVERDICT: PASS"
     $r = Loop $p5 @('-Action','FinalReview','-Session',$s9)
-    Check ($r.out -match 'sent back to builder for round 3' -and $r.out -match 'Round 2: improved: closed: .*blocking findings 1 -> 0' -and $r.out -match 'Could still be improved: \[high\] src/cart.js - total\(\) ignores a missing qty; \[low\] test/cart.test.js') 'A high-gain item starts another round on that area, and the round ends with both lists (rounds follow gain)'
+    Check ($r.out -match 'sent back to builder for round 3' -and $r.out -match 'Round 1, repair pass 1: built to plan: yes\. improved: closed: .*blocking findings 1 -> 0' -and $r.out -match 'Could still be improved: \[high\] src/cart.js - total\(\) ignores a missing qty; \[low\] test/cart.test.js') 'A high-gain item starts another round on that area, and the round ends with both lists (rounds follow gain)'
     $null = Next $p5 $s9
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','Review','-Node','builder')
     $null = Agent $p5 $s9 'claude-b9' 'local_b9' @('-Action','NodeDone','-Node','builder')
@@ -769,7 +770,9 @@ class FakeCodex {
     Check ($n.actions[0].do -eq 'final-review' -and $r.out -match '^PASS') 'Without a reviewer session the final review follows the checks directly (backlog 17)'
     $own9 = @(Get-Content "$temp/vibe-graph-$s9/events.jsonl" | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.kind -eq 'owner' })[-1]
     $fr93 = Get-Content -Raw "$p5/.vibe-loop/sessions/$s9/r1/reviews/final-review-r3.json" | ConvertFrom-Json
-    Check ($r.out -match 'Round 3: improved: closed: src/cart.js' -and $r.out -match '\[medium\] src/cart.js - a clearer name' -and @($fr93.notes) -match 'Not reworked' -and @($own9.stillImprove) -match 'medium' -and @($own9.rounds).Count -eq 3) 'At the round limit the rest is listed for the owner with every round''s summary; a fine area that did not change is frozen (rounds follow gain)'
+    $m9r = @(Get-Content "$p5\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
+    Check ($m9r.rounds -eq 2 -and $m9r.passes -eq 3 -and $m9r.firstPassMisses -eq 1 -and $m9r.round1Done) 'A repair pass is a first-pass miss in the measurements, and rounds count only round 1 and the improvement rounds (owner 2026-12-03)'
+    Check ($r.out -match 'Round 2: improved: closed: src/cart.js' -and $r.out -match '\[medium\] src/cart.js - a clearer name' -and @($fr93.notes) -match 'Not reworked' -and @($own9.stillImprove) -match 'medium' -and @($own9.rounds).Count -eq 3) 'At the round limit the rest is listed for the owner with every round''s summary; a fine area that did not change is frozen (rounds follow gain)'
     # Backlog 20: where the time went, per agent, in the audit, the measurements and the Measurements summary.
     $m9 = @(Get-Content "$p5\.vibe-loop\measurements.jsonl" | ForEach-Object { $_ | ConvertFrom-Json })[-1]
     $a9 = Loop $p5 @('-Action','Audit','-Session',$s9)
