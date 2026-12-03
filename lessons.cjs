@@ -104,6 +104,10 @@ function settle(project, session, revision) {
     const base = median(earlier.map(r => value(r, n)).filter(v => v !== null));
     return '| ' + n + ' | ' + (value(run, n) ?? '-') + ' | ' + (base === null ? '-' : +base.toFixed(1)) + ' |';
   });
+  // Across runs: which numbers got better, and the one furthest behind, where the run's one proposal should aim.
+  const gaps = NUMBERS.map(n => { const b = median(earlier.map(r => value(r, n)).filter(v => v !== null)), v = value(run, n); return b && v !== null ? { n, v, b, d: (v - b) / b } : null; }).filter(Boolean);
+  const better = gaps.filter(g => g.d < 0).map(g => g.n + ' ' + g.v + ' (earlier ' + +g.b.toFixed(1) + ')');
+  const worst = gaps.filter(g => g.d > 0.1).sort((a, b) => b.d - a.d)[0];
   const file = load(project), said = [], used = run.lessons || [];
   let changed = false;
   // Trials: each run that used the change adds one difference against earlier runs without it.
@@ -132,6 +136,9 @@ function settle(project, session, revision) {
   const text = ['# Performance, revision ' + revision, '',
     'This run against the median of ' + earlier.length + ' earlier comparable run(s) (same graph, else same size). Lower is better.', '',
     '| Number | This run | Earlier |', '|---|---|---|', ...table, '',
+    'Improved against earlier runs: ' + (better.length ? better.join(', ') : earlier.length ? 'none' : 'no earlier run to compare') + '.',
+    worst ? 'Furthest behind: ' + worst.n + ' ' + worst.v + ' against ' + +worst.b.toFixed(1) + ' (+' + Math.round(worst.d * 100) + '%). Aim this run\'s one proposal at it.'
+      : 'Furthest behind: none; no number is more than 10% behind the earlier runs. Propose nothing unless the records show a problem.',
     'Lessons active: ' + (used.length ? used.join(', ') : 'none') + '.', ...said].join('\n');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(record, text + '\n', 'utf8');
