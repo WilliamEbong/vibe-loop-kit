@@ -55,7 +55,8 @@ function AuditAction {
         $facts = TranscriptFacts $(if ($n.transcript) { $n.transcript } else { FindTranscript $n.claudeId })
         if (!$n.session) { Line $false 'R2' "$($n.spec.label) is a real session" 'no session registered'; continue }
         $models = if ($facts) { @($facts.models.Keys) } else { @() }
-        Line (!$facts -or [bool]@($models | Where-Object { $_ -match '(?i)opus' }).Count) 'R2' "$($n.spec.label) is a real session on Opus" "session '$($n.session)', $(if ($facts) { "transcript models: $(if ($models.Count) { $models -join ', ' } else { 'none recorded' })" } else { 'transcript not found (model not confirmed)' })"
+        if (!$facts) { $lines.Add(("{0,-8}{1,-4} {2}: {3}" -f 'UNCHECKED','R2',"$($n.spec.label) is a real session on Opus","session '$($n.session)', transcript not found, so the model is not checked")); continue }
+        Line ([bool]@($models | Where-Object { $_ -match '(?i)opus' }).Count) 'R2' "$($n.spec.label) is a real session on Opus" "session '$($n.session)', $(if ($facts) { "transcript models: $(if ($models.Count) { $models -join ', ' } else { 'none recorded' })" } else { 'transcript not found (model not confirmed)' })"
     }
     # Per-agent reviews only on nodes the plan marked risky.
     foreach ($n in @($work | Where-Object { $_.spec.review })) {
