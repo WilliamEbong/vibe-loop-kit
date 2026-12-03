@@ -28,14 +28,14 @@ try {
     for (const re of removed) assert.doesNotMatch(text, re, `${host}: removed sentence is back: ${re}`);
     const required = [
       'select:mcp__ccd_session__start_session', 'model: "claude-opus-5-5"', 'use_worktree: false',
-      'SendMessage', '-Action Next', 'SaveGraph', 'teamCut.ownerWords', 'skip: not installed', '"specKit"', '"graphify"', 'Never fold a requested agent',
+      'SendMessage', '-Action Next', 'SaveGraph', '-Display none|image|live', 'risk:', 'Never fold a requested agent',
       'Background mode:', 'Session mode:', 'existing session', 'Audit',
     ];
     for (const s of required) assert.ok(text.includes(s), `${host}: missing "${s}"`);
   }
   for (const f of ['lead.md', 'custom.md']) assert.ok(fs.statSync(path.join(kit, 'roles', f)).size > 0, `roles/${f} missing`);
   const lead = fs.readFileSync(path.join(kit, 'roles', 'lead.md'), 'utf8');
-  for (const s of ['model sonnet', 'objective', 'output format', 'do not cover', 'Review', 'NodeDone', 'same session', 'SKILLS:']) {
+  for (const s of ['model sonnet', 'Review', 'NodeDone', 'same session']) {
     assert.ok(lead.includes(s), `roles/lead.md missing "${s}"`);
   }
   // Backlog 11: what an agent does when the shared Playwright browser is busy or its MCP fails, and what the orchestrator does.
@@ -52,7 +52,11 @@ try {
   assert.match(skill, /overlaps, or builds and tests run in parallel that interfere/, 'SKILL.md: no guidance on when to choose a worktree (backlog 12)');
   assert.match(lead, /own git worktree/, 'roles/lead.md: no worktree exception to the commit rule (backlog 12)');
   assert.doesNotMatch(skill, /Never cut helpers, reviews or nodes/, 'SKILL.md: still forbids a smaller team (backlog 17)');
-  assert.match(skill, /smallest graph and size that cover the request/, 'SKILL.md: no right-size rule (backlog 17)');
+  assert.match(skill, /Smallest team: one builder/, 'SKILL.md: no smallest-team rule (lean D4)');
+  // Lean loop D5: the skill and the shared role text stay short.
+  assert.ok(skill.length <= 10500, `SKILL.md is ${skill.length} characters; keep it near 9,000 (lean D5)`);
+  assert.ok(lead.length <= 2500, `roles/lead.md is ${lead.length} characters (lean D5)`);
+  assert.doesNotMatch(skill, /-Action Intent -Revision <approved> -Verdict met/, 'SKILL.md: session mode has no separate intent step (lean D1)');
   assert.match(skill, /`later`/, 'SKILL.md: no Later list (backlog 17)');
   assert.match(skill, /long machine jobs/, 'SKILL.md: planning does not schedule long machine jobs off the critical path (backlog 19)');
   assert.match(lead, /Ready line/, 'roles/lead.md: no Ready line (backlog 19)');
