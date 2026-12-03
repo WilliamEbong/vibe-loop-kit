@@ -26,6 +26,7 @@ param(
     [int]$Minutes,
     [switch]$Peek,
     [switch]$Detach,
+    [ValidateSet('none','image','live')][string]$Display,
     [switch]$NoViewer,
     [switch]$NoBrowser
 )
@@ -123,10 +124,14 @@ for ($try = 0; ; $try++) {
 }
 try {
     if ($newSession) {
-        [IO.File]::WriteAllText($manifest,(@{project=$projectPath;engine=$Engine} | ConvertTo-Json),$utf8)
+        if ($Action -eq 'Begin' -and !$Display) { throw 'Begin needs -Display none, image or live: ask the owner once which they want, unless they already said.' }
+        [IO.File]::WriteAllText($manifest,(@{project=$projectPath;engine=$Engine;display="$Display"} | ConvertTo-Json),$utf8)
     }
     $meta = (FileText $manifest) | ConvertFrom-Json
     if ($meta.project -ne $projectPath -or $meta.engine -ne $Engine) { throw 'This session belongs to another project or engine.' }
+    # Lean loop (D6): the owner's display choice for this run, made at Begin. A session from before it shows the live window.
+    $display = if ($meta.display) { "$($meta.display)" } else { 'live' }
+    $liveViewer = $display -eq 'live' -and $env:VIBE_LOOP_VIEWER -ne 'none'
     # A running run.ps1 holds events.jsonl open for writing; share it. Skip a partial line it is still writing.
     function ReadEvents { if ([IO.File]::Exists($events)) {
         $reader = New-Object IO.StreamReader((New-Object IO.FileStream($events,'Open','Read','ReadWrite')),$utf8)
@@ -214,7 +219,7 @@ try {
         if ($NoViewer) { return }
         # Preview mode never launches workers; it restarts a stopped viewer on its saved address.
         $viewTask = if ($latest) { $latest.task } else { ($history | Where-Object kind -eq 'working' | Select-Object -First 1).text }
-        if ($viewTask) { "Viewer: $(& "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $viewTask -LiveDirectory $dir -PreviewOnly -NoBrowser)" }
+        if ($viewTask -and $liveViewer) { "Viewer: $(& "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $viewTask -LiveDirectory $dir -PreviewOnly -NoBrowser)" }
         # Contract A14: where the plan, the log and the handoff live, and the latest log lines.
         "Plan: $(Join-Path $sessionFolder 'plan.md')"
         "Log: $(Join-Path $sessionFolder 'log.md')"
@@ -286,7 +291,7 @@ try {
         if ($Action -eq 'Audit') { $out = @(AuditAction); $lock.Dispose(); $out | Select-Object -SkipLast 1; exit [int]$out[-1] }
         if ($Action -eq 'Next') {
             # Like Status, restart a viewer that stopped mid-run, on its saved address. Wait's peeks never start one.
-            if (!$Peek -and [IO.File]::Exists((Join-Path $dir 'ready')) -and $latest) { try { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser | Out-Null } catch { } }
+            if (!$Peek -and $liveViewer -and [IO.File]::Exists((Join-Path $dir 'ready')) -and $latest) { try { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser | Out-Null } catch { } }
             if (!$sessionRun -or $phase -ne 'approved') {
                 $say = switch ($phase) { 'planning' { if ($latest -and [int]$latest.revision -ge 1 -and (!$approved -or [int]$latest.revision -gt [int]$approved.revision) -and !($sentBack -and !$fixProposed) -and !($intentGap -and [int]$latest.revision -le [int]$intentGap.revision)) { 'approve' } else { 'propose' } } 'intent' { 'intent' } 'review' { 'wait-owner' } 'stopped' { 'stopped' } default { 'finished' } }
                 $text = @{propose='Propose a revision.';approve='A proposal waits for approval.';intent=$(if ($intentWait.held) { "$($intentWait.held) Check it against the request, then record -Action Intent." } else { 'The run passed. Check it against the request, then record -Action Intent.' });'wait-owner'='Waiting for the owner to accept or send back.';stopped='The run stopped. Read the reason in the log and propose the next revision.';finished='The run is finished. Run -Action Audit and report.'}[$say]
@@ -298,7 +303,6 @@ try {
                     $act = [ordered]@{do='propose';say="The round limit stopped the run with findings for $(@($lastEnd[0].fixNodes) -join ' and ') only. Propose the fix as the next revision (-Revision $($latest.revision)) with graph '$($lastEnd[0].fixGraph)' (saved: only those agents, under the same node ids, so their sessions take the fix), the same size and skills, and criteria that name each finding in the findings file as fixed. Then approve it.";graph=$lastEnd[0].fixGraph;nodes=@($lastEnd[0].fixNodes);findings=$lastEnd[0].fixFindings}
                 }
                 if ($say -eq 'approve') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Approve -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($latest.revision)" }
-                if ($say -eq 'wait-owner' -and $approved.run -eq 'session') { $tc = ($history | Where-Object { $_.kind -eq 'proposal' -and [int]$_.revision -eq [int]$approved.revision } | Select-Object -Last 1).teamCut; if ($tc -and (@(TeamCuts (BoundLine 'GRAPH')).Count -or [int](BoundLine 'TEAM').fixRounds -lt $SessionSizeRow["$((BoundLine 'TEAM').size)"][3])) { $act.say += " REDUCED team, owner's words: $($tc.ownerWords)" } }
                 JsonOut ([ordered]@{session=$Session;revision=$(if ($latest) { [int]$latest.revision } else { 0 });round=0;state=$phase;actions=@($act)})
                 return
             }
@@ -409,8 +413,9 @@ try {
     if ($Action -eq 'Begin') {
         if (!$newSession -or !$Task.Trim()) { throw 'Begin requires a new session and a task.' }
         Emit ([ordered]@{kind='working';role='planner';text=$Task})
-        Write-Output "Session $Session | planning | revision 0"
-        & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $Task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser
+        Write-Output "Session $Session | planning | revision 0 | display $display"
+        if ($liveViewer) { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $Task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser }
+        elseif ($display -eq 'image') { 'The graph picture is written when the plan is proposed.' }
         return
     }
     if ($Action -eq 'Propose') {
@@ -514,7 +519,7 @@ try {
             foreach ($i in 0,1) { $lead = @('builder','tester')[$i]; if ($team[$lead].scouts -lt $row[$i]) { $cuts += "$lead helpers $($team[$lead].scouts) of $($row[$i])" }; if (!$team[$lead].review) { $cuts += "$lead review off" } }
             if ($team.reviewer.scouts -lt $row[2]) { $cuts += "reviewer helpers $($team.reviewer.scouts) of $($row[2])" }
         }
-        if ($team.fixRounds -lt $row[3]) { $cuts += "fix rounds $($team.fixRounds) of $($row[3])" }
+        if (!$runSession -and $team.fixRounds -lt $row[3]) { $cuts += "fix rounds $($team.fixRounds) of $($row[3])" }
         if ($cuts.Count -and !$teamCut) { throw "This plan is smaller than the $size team ($($cuts -join '; ')). That needs the owner's own words: add teamCut.ownerWords, or keep the default team." }
         $team.source = if ($p.PSObject.Properties['team']) { 'proposal' } else { 'default' }
         # The fewest model calls this plan can make: each lead's call, its plan call and scouts, its review, and the final review.
@@ -604,8 +609,10 @@ try {
             $skills = SkillChoices $p
             $resolved = ResolveGraph $p.graph
             $graphSpec = NormalizeGraph $resolved.graph ((FileText $checks) | ConvertFrom-Json) $size $(if ($resolved.file) { 'project' } else { '' })
-            $cuts = @(TeamCuts $graphSpec)
-            if ($cuts.Count -and !$teamCut) { throw "This graph is smaller than the $size team ($($cuts -join '; ')). That needs the owner's own words: add teamCut.ownerWords, or raise the helpers." }
+            # Lean loop (D4): criteria come only from the owner's sentences. A warning, not a refusal.
+            $ownerSentences = @([regex]::Split($p.task.Trim(),'(?<=[.!?])\s+|\r?\n') | Where-Object { $_.Trim() }).Count
+            $criteriaLines = @($p.criteria -split '\r?\n' | Where-Object { $_ -match '^\s*\d+[.)]' }).Count
+            if ($criteriaLines -gt $ownerSentences + 2) { Write-Output "Warning: $criteriaLines numbered criteria for $ownerSentences sentence(s) of the owner's request. Keep only criteria an owner sentence asks for; put the rest in later." }
             # Backlog 21: a time budget from the last comparable run unless the plan sets one; a plan's budget above it needs a reason.
             $fraction = BudgetFraction ((FileText $checks) | ConvertFrom-Json)
             $last = LastComparableRun $projectPath $graphSpec.id $size
@@ -640,7 +647,7 @@ try {
                     if ($last -and $last.minutes) { $finish = [double](@(@($last.minutes.PSObject.Properties | Where-Object { $_ }) | ForEach-Object { [double]$_.Value.working + [double]$_.Value.review + [double]$_.Value.waiting }) + 0 | Measure-Object -Maximum).Maximum; $overhead = [Math]::Max(0,[double]$last.elapsedMinutes - $finish) }
                     $total = [Math]::Round([double](@(@($graphSpec.nodes) | ForEach-Object { & $longest $_.id }) | Measure-Object -Maximum).Maximum + $overhead,1)
                     if ($total -gt $budget.minutes) {
-                        $fitLine = "Warning: on this project's past timings this plan takes about $total minutes, over its time budget of $($budget.minutes) minutes. $(if (@($graphSpec.nodes).Count -gt 1 -or $size -ne 'small') { "A smaller plan would fit better: one agent, the checks and one final review (size small, a saved graph with reviewer: false)." } else { 'Cut the criteria to what the owner asked for, or set minutesBudget with budgetReason.' }) The choice is yours."
+                        $fitLine = "Warning: on this project's past timings this plan takes about $total minutes, over its time budget of $($budget.minutes) minutes. $(if (@($graphSpec.nodes).Count -gt 1 -or $size -ne 'small') { "A smaller plan would fit better: one agent, the checks and one final review." } else { 'Cut the criteria to what the owner asked for, or set minutesBudget with budgetReason.' }) The choice is yours."
                     }
                 }
             }
@@ -671,7 +678,8 @@ try {
             Write-Output "Session $Session | revision $next | awaiting approval | session mode, graph $($graphSpec.id): $(@($graphSpec.nodes | ForEach-Object { $_.label }) -join ', ')"
             Write-Output $budgetLine
             if ($fitLine) { Write-Output $fitLine }
-            if ($env:VIBE_LOOP_VIEWER -ne 'none') { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1) }
+            if ($liveViewer) { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1) }
+            elseif ($display -eq 'image') { "Graph picture: $(GraphSvg $graphSpec (Join-Path $sessionFolder 'graph.svg'))" }
             return
         }
         if ($p.graph -cnotin 'standard','investigate-first' -or $p.workOrder -cnotin 'parallel','test-first','build-first' -or $p.allowSpecialist -isnot [bool]) { throw 'Unsupported graph, order or specialist setting.' }
@@ -719,7 +727,7 @@ try {
         }
         Emit $event
         Write-Output "Session $Session | revision $next | awaiting approval"
-        & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1)
+        if ($display -eq 'live') { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $p.task -LiveDirectory $dir -PreviewOnly -NoBrowser:($NoBrowser -or $next -gt 1) }
         return
     }
     if (!$latest -or $Revision -lt 1) { throw 'A displayed proposal is required.' }
@@ -736,8 +744,8 @@ try {
     $cfgNow = (FileText $checks) | ConvertFrom-Json
     $sessionPlan = $latest.run -eq 'session'
     $models = if ($sessionPlan) {
-        foreach ($n in @($latest.graphSpec.nodes)) { "- $($n.label) ($($n.kind), Opus session, $($n.helpers) Sonnet helper(s), Codex review $(if ($n.review) { 'on' } else { 'off' })): owns $(if (@($n.paths).Count) { @($n.paths) -join ', ' } else { 'no project files' }). $($n.job)" }
-        if ($latest.graphSpec.reviewer) { "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)" } else { '- No reviewer session (a small plan): the final Codex review follows the checks.' }
+        foreach ($n in @($latest.graphSpec.nodes)) { "- $($n.label) ($($n.kind), Opus session, $($n.helpers) Sonnet helper(s), $(if ($n.review) { "own Codex review, risky: $($n.risk)" } else { 'no own review' })): owns $(if (@($n.paths).Count) { @($n.paths) -join ', ' } else { 'no project files' }). $($n.job)" }
+        if ($latest.graphSpec.reviewer) { "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)" } else { '- No reviewer session: one final Codex review follows the checks.' }
     } else { foreach ($role in 'builder','tester','reviewer','investigator','specialist') {
         $model = if ($Engine -eq 'claude' -and ((FileText (Join-Path $PSScriptRoot "claude\headers\$role.yml")) -match '(?m)^model:\s*(\S+)')) { $Matches[1] } else { 'the Codex CLI default' }
         "- $role ($model): $(if ($latest.$role) { $latest.$role } else { 'consulted only when the graph calls for it' })"
@@ -777,7 +785,7 @@ try {
         $approved = $history | Where-Object kind -eq 'approved' | Select-Object -Last 1
         Write-Output "Session $Session | revision $Revision approved | session mode | plan: $(Join-Path $sessionFolder 'plan.md')"
         JsonOut (NextActions)
-        if ($env:VIBE_LOOP_VIEWER -ne 'none') { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser | Out-Null }
+        if ($liveViewer) { & "$PSScriptRoot/start.ps1" -Project $projectPath -Engine $Engine -Task $latest.task -LiveDirectory $dir -PreviewOnly -NoBrowser:$NoBrowser | Out-Null }
         return
     }
 } finally { $lock.Dispose() }
