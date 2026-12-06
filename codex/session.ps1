@@ -344,7 +344,7 @@ function DiffChunks([string[]]$rels,[int]$max=150000,[string]$base=(BaselineDir)
         $a = $old[$rel]; $b = $new[$rel]
         if ($a -and $b -and (Get-FileHash -LiteralPath $a).Hash -eq (Get-FileHash -LiteralPath $b).Hash) { continue }
         if ($git -and $a -and $b) {
-            $d = & $git.Source -c core.autocrlf=false diff --no-index --no-color -- $a $b 2>$null | Out-String
+            $d = & $git.Source -c core.autocrlf=false -c core.safecrlf=false diff --no-index --no-color -- $a $b 2>$null | Out-String
             $global:LASTEXITCODE = 0
             $d = $d.Replace(($a -replace '\\','/'),"a/$rel").Replace(($b -replace '\\','/'),"b/$rel")
             $parts.Add("=== $rel (changed)`n$d")
