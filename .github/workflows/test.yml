@@ -1,0 +1,19 @@
+# Session-mode tests on macOS and Windows under PowerShell 7, plus the node tests.
+# Background mode, viewer and runner tests need Windows PowerShell 5.1 or a browser; run them locally.
+name: test
+on: [push, pull_request]
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # macOS: a temp folder without the /var -> /private/var link, so git and the kit agree on paths.
+      - run: pwsh -NoProfile -File tests/bootstrap.tests.ps1
+        env: { TMPDIR: "${{ runner.temp }}" }
+      - run: pwsh -NoProfile -File tests/session.tests.ps1
+        env: { TMPDIR: "${{ runner.temp }}" }
+      - run: node tests/skill-text.test.cjs && node tests/lessons.test.cjs && node tests/notes.test.cjs && node tests/origin.test.cjs && node defaults/catalog.test.cjs
