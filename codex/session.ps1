@@ -435,8 +435,9 @@ function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
         $argv = @($cli.prefix) + @('exec','--ephemeral','--disable','shell_tool','--disable','unified_exec','--ignore-user-config','--skip-git-repo-check','-s','read-only','-C',$projectPath,'-o',$out,'-')
         $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60))
     } else {
-        # Read and search tools only, no MCP servers, nothing saved; the ids of a calling Claude Code session are not passed on.
-        $argv = @($cli.prefix) + @('-p','--no-session-persistence','--tools','Read,Grep,Glob','--strict-mcp-config')
+        # Read and search tools only; safe mode skips the user's CLAUDE.md, hooks, plugins and MCP servers; nothing saved;
+        # the ids of a calling Claude Code session are not passed on.
+        $argv = @($cli.prefix) + @('-p','--no-session-persistence','--tools','Read,Grep,Glob','--safe-mode')
         $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60)) $projectPath @('CLAUDECODE','CLAUDE_CODE_ENTRYPOINT','CLAUDE_CODE_SESSION_ID','CLAUDE_CODE_HOST_SESSION_ID','CLAUDE_CODE_CHILD_SESSION','CLAUDE_CODE_SESSION_ATTENDED','CLAUDE_CODE_MESSAGING_SOCKET','CLAUDE_CODE_MESSAGING_TOKEN')
         WriteText $out "$($r.stdout)"
     }
@@ -655,7 +656,7 @@ function ProveTest($v,$n,[string]$testRel) {
     $copy = Join-Path ([IO.Path]::GetTempPath()) ('vibe-proof-' + [guid]::NewGuid().ToString('N'))
     try {
         if ($IsWin) { & robocopy.exe $projectPath $copy /E /XD .git node_modules .vibe-loop /NFL /NDL /NJH /NJS /NP | Out-Null }
-        else { & rsync -a --exclude .git --exclude node_modules --exclude .vibe-loop "$projectPath/" $copy | Out-Null }
+        else { & rsync -a --exclude .git --exclude node_modules --exclude .vibe-loop "$projectPath/" $copy | Out-Null; if ($LASTEXITCODE -ne 0) { throw "Could not copy the project for the test proof (rsync exited $LASTEXITCODE)." } }
         if (Test-Path -LiteralPath (Join-Path $projectPath 'node_modules')) { [void](New-Item -ItemType $(if ($IsWin) { 'Junction' } else { 'SymbolicLink' }) -Path (Join-Path $copy 'node_modules') -Value (Join-Path $projectPath 'node_modules')) }
         $snap = $prefix[0].FullName
         $relList = (FileText (Join-Path $snap '.paths.json')) | ConvertFrom-Json

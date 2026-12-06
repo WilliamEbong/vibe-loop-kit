@@ -854,7 +854,7 @@ if [ -n "$first" ]; then rm "$reply"; fi
         Queue "FINDING: src/cart.js:2 - criterion 1: the empty cart check is missing a test`nVERDICT: REVISE"
         $r = Agent $p6 $s11 'claude-b11' 'local_b11' @('-Action','Review','-Node','builder')
         $rec6 = Get-Content -Raw "$p6/.vibe-loop/sessions/$s11/r1/reviews/builder-r1-1.json" | ConvertFrom-Json
-        Check ($r.out -match 'Review 1 of round 1: revise' -and $r.out -match 'FINDING: src/cart.js:2' -and $r.out -match 'blind Claude review' -and $rec6.reviewer -eq 'claude' -and $rec6.process.exe -like '*claude*') 'No Codex CLI: a fake claude answers, its FINDING comes back as a finding and the record names the reviewer'
+        Check ($r.out -match 'Review 1 of round 1: revise' -and $r.out -match 'FINDING: src/cart.js:2' -and $r.out -match 'blind Claude review' -and $rec6.reviewer -eq 'claude' -and $rec6.process.exe -like '*claude*' -and (@($rec6.process.args) -join ' ') -ceq '-p --no-session-persistence --tools Read,Grep,Glob --safe-mode') 'No Codex CLI: a fake claude answers, its FINDING comes back as a finding and the record names the reviewer'
         $r = Agent $p6 $s11 'claude-b11' 'local_b11' @('-Action','Review','-Node','builder')
         $rec6 = Get-Content -Raw "$p6/.vibe-loop/sessions/$s11/r1/reviews/builder-r1-2.json" | ConvertFrom-Json
         Check ($r.out -match 'Review 2 of round 1: pass' -and $rec6.reviewer -eq 'claude' -and $rec6.state -eq 'pass') 'No Codex CLI: a PASS from the blind Claude review passes'

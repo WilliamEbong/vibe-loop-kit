@@ -172,20 +172,20 @@ try {
     $beat = $null
     $beatFile = Join-Path $dir 'heartbeat.json'
     if ([IO.File]::Exists($beatFile)) { try { $beat = (FileText $beatFile) | ConvertFrom-Json } catch { } }
-    if ($beat -and $approved.utc -and [DateTime]::Parse($beat.utc).ToUniversalTime() -lt [DateTime]::Parse($approved.utc).ToUniversalTime()) { $beat = $null }
+    if ($beat -and $approved.utc -and [DateTime]::Parse((UtcText $beat.utc)).ToUniversalTime() -lt [DateTime]::Parse((UtcText $approved.utc)).ToUniversalTime()) { $beat = $null }
     $deadRun = $false
     $sessionRun = $approved -and $approved.run -eq 'session'
     if ($phase -eq 'approved' -and !$sessionRun) {
-        $beatAge = if ($beat) { ([DateTime]::UtcNow - [DateTime]::Parse($beat.utc).ToUniversalTime()).TotalSeconds } else { $null }
+        $beatAge = if ($beat) { ([DateTime]::UtcNow - [DateTime]::Parse((UtcText $beat.utc)).ToUniversalTime()).TotalSeconds } else { $null }
         $alive = $beat -and (Get-Process -Id ([int]$beat.pid) -ErrorAction SilentlyContinue)
-        $approvedAge = if ($approved.utc) { ([DateTime]::UtcNow - [DateTime]::Parse($approved.utc).ToUniversalTime()).TotalSeconds } else { ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($events)).TotalSeconds }
+        $approvedAge = if ($approved.utc) { ([DateTime]::UtcNow - [DateTime]::Parse((UtcText $approved.utc)).ToUniversalTime()).TotalSeconds } else { ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($events)).TotalSeconds }
         if (($beat -and (!$alive -or $beatAge -gt 120)) -or (!$beat -and $approvedAge -gt 120)) {
             $deadRun = $true
             $phase = if ([int]$latest.revision -gt [int]$approvedRevision) { 'planning' } else { 'stopped' }
         }
     }
     if ($Action -eq 'Status') {
-        $lastActivity = if ($beat) { [int]([DateTime]::UtcNow - [DateTime]::Parse($beat.lastActivityUtc).ToUniversalTime()).TotalSeconds } else { $null }
+        $lastActivity = if ($beat) { [int]([DateTime]::UtcNow - [DateTime]::Parse((UtcText $beat.lastActivityUtc)).ToUniversalTime()).TotalSeconds } else { $null }
         $runState = switch ($phase) {
             'approved' {
                 $since = @($history | Select-Object -Skip ([array]::LastIndexOf(@($history), $approved) + 1))
@@ -246,7 +246,7 @@ try {
             # Only a file inside the project's confirmed test paths may be removed.
             $cfgUndo = (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json
             $target = [IO.Path]::GetFullPath((Join-Path $projectPath $entry.path))
-            $inTests = @($cfgUndo.testPaths | Where-Object { $base = [IO.Path]::GetFullPath((Join-Path $projectPath $_)).TrimEnd('\'); $target -eq $base -or $target.StartsWith("$base\",[StringComparison]::OrdinalIgnoreCase) }).Count
+            $inTests = @($cfgUndo.testPaths | Where-Object { $base = [IO.Path]::GetFullPath((Join-Path $projectPath $_)).TrimEnd('\','/'); $target -eq $base -or $target.StartsWith("$base$([IO.Path]::DirectorySeparatorChar)",[StringComparison]::OrdinalIgnoreCase) }).Count
             if (!$inTests) { throw "$Item names a file outside the test paths; remove it by hand." }
             # Refuse a path through a link or junction, which could lead outside the test paths.
             for ($at = $target; $at -and $at.Length -gt $projectPath.Length; $at = [IO.Path]::GetDirectoryName($at)) {
@@ -425,7 +425,7 @@ try {
     if ($Action -eq 'Propose') {
         # A proposal file inside the project would reach the workers as a project file; keep it in the system temp folder.
         $proposalPath = (Resolve-Path -LiteralPath $ProposalFile).Path
-        if ($proposalPath.StartsWith($projectPath.TrimEnd('\') + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Save the proposal file outside the project, for example in the system temp folder.' }
+        if ($proposalPath.StartsWith($projectPath.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Save the proposal file outside the project, for example in the system temp folder.' }
         $p = (FileText $proposalPath) | ConvertFrom-Json
         # Session mode (contract section 1): the graph names the agents; no builder/tester/reviewer briefs.
         $runSession = $false
