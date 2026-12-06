@@ -27,7 +27,8 @@ try {
     [void][IO.Directory]::CreateDirectory("$fixture/claude-only")
     function FakeExe([string]$file,[string]$csharp,[string]$sh) {
         # PowerShell 7 cannot build a console program with Add-Type; Windows PowerShell can.
-        if ($isWin) { & powershell.exe -NoProfile -Command { param($f,$c) Add-Type -OutputAssembly "$f.exe" -OutputType ConsoleApplication -TypeDefinition $c } -args $file,$csharp }
+        if ($isWin -and $PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -OutputAssembly "$file.exe" -OutputType ConsoleApplication -TypeDefinition $csharp }
+        elseif ($isWin) { & powershell.exe -NoProfile -Command { param($f,$c) Add-Type -OutputAssembly "$f.exe" -OutputType ConsoleApplication -TypeDefinition $c } -args $file,$csharp | Out-Null }
         else { [IO.File]::WriteAllText($file,$sh.Replace("`r`n","`n")); & chmod +x $file }
     }
     $fakeCs = @'
