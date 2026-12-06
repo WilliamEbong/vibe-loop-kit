@@ -91,15 +91,15 @@ function RelPath([string]$p,[string]$field) {
     if ($top -in $SessionProtected) { throw "$field may not own $top." }
     return $r
 }
-function SamePath([string]$a,[string]$b) { $a -and $b -and [IO.Path]::GetFullPath($a).TrimEnd('\') -eq [IO.Path]::GetFullPath($b).TrimEnd('\') }
+function SamePath([string]$a,[string]$b) { $a -and $b -and [IO.Path]::GetFullPath($a).TrimEnd('\','/') -eq [IO.Path]::GetFullPath($b).TrimEnd('\','/') }
 # git in a folder; exit, output and error text. A missing git is exit -1.
 function GitRun([string[]]$argv,[string]$cwd=$projectPath) {
-    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $git = Get-Command (Exe 'git') -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$git) { return @{exit=-1;out='';err='git was not found'} }
     $r = RunProcess $git.Source $argv '' 60 $cwd
     return @{exit=$r.exit;out="$($r.stdout)".Trim();err="$($r.stderr)".Trim()}
 }
-function RepoTop([string]$dir) { $r = GitRun @('rev-parse','--show-toplevel') $dir; if ($r.exit -eq 0 -and $r.out) { $r.out -replace '/','\' } else { '' } }
+function RepoTop([string]$dir) { $r = GitRun @('rev-parse','--show-toplevel') $dir; if ($r.exit -eq 0 -and $r.out) { [IO.Path]::GetFullPath($r.out) } else { '' } }
 function Under([string]$path,[string]$owned) { $a = $path.ToLowerInvariant(); $b = $owned.ToLowerInvariant(); $a -eq $b -or $a.StartsWith("$b/") }
 
 # --- Graphs -----------------------------------------------------------------------------------------------------
@@ -212,7 +212,7 @@ function SaveGraphAction([string]$graphFile) {
     $cfg = (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json
     $norm = NormalizeGraph $raw $cfg 'small' 'project'
     if ($norm.id -in 'standard','investigate-first') { throw "$($norm.id) is a built-in graph. Give the custom graph its own id." }
-    $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $node = (Get-Command (Exe 'node') -CommandType Application | Select-Object -First 1).Source
     $saved = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     try { $said = (& $node (Join-Path $kit 'defaults\catalog.cjs') show $norm.id 2>&1 | Out-String); $isCatalog = $LASTEXITCODE -eq 0 } finally { $ErrorActionPreference = $saved }
     if (!$isCatalog -and $said -notmatch 'Use list \[pack\]') { throw "The catalog could not be checked, so the graph was not saved: $(($said.Trim() -split '\r?\n')[0])" }
@@ -291,7 +291,7 @@ function Brief([string]$id) { Join-Path (RevFolder) "briefs\$id.md" }
 function ReportFile([string]$id) { Join-Path (RevFolder) "reports\$id.md" }
 function BaselineDir { Join-Path $dir "baseline-r$([int]$approved.revision)" }
 function Q([string]$text) { "'" + $text.Replace("'","''") + "'" }
-function KitLine([string]$action,[string]$rest) { "& $(Q "$kit\loop.ps1") -Action $action -Project $(Q $projectPath) -Engine $Engine -Session $Session$(if ($rest) { " $rest" })" }
+function KitLine([string]$action,[string]$rest) { "& $(Q (Join-Path $kit 'loop.ps1')) -Action $action -Project $(Q $projectPath) -Engine $Engine -Session $Session$(if ($rest) { " $rest" })" }
 function SessionName($v,$spec) { $t = "VL $($v.graph.label): $($spec.label)"; if ($t.Length -gt 60) { $t = $t.Substring(0,60).TrimEnd() }; $t }
 function NodeEvent($v,$n,[string]$state,[string]$text,$extra=@{}) {
     $e = [ordered]@{kind='node';node=$n.spec.id;nodeKind=$n.spec.kind;label=$n.spec.label;state=$state;session=$n.session;hostId=$n.hostId;round=$v.round;text=$text;utc=(NowUtc)}
@@ -304,7 +304,7 @@ function Log2([string]$kind,[string]$text) { if ($NoEmit) { return } $clean = Ad
 function FilesUnder([string]$root,[string[]]$rels) {
     $found = @{}
     foreach ($r in $rels) {
-        $full = Join-Path $root ($r -replace '/','\')
+        $full = Join-Path $root ($r -replace '/',[IO.Path]::DirectorySeparatorChar)
         $linked = $false
         for ($at = $full; $at -and $at.Length -gt $root.TrimEnd('\').Length; $at = [IO.Path]::GetDirectoryName($at)) { $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue; if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $linked = $true } }
         if ($linked) { continue }
@@ -325,7 +325,7 @@ function FilesUnder([string]$root,[string[]]$rels) {
 }
 function CopySnapshot([string[]]$rels,[string]$target) {
     foreach ($kv in (FilesUnder $projectPath $rels).GetEnumerator()) {
-        $to = Join-Path $target ($kv.Key -replace '/','\')
+        $to = Join-Path $target ($kv.Key -replace '/',[IO.Path]::DirectorySeparatorChar)
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to))
         [IO.File]::Copy($kv.Value,$to,$true)
     }
@@ -338,7 +338,7 @@ function ReviewedDir([string]$id,[int]$round,[int]$k) { Join-Path $dir "reviewed
 # A list of chunks of at most $max characters, split between files (a larger file's diff is split in parts).
 function DiffChunks([string[]]$rels,[int]$max=150000,[string]$base=(BaselineDir)) {
     $old = FilesUnder $base $rels; $new = FilesUnder $projectPath $rels
-    $git = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $git = Get-Command (Exe 'git') -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     $parts = New-Object Collections.Generic.List[string]
     foreach ($rel in (@($old.Keys) + @($new.Keys) | Sort-Object -Unique)) {
         $a = $old[$rel]; $b = $new[$rel]
@@ -385,46 +385,67 @@ function KitCodexChunked([string]$head,[string[]]$chunks,[string]$tail,[string]$
 # --- Codex, run by the kit (D2, D6) ------------------------------------------------------------------------------
 function QuoteArgument([string]$s) { '"' + (($s -replace '(\\*)"','$1$1\"') -replace '(\\+)$','$1$1') + '"' }
 function FindCodexCli {
-    $native = Get-Command codex.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $native = Get-Command (Exe 'codex') -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($native) { return @{exe=$native.Source;prefix=@()} }
     $shim = Get-Command codex.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (!$shim) { return $null }
     $entry = Join-Path (Split-Path $shim.Source) 'node_modules\@openai\codex\bin\codex.js'
     if (![IO.File]::Exists($entry)) { return $null }
-    return @{exe=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source;prefix=@($entry)}
+    return @{exe=(Get-Command (Exe 'node') -CommandType Application | Select-Object -First 1).Source;prefix=@($entry)}
 }
-# Run one process with stdin text and a time limit; returns exit, output and process evidence.
-function RunProcess([string]$exe,[string[]]$argv,[string]$stdin,[int]$seconds,[string]$cwd=$projectPath) {
+# No Codex CLI: the same review runs as a blind Claude review (a fresh claude -p process that only reads the project).
+function FindClaudeCli {
+    $native = Get-Command (Exe 'claude') -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($native) { return @{exe=$native.Source;prefix=@()} }
+    $shim = Get-Command claude.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (!$shim) { return $null }
+    $pkg = Join-Path (Split-Path $shim.Source) 'node_modules\@anthropic-ai\claude-code'
+    if ([IO.File]::Exists((Join-Path $pkg 'bin\claude.exe'))) { return @{exe=(Join-Path $pkg 'bin\claude.exe');prefix=@()} }
+    if ([IO.File]::Exists((Join-Path $pkg 'cli.js'))) { return @{exe=(Get-Command (Exe 'node') -CommandType Application | Select-Object -First 1).Source;prefix=@((Join-Path $pkg 'cli.js'))} }
+    return $null
+}
+# Run one process with stdin text and a time limit; returns exit, output and process evidence. $unset: environment
+# variables the child must not inherit.
+function RunProcess([string]$exe,[string[]]$argv,[string]$stdin,[int]$seconds,[string]$cwd=$projectPath,[string[]]$unset=@()) {
     $psi = New-Object Diagnostics.ProcessStartInfo $exe
     $psi.Arguments = (@($argv) | ForEach-Object { QuoteArgument $_ }) -join ' '
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.WorkingDirectory = $cwd
     $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $psi.StandardOutputEncoding = $utf8; $psi.StandardErrorEncoding = $utf8
+    foreach ($name in $unset) { $psi.EnvironmentVariables.Remove($name) }
     $start = NowUtc
     $p = [Diagnostics.Process]::Start($psi)
     $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
     try { $bytes = $utf8.GetBytes("$stdin"); $p.StandardInput.BaseStream.Write($bytes,0,$bytes.Length); $p.StandardInput.Close() } catch { }
     $timedOut = !$p.WaitForExit($seconds * 1000)
-    if ($timedOut) { & taskkill.exe /T /F /PID $p.Id 2>$null | Out-Null; [void]$p.WaitForExit(5000) }
+    if ($timedOut) { if ($IsWin) { & taskkill.exe /T /F /PID $p.Id 2>$null | Out-Null } else { $p.Kill($true) }; [void]$p.WaitForExit(5000) }
     $p.WaitForExit()
     return [ordered]@{exe=$exe;args=@($argv);pid=$p.Id;startUtc=$start;endUtc=(NowUtc);exit=$(if ($timedOut) { $null } else { $p.ExitCode });timedOut=$timedOut;stdout=$so.Result;stderr=$se.Result}
 }
 function KitCodex([string]$prompt,[string]$recordBase,[switch]$Repair) {
     $rec = [ordered]@{state='unavailable';reason='';verdict='';findings=@();bans=@();tests=@();notes=@();improve=@();fine=@();process=$null}
     if ($env:VIBE_LOOP_CODEX_REVIEW -eq 'off') { $rec.reason = 'turned off by VIBE_LOOP_CODEX_REVIEW=off'; return $rec }
-    $cli = FindCodexCli
+    $reviewer = 'codex'; $cli = FindCodexCli
+    if (!$cli) { $reviewer = 'claude'; $cli = FindClaudeCli }
     if (!$cli) { $rec.reason = 'codex CLI not found'; return $rec }
     $out = "$recordBase.md"
     [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($out))
-    $argv = @($cli.prefix) + @('exec','--ephemeral','--disable','shell_tool','--disable','unified_exec','--ignore-user-config','--skip-git-repo-check','-s','read-only','-C',$projectPath,'-o',$out,'-')
     $minutes = [double]((SessionCfg).minutesPerCall); if ($minutes -le 0) { $minutes = 15 }
-    $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60))
+    if ($reviewer -eq 'codex') {
+        $argv = @($cli.prefix) + @('exec','--ephemeral','--disable','shell_tool','--disable','unified_exec','--ignore-user-config','--skip-git-repo-check','-s','read-only','-C',$projectPath,'-o',$out,'-')
+        $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60))
+    } else {
+        # Read and search tools only, no MCP servers, nothing saved; the ids of a calling Claude Code session are not passed on.
+        $argv = @($cli.prefix) + @('-p','--no-session-persistence','--tools','Read,Grep,Glob','--strict-mcp-config')
+        $r = RunProcess $cli.exe $argv $prompt ([int]($minutes * 60)) $projectPath @('CLAUDECODE','CLAUDE_CODE_ENTRYPOINT','CLAUDE_CODE_SESSION_ID','CLAUDE_CODE_HOST_SESSION_ID','CLAUDE_CODE_CHILD_SESSION','CLAUDE_CODE_SESSION_ATTENDED','CLAUDE_CODE_MESSAGING_SOCKET','CLAUDE_CODE_MESSAGING_TOKEN')
+        WriteText $out "$($r.stdout)"
+    }
     $text = if ([IO.File]::Exists($out)) { [IO.File]::ReadAllText($out,$utf8).Trim() } else { '' }
-    $rec.process = [ordered]@{exe=$r.exe;args=$r.args;pid=$r.pid;startUtc=$r.startUtc;endUtc=$r.endUtc;exit=$r.exit;outFile=$out;outSha256=$(if ([IO.File]::Exists($out)) { (Get-FileHash -LiteralPath $out).Hash } else { '' })}
-    if ($r.timedOut) { $rec.reason = "codex did not finish in $minutes minutes"; return $rec }
-    if ($r.exit -ne 0) { $rec.reason = "codex exited $($r.exit)"; return $rec }
+    $rec.process = [ordered]@{reviewer=$reviewer;exe=$r.exe;args=$r.args;pid=$r.pid;startUtc=$r.startUtc;endUtc=$r.endUtc;exit=$r.exit;outFile=$out;outSha256=$(if ([IO.File]::Exists($out)) { (Get-FileHash -LiteralPath $out).Hash } else { '' })}
+    if ($r.timedOut) { $rec.reason = "$reviewer did not finish in $minutes minutes"; return $rec }
+    if ($r.exit -ne 0) { $rec.reason = "$reviewer exited $($r.exit)"; return $rec }
     $lines = @($text -split '\r?\n' | ForEach-Object { $_.TrimEnd() } | Where-Object { $_.Trim() })
-    if (@($lines | Where-Object { $_ -cmatch '^VERDICT: ' }).Count -ne 1 -or !$lines.Count -or $lines[-1] -cnotmatch '^VERDICT: (PASS|REVISE)$') { $rec.reason = 'codex returned no single last VERDICT line'; return $rec }
+    if (@($lines | Where-Object { $_ -cmatch '^VERDICT: ' }).Count -ne 1 -or !$lines.Count -or $lines[-1] -cnotmatch '^VERDICT: (PASS|REVISE)$') { $rec.reason = "$reviewer returned no single last VERDICT line"; return $rec }
     $rec.verdict = $Matches[1]
     $rec.findings = @($lines | Where-Object { $_ -cmatch '^(FINDING|CLAIM): \S' } | ForEach-Object { FindingText ($_ -creplace '^FINDING:\s*','') 400 })
     $rec.notes = @($lines | Where-Object { $_ -cmatch '^NOTE: \S' } | ForEach-Object { FindingText ($_ -creplace '^NOTE:\s*','') 300 })
@@ -611,7 +632,7 @@ function ActiveBans {
 }
 function RunOneCheck($check,[string]$root=$projectPath) {
     $name = [string]$check.exe; $argv = @($check.args)
-    if ($name -eq 'npm') {
+    if ($name -eq 'npm' -and $IsWin) {
         $shim = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
         $name = 'node.exe'; $argv = @((Join-Path (Split-Path $shim) 'node_modules\npm\bin\npm-cli.js')) + $argv
     }
@@ -625,30 +646,31 @@ function ProveTest($v,$n,[string]$testRel) {
     $cfg = SessionCfg
     $rel = RelPath $testRel 'Test'
     if (!@($cfg.testPaths | Where-Object { Under $rel (RelPath $_ 'testPaths') }).Count) { throw "The test $rel is not inside checks.json testPaths." }
-    if (![IO.File]::Exists((Join-Path $projectPath ($rel -replace '/','\')))) { throw "The test $rel does not exist." }
-    if ([IO.File]::Exists((Join-Path (BaselineDir) ($rel -replace '/','\')))) { throw "The test $rel existed before this run; name a test you added for the finding." }
+    if (![IO.File]::Exists((Join-Path $projectPath ($rel -replace '/',[IO.Path]::DirectorySeparatorChar)))) { throw "The test $rel does not exist." }
+    if ([IO.File]::Exists((Join-Path (BaselineDir) ($rel -replace '/',[IO.Path]::DirectorySeparatorChar)))) { throw "The test $rel existed before this run; name a test you added for the finding." }
     $prefix = @(Get-ChildItem -LiteralPath (Join-Path $dir "prefix-r$($v.revision)") -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$($n.spec.id)-*" } | Sort-Object LastWriteTimeUtc | Select-Object -Last 1)
     $items = @(LearnedItems); $id = NextId $items 'T'
     $finding = LessonText "$(@($n.reviews | Where-Object { $_.state -in 'revise','held' } | Select-Object -Last 1).findings | Select-Object -First 1)" ''
     if (!$prefix.Count) { RecordLearnedItem ([ordered]@{id=$id;type='test';state='note-only';path=$rel;text="No finding was raised for $($n.spec.id) in this run, so $rel stays an ordinary test.";proof=$null;finding='';caughtBy="$($n.spec.id)-review"}); return "Test $rel kept as an ordinary test (no finding to prove it against)." }
     $copy = Join-Path ([IO.Path]::GetTempPath()) ('vibe-proof-' + [guid]::NewGuid().ToString('N'))
     try {
-        & robocopy.exe $projectPath $copy /E /XD .git node_modules .vibe-loop /NFL /NDL /NJH /NJS /NP | Out-Null
-        if (Test-Path -LiteralPath (Join-Path $projectPath 'node_modules')) { [void](New-Item -ItemType Junction -Path (Join-Path $copy 'node_modules') -Value (Join-Path $projectPath 'node_modules')) }
+        if ($IsWin) { & robocopy.exe $projectPath $copy /E /XD .git node_modules .vibe-loop /NFL /NDL /NJH /NJS /NP | Out-Null }
+        else { & rsync -a --exclude .git --exclude node_modules --exclude .vibe-loop "$projectPath/" $copy | Out-Null }
+        if (Test-Path -LiteralPath (Join-Path $projectPath 'node_modules')) { [void](New-Item -ItemType $(if ($IsWin) { 'Junction' } else { 'SymbolicLink' }) -Path (Join-Path $copy 'node_modules') -Value (Join-Path $projectPath 'node_modules')) }
         $snap = $prefix[0].FullName
         $relList = (FileText (Join-Path $snap '.paths.json')) | ConvertFrom-Json
         $rels = @($relList | ForEach-Object { $_ })
         foreach ($kv in (FilesUnder $copy $rels).GetEnumerator()) { if ($kv.Key -ne $rel) { [IO.File]::Delete($kv.Value) } }
-        foreach ($kv in (FilesUnder $snap $rels).GetEnumerator()) { if ($kv.Key -ne $rel) { $to = Join-Path $copy ($kv.Key -replace '/','\'); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [IO.File]::Copy($kv.Value,$to,$true) } }
+        foreach ($kv in (FilesUnder $snap $rels).GetEnumerator()) { if ($kv.Key -ne $rel) { $to = Join-Path $copy ($kv.Key -replace '/',[IO.Path]::DirectorySeparatorChar); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [IO.File]::Copy($kv.Value,$to,$true) } }
         $with = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $copy; if ($r.exit -ne 0) { $c.id } })
-        [IO.File]::Delete((Join-Path $copy ($rel -replace '/','\')))
+        [IO.File]::Delete((Join-Path $copy ($rel -replace '/',[IO.Path]::DirectorySeparatorChar)))
         $without = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $copy; if ($r.exit -ne 0) { $c.id } })
         $before = @($with | Where-Object { $_ -notin $without })
         $after = @(foreach ($c in @(BoundChecks)) { $r = RunOneCheck $c $projectPath; if ($r.exit -ne 0) { $c.id } })
     } finally {
         # Unlink the node_modules junction first, so the recursive delete can never reach the project's own folder.
         $junction = Join-Path $copy 'node_modules'
-        if ((Test-Path -LiteralPath $junction) -and ((Get-Item -LiteralPath $junction -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($junction) }
+        if ((Test-Path -LiteralPath $junction) -and ((Get-Item -LiteralPath $junction -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { if ($IsWin) { [IO.Directory]::Delete($junction) } else { [IO.File]::Delete($junction) } }
         if (Test-Path -LiteralPath $junction) { throw "Could not unlink $junction; remove $copy by hand." }
         Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue
     }

@@ -1,5 +1,8 @@
 # Shared text screening for run.ps1 (lessons) and loop.ps1 (owner feedback, owner lessons, proposed checks).
 # Rules match notes.cjs: no secrets, credentials, email addresses, links, drive or relative paths, control characters.
+# Windows or not: macOS runs the kit under PowerShell 7, and Windows PowerShell 5.1 has no $IsWindows.
+$IsWin = [Environment]::OSVersion.Platform -eq 'Win32NT'
+function Exe([string]$name) { if ($IsWin) { "$name.exe" } else { $name } }
 $VibeControl = '[\x00-\x1f\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]'
 $VibeCredential = @(
     'password|secret|token|api[-_ ]?key|\bkey\s*[:=]|private[-_ ]?key|\bpass(?:wd)?\s*[:=]'

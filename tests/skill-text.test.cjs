@@ -10,7 +10,7 @@ const { execFileSync } = require('node:child_process');
 const kit = path.resolve(__dirname, '..');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vibe-skill-test-'));
 try {
-  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(kit, 'install.ps1'), '-UserHome', home], { stdio: 'pipe' });
+  execFileSync(process.platform === 'win32' ? 'powershell.exe' : 'pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(kit, 'install.ps1'), '-UserHome', home], { stdio: 'pipe' });
   for (const host of ['.claude', '.agents']) {
     const text = fs.readFileSync(path.join(home, host, 'skills', 'vibe-loop', 'SKILL.md'), 'utf8');
     assert.doesNotMatch(text, /\{\{\w+\}\}/, `${host}: unfilled placeholder`);
@@ -28,7 +28,7 @@ try {
     for (const re of removed) assert.doesNotMatch(text, re, `${host}: removed sentence is back: ${re}`);
     const required = [
       'select:mcp__ccd_session__start_session', 'model: "claude-opus-5-5"', 'use_worktree: false',
-      'SendMessage', '-Action Next', 'SaveGraph', '-Display none|image|live', 'risk:', 'Never fold a requested agent',
+      'SendMessage', '-Action Next', 'SaveGraph', process.platform === 'win32' ? '-Display none|image|live' : 'always none; do not ask', 'risk:', 'Never fold a requested agent',
       'Background mode:', 'Session mode:', 'existing session', 'Audit',
     ];
     for (const s of required) assert.ok(text.includes(s), `${host}: missing "${s}"`);

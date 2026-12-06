@@ -8,6 +8,11 @@ $ErrorActionPreference = 'Stop'
 $kit = Split-Path -Parent $MyInvocation.MyCommand.Path
 $utf8 = New-Object Text.UTF8Encoding($false)
 $skill = [IO.File]::ReadAllText((Join-Path $kit 'commands\vibe-loop\SKILL.md'), $utf8).Replace('{{KIT}}', $kit.Replace('\', '/'))
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
+    # macOS: PowerShell 7 runs the kit, and there is no viewer or graph picture.
+    $skill = $skill.Replace('powershell -NoProfile -ExecutionPolicy Bypass -File', 'pwsh -NoProfile -File')
+    $skill = [regex]::Replace($skill, '(?m)^Display: [^\r\n]*','Display: on this computer it is always none; do not ask. Pass `-Display none` to Begin.')
+}
 foreach ($hostDir in '.claude', '.agents') {
     $dir = Join-Path $UserHome "$hostDir\skills\vibe-loop"
     [void][IO.Directory]::CreateDirectory($dir)
@@ -16,7 +21,7 @@ foreach ($hostDir in '.claude', '.agents') {
     [IO.File]::WriteAllText($file, $skill, $utf8)
     Write-Host "Installed: $file"
 }
-if ($Shortcut) {
+if ($Shortcut -and [Environment]::OSVersion.Platform -eq 'Win32NT') {
     $desktop = if ($UserHome -eq $HOME) { [Environment]::GetFolderPath('Desktop') } else { Join-Path $UserHome 'Desktop' }
     [void][IO.Directory]::CreateDirectory($desktop)
     $shell = New-Object -ComObject WScript.Shell

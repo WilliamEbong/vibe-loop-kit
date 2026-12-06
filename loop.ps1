@@ -34,6 +34,7 @@ $ErrorActionPreference = 'Stop'
 $projectPath = (Get-Item -LiteralPath $Project).FullName
 $utf8 = New-Object Text.UTF8Encoding($false)
 $temp = [IO.Path]::GetTempPath()
+$shell = (Get-Process -Id $PID).Path
 $kit = $PSScriptRoot
 $SessionActions = 'Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Ready'
 # Contract A23: recent runs of the same kind, for choosing a team size. Project data, no session needed.
@@ -69,10 +70,10 @@ if ($Action -eq 'Wait') {
     $ErrorActionPreference = 'Continue'
     $until = [DateTime]::UtcNow.AddSeconds($Seconds)
     while ($true) {
-        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Status -Project $Project -Engine $Engine -Session $Session -NoViewer 2>&1 | Out-String
+        $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Status -Project $Project -Engine $Engine -Session $Session -NoViewer 2>&1 | Out-String
         # Session mode: return as soon as Next has something to do (contract section 4).
         if ($out -match '"run":\s*"session"') {
-            $next = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Next -Peek -Project $Project -Engine $Engine -Session $Session 2>&1 | Out-String
+            $next = & $shell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -Action Next -Peek -Project $Project -Engine $Engine -Session $Session 2>&1 | Out-String
             $parsed = $null; try { $parsed = $next.Substring($next.IndexOf('{')) | ConvertFrom-Json } catch { }
             if (!$parsed) { Write-Output "Next failed: $(($next.Trim() -split '\r?\n')[0])"; return }
             if (@($parsed.actions | Where-Object { $_.do -ne 'wait' }).Count) { Write-Output 'Something is ready. Run -Action Next now; it returns the actions and records them as sent.'; return }
@@ -102,14 +103,14 @@ function Emit($event) {
     # OS-level atomic append, shared with a running run.ps1 (contract A14: the orchestrator logs during a run).
     $list = if ($event -is [array]) { $event } else { @($event) }
     $bytes = $utf8.GetBytes((@($list | ForEach-Object { ConvertTo-Json -InputObject $_ -Compress -Depth 8 }) -join [Environment]::NewLine) + [Environment]::NewLine)
-    $stream = New-Object IO.FileStream($events,[IO.FileMode]::Append,[Security.AccessControl.FileSystemRights]::AppendData,[IO.FileShare]'ReadWrite',4096,[IO.FileOptions]::None)
+    $stream = if ($PSVersionTable.PSEdition -eq 'Desktop') { New-Object IO.FileStream($events,[IO.FileMode]::Append,[Security.AccessControl.FileSystemRights]::AppendData,[IO.FileShare]'ReadWrite',4096,[IO.FileOptions]::None) } else { [IO.File]::Open($events,'Append','Write','ReadWrite') }
     try { $stream.Write($bytes,0,$bytes.Length) } finally { $stream.Dispose() }
 }
 function FileText($file) { [IO.File]::ReadAllText($file,$utf8) }
 . (Join-Path $PSScriptRoot 'sanitize.ps1')
 # Run a node script and read its UTF-8 output (Windows PowerShell otherwise decodes with the console code page).
 function NodeText($script,[string[]]$argv) {
-    $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+    $node = (Get-Command (Exe 'node') -CommandType Application | Select-Object -First 1).Source
     $saved = [Console]::OutputEncoding
     try { [Console]::OutputEncoding = $utf8 } catch { }
     try { $out = & $node $script @argv } finally { try { [Console]::OutputEncoding = $saved } catch { } }
@@ -124,13 +125,14 @@ for ($try = 0; ; $try++) {
 }
 try {
     if ($newSession) {
+        if (!$IsWin) { $Display = 'none' }   # the viewer and the graph picture are Windows only
         if ($Action -eq 'Begin' -and !$Display) { throw 'Begin needs -Display none, image or live: ask the owner once which they want, unless they already said.' }
         [IO.File]::WriteAllText($manifest,(@{project=$projectPath;engine=$Engine;display="$Display"} | ConvertTo-Json),$utf8)
     }
     $meta = (FileText $manifest) | ConvertFrom-Json
     if ($meta.project -ne $projectPath -or $meta.engine -ne $Engine) { throw 'This session belongs to another project or engine.' }
     # Lean loop (D6): the owner's display choice for this run, made at Begin. A session from before it shows the live window.
-    $display = if ($meta.display) { "$($meta.display)" } else { 'live' }
+    $display = if (!$IsWin) { 'none' } elseif ($meta.display) { "$($meta.display)" } else { 'live' }
     $liveViewer = $display -eq 'live' -and $env:VIBE_LOOP_VIEWER -ne 'none'
     # A running run.ps1 holds events.jsonl open for writing; share it. Skip a partial line it is still writing.
     function ReadEvents { if ([IO.File]::Exists($events)) {
@@ -296,7 +298,7 @@ try {
                 $say = switch ($phase) { 'planning' { if ($latest -and [int]$latest.revision -ge 1 -and (!$approved -or [int]$latest.revision -gt [int]$approved.revision) -and !($sentBack -and !$fixProposed) -and !($intentGap -and [int]$latest.revision -le [int]$intentGap.revision)) { 'approve' } else { 'propose' } } 'intent' { 'intent' } 'review' { 'wait-owner' } 'stopped' { 'stopped' } default { 'finished' } }
                 $text = @{propose='Propose a revision.';approve='A proposal waits for approval.';intent=$(if ($intentWait.held) { "$($intentWait.held) Check it against the request, then record -Action Intent." } else { 'The run passed. Check it against the request, then record -Action Intent.' });'wait-owner'='Waiting for the owner to accept or send back.';stopped='The run stopped. Read the reason in the log and propose the next revision.';finished='The run is finished. Run -Action Audit and report.'}[$say]
                 $act = [ordered]@{do=$say;say=$text}
-                if ($say -eq 'intent') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Intent -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($intentWait.revision) -Verdict met" }
+                if ($say -eq 'intent') { $act.command = "& '$((Join-Path $PSScriptRoot 'loop.ps1').Replace("'","''"))' -Action Intent -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($intentWait.revision) -Verdict met" }
                 # Backlog 7: a run stopped at its round limit with a saved fix graph proposes that fix revision next.
                 $lastEnd = @($history | Where-Object { $_.kind -eq 'end' } | Select-Object -Last 1)
                 # Round 1 not finished within its repair passes: stop and tell the owner; never continue on its own.
@@ -304,7 +306,7 @@ try {
                 elseif ($say -eq 'stopped' -and $lastEnd.Count -and $lastEnd[0].fixGraph -and [IO.File]::Exists((Join-Path $projectPath ".vibe-loop\graphs\$($lastEnd[0].fixGraph).json"))) {
                     $act = [ordered]@{do='propose';say="The round limit stopped the run with findings for $(@($lastEnd[0].fixNodes) -join ' and ') only. Propose the fix as the next revision (-Revision $($latest.revision)) with graph '$($lastEnd[0].fixGraph)' (saved: only those agents, under the same node ids, so their sessions take the fix), the same size and skills, and criteria that name each finding in the findings file as fixed. Then approve it.";graph=$lastEnd[0].fixGraph;nodes=@($lastEnd[0].fixNodes);findings=$lastEnd[0].fixFindings}
                 }
-                if ($say -eq 'approve') { $act.command = "& '$("$PSScriptRoot\loop.ps1".Replace("'","''"))' -Action Approve -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($latest.revision)" }
+                if ($say -eq 'approve') { $act.command = "& '$((Join-Path $PSScriptRoot 'loop.ps1').Replace("'","''"))' -Action Approve -Project '$($projectPath.Replace("'","''"))' -Engine $Engine -Session $Session -Revision $($latest.revision)" }
                 JsonOut ([ordered]@{session=$Session;revision=$(if ($latest) { [int]$latest.revision } else { 0 });round=0;state=$phase;actions=@($act)})
                 return
             }
@@ -696,7 +698,7 @@ try {
         if ($p.graph -cnotin 'standard','investigate-first' -or $p.workOrder -cnotin 'parallel','test-first','build-first' -or $p.allowSpecialist -isnot [bool]) { throw 'Unsupported graph, order or specialist setting.' }
         if ($teamCut) { $team.teamCut = $teamCut }
         # Plan origin describes the proposal for the viewer only; it never enters plan-<n>.txt or planHash.
-        $node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
+        $node = (Get-Command (Exe 'node') -CommandType Application | Select-Object -First 1).Source
         # Windows PowerShell decodes native output with the console code page; node writes UTF-8.
         $consoleEncoding = [Console]::OutputEncoding
         try { [Console]::OutputEncoding = $utf8 } catch { }
@@ -754,6 +756,7 @@ try {
     # Contract A14: a readable plan.md beside the session log; the bound plan stays plan-<n>.txt.
     $cfgNow = (FileText $checks) | ConvertFrom-Json
     $sessionPlan = $latest.run -eq 'session'
+    if (!$sessionPlan -and !$IsWin) { throw 'Background mode needs Windows. On this computer run Vibe Loop in session mode from Claude Code.' }
     $models = if ($sessionPlan) {
         foreach ($n in @($latest.graphSpec.nodes)) { "- $($n.label) ($($n.kind), Opus session, $($n.helpers) Sonnet helper(s), $(if ($n.review) { "own Codex review, risky: $($n.risk)" } else { 'no own review' })): owns $(if (@($n.paths).Count) { @($n.paths) -join ', ' } else { 'no project files' }). $($n.job)" }
         if ($latest.graphSpec.reviewer) { "- Reviewer (Opus session, $($latest.graphSpec.reviewer.helpers) Sonnet helper(s)): $($latest.graphSpec.reviewer.job)" } else { '- No reviewer session: one final Codex review follows the checks.' }

@@ -61,7 +61,7 @@ function RegisterAction {
     if ($n.spec.worktree) {
         $top = RepoTop (Get-Location).ProviderPath
         if (!$top -or (SamePath $top $projectPath)) { throw "$Node runs in its own worktree: open its session with use_worktree: true, then register from that worktree's folder." }
-        $common = { param($d) (GitRun @('rev-parse','--path-format=absolute','--git-common-dir') $d).out -replace '/','\' }
+        $common = { param($d) (GitRun @('rev-parse','--path-format=absolute','--git-common-dir') $d).out }
         if (!(SamePath (& $common $top) (& $common $projectPath))) { throw "The folder $top is not a worktree of the project's repository." }
         $wt = @{worktree=$top;branch=(GitRun @('rev-parse','--abbrev-ref','HEAD') $top).out}
     }
@@ -186,12 +186,13 @@ function ReviewAction {
     if ($final -in 'pass','revise','held') { CopySnapshot @($n.spec.paths) (ReviewedDir $Node $r $k) }
     # A BAN idea is worth proving only when it matches the reviewed text now (fail before).
     $ideas = @(foreach ($b in $rec.bans) { $hits = @(); try { $hits = @(BanHits $b.pattern @($n.spec.paths)) } catch { }; [ordered]@{pattern=$b.pattern;message=$b.message;matchedBefore=$(if ($hits.Count) { $hits[0] } else { '' })} })
-    WriteText "$base.json" (JsonOut ([ordered]@{node=$Node;round=$r;n=$k;state=$final;reason=$rec.reason;findings=@($rec.findings);notes=@($rec.notes);bans=@($ideas);workHash=$workHash;process=$rec.process;processes=@($rec.processes)}))
+    WriteText "$base.json" (JsonOut ([ordered]@{node=$Node;round=$r;n=$k;state=$final;reason=$rec.reason;reviewer=$rec.process.reviewer;findings=@($rec.findings);notes=@($rec.notes);bans=@($ideas);workHash=$workHash;process=$rec.process;processes=@($rec.processes)}))
     if ($final -in 'revise','held') {
         CopySnapshot @($n.spec.paths) (Join-Path $dir "prefix-r$($v.revision)\$Node-r$r-$k")
         AddGapRow "$($n.spec.kind) self-check" "$($rec.findings[0])" @() "$Node-review"
     }
     $said = switch ($final) { 'pass' { 'Codex passed it.' } 'revise' { "Codex found $($rec.findings.Count) problem(s)." } 'held' { "Codex still found $($rec.findings.Count) problem(s) after $cap review(s) this round; they are held for the owner." } 'stale' { 'Your files changed while Codex was reviewing them, so this review does not count. Run Review again.' } default { "Codex review unavailable: $($rec.reason)." } }
+    if ($rec.process.reviewer -eq 'claude') { $said += ' (No Codex CLI: a blind Claude review ran instead.)' }
     Emit ([ordered]@{kind='review';node=$Node;round=$r;n=$k;state=$final;findings=@($rec.findings | Select-Object -First 20);notes=@($rec.notes);bans=@($ideas | Where-Object { SafeCommandText $_.pattern } | ForEach-Object { $_.pattern });file="$base.json";text=$said;utc=(NowUtc)})
     NodeEvent $v $n $(if ($final -eq 'revise') { 'fixing' } else { 'working' }) $said @{sent=$true}
     "Review $k of round ${r}: $final. $said"
@@ -460,7 +461,7 @@ function FinalReviewAction {
     $summary = RoundSummary $v $r $items $earlier $moved $built
     if ($rec.state -in 'pass','revise') { CopySnapshot @(AllPaths $v.graph) (ReviewedDir 'final-review' $r 1) }
     $ideas = @(foreach ($b in $rec.bans) { $hits = @(); try { $hits = @(BanHits $b.pattern @(AllPaths $v.graph)) } catch { }; [ordered]@{pattern=$b.pattern;message=$b.message;matchedBefore=$(if ($hits.Count) { $hits[0] } else { '' })} })
-    WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state=$rec.state;reason=$rec.reason;findings=@($rec.findings);notes=@($rec.notes);items=@($items);fine=@($rec.fine);ratings=$rec.ratings;targets=@($targets);bans=@($ideas);tests=@($rec.tests);process=$rec.process;processes=@($rec.processes)}))
+    WriteText "$base.json" (JsonOut ([ordered]@{node='final-review';round=$r;n=1;state=$rec.state;reason=$rec.reason;reviewer=$rec.process.reviewer;findings=@($rec.findings);notes=@($rec.notes);items=@($items);fine=@($rec.fine);ratings=$rec.ratings;targets=@($targets);bans=@($ideas);tests=@($rec.tests);process=$rec.process;processes=@($rec.processes)}))
     foreach ($t in @($rec.tests)) { RecordLearnedItem ([ordered]@{id='';type='test';state='proposed';path='';text="Test idea from the final review: $t";proof=$null;finding=$t;caughtBy='final-review'}) }
     $open = @()
     if ($again) {
@@ -481,6 +482,7 @@ function FinalReviewAction {
         foreach ($f in @($open | Select-Object -First 3)) { AddGapRow 'missed before final-review' $f @('checks') 'final-review' }
     } else {
         $said = if ($rec.state -eq 'pass') { 'The final Codex review passed it.' } else { "The final Codex review was unavailable: $($rec.reason)." }
+        if ($rec.process.reviewer -eq 'claude') { $said += ' (No Codex CLI: a blind Claude review ran instead.)' }
         Emit ([ordered]@{kind='gate';gate='final-review';state=$rec.state;round=$r;findings=@();file="$base.json";text=$said;utc=(NowUtc)})
         $prior = @(Get-ChildItem -LiteralPath (Join-Path (RevFolder) 'reviews') -Filter 'final-review-r*.json' -ErrorAction SilentlyContinue | ForEach-Object { ((FileText $_.FullName) | ConvertFrom-Json).bans } | Where-Object { $_ })
         if ($prior.Count) { ProveBans $prior @(AllPaths $v.graph) 'final-review' }

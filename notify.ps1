@@ -12,6 +12,8 @@ if ($env:VIBE_LOOP_NOTIFY_LOG) {
     [IO.File]::AppendAllText($env:VIBE_LOOP_NOTIFY_LOG, "$([DateTime]::UtcNow.ToString('o'))`t$Title`t$Text`n", (New-Object Text.UTF8Encoding($false)))
     return
 }
+# Toasts are Windows only; elsewhere a notification is skipped.
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { return }
 try {
     # Toast through WinRT, shown under Windows PowerShell's own app ID (always registered).
     [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
