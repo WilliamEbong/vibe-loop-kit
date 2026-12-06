@@ -26,7 +26,8 @@ try {
     $shell = (Get-Process -Id $PID).Path
     [void][IO.Directory]::CreateDirectory("$fixture/claude-only")
     function FakeExe([string]$file,[string]$csharp,[string]$sh) {
-        if ($isWin) { Add-Type -OutputAssembly "$file.exe" -OutputType ConsoleApplication -TypeDefinition $csharp }
+        # PowerShell 7 cannot build a console program with Add-Type; Windows PowerShell can.
+        if ($isWin) { & powershell.exe -NoProfile -Command { param($f,$c) Add-Type -OutputAssembly "$f.exe" -OutputType ConsoleApplication -TypeDefinition $c } -args $file,$csharp }
         else { [IO.File]::WriteAllText($file,$sh.Replace("`r`n","`n")); & chmod +x $file }
     }
     $fakeCs = @'
@@ -67,6 +68,8 @@ if [ -n "$first" ]; then rm "$reply"; fi
     function Loop([string]$project,[string[]]$argv) {
         $ErrorActionPreference = 'Continue'
         $out = & $shell -NoProfile -ExecutionPolicy Bypass -File "$kit/loop.ps1" -Project $project -Engine $script:engine -NoBrowser @argv 2>&1 | Out-String
+        # PowerShell 7 wraps an error message over "     | " lines at the console width; join them back.
+        $out = $out -replace '\r?\n\s{4,}\| ?',' '
         return @{out=$out;code=$LASTEXITCODE}
     }
     # A fake transcript for an agent session: its own model on every turn and N Sonnet subagent calls.
@@ -148,9 +151,11 @@ if [ -n "$first" ]; then rm "$reply"; fi
     Check ($bbrief -match "wait for the kit's go message \(when designer is done\)") 'A node that must wait is told so in its brief'
     Check ($bbrief -match '- L-001: Run the cart suite before NodeDone\.' -and $brief -notmatch 'L-001') 'A lesson chosen for the builder reaches only the builder brief (D8 a)'
     # Lean loop D5: a brief stays near 4,000 characters beside the owner's task and criteria.
-    $fixedPart = $bbrief.Length - '## Lessons from earlier runs - L-001: Run the cart suite before NodeDone.'.Length - 'Fix the cart and add a theme'.Length - '1. total() of an empty cart is 0. 2. applyDiscount works. Prove with the suite.'.Length
+    # Machine paths (the kit and the project folder) are not counted: 3,830 here is 4,500 on the original Windows paths.
+    $plain = $bbrief.Replace($kit,'KIT').Replace([IO.Path]::GetFullPath($p1),'PROJECT')
+    $fixedPart = $plain.Length - '## Lessons from earlier runs - L-001: Run the cart suite before NodeDone.'.Length - 'Fix the cart and add a theme'.Length - '1. total() of an empty cart is 0. 2. applyDiscount works. Prove with the suite.'.Length
     Write-Output "     builder brief: $($bbrief.Length) characters, $fixedPart without the task and criteria"
-    Check ($fixedPart -le 4500) 'A brief is short (lean D5)'
+    Check ($fixedPart -le 3830) 'A brief is short (lean D5)'
     $n = Next $p1 $s1
     Check (!@($n.actions | Where-Object { $_.do -eq 'open' }).Count) 'Later steps never open a session'
 
