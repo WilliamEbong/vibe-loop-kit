@@ -119,7 +119,9 @@ Hover over a step for its details. You can drag a step to get a better view; dou
 - [Node.js](https://nodejs.org/) (tested with version 24).
 - Microsoft Edge or Google Chrome, for the window. Without either it opens a normal browser tab.
 - The [Claude desktop app](https://claude.ai/download) with Claude Code, signed in. Agents run as sessions only there; anywhere else Vibe Loop runs in background mode (see Limits).
-- The [Codex CLI](https://github.com/openai/codex), installed and signed in, for the reviews. Without it every review is recorded as unavailable and shown as such, never as passed.
+- The [Codex CLI](https://github.com/openai/codex), installed and signed in, for the reviews. This one is optional.
+
+Without Codex, the kit runs each review through Claude instead: a fresh `claude -p` process gets the same prompt, can only read and search the project, and had no part in the build. The review record says which reviewer ran. With neither CLI installed, every review is recorded as unavailable and shown as such, never as passed.
 
 ### 1. Get the kit
 
@@ -180,6 +182,26 @@ In Claude Code in the Claude desktop app, in your project (in Codex or a termina
 
 You can also type `/vibe-loop` in Claude Code. The window opens, the plan appears, and the run starts. The chat says in one line whether it is running in session mode or background mode. You'll hear from it again when it's ready for your review or when it needs something only you can give.
 
+### On a Mac
+
+On macOS the kit runs in session mode under PowerShell 7. With [Homebrew](https://brew.sh/) installed, get PowerShell, Node.js and git:
+
+```sh
+brew install powershell node git
+```
+
+You also need Claude Code in the Claude desktop app, signed in. Codex is optional, as above. Then clone the kit, install the skill and set up a project from its folder:
+
+```sh
+git clone https://github.com/WilliamEbong/vibe-loop-kit ~/vibe-loop-kit
+pwsh ~/vibe-loop-kit/install.ps1
+pwsh ~/vibe-loop-kit/bootstrap.ps1 -Project .
+```
+
+After that, step 5 is the same. The installed skill runs the kit with `pwsh`.
+
+Some parts are not available on a Mac: the live window, the graph picture, the demo and its shortcut, background mode (`start.ps1` and `codex/run.ps1`), `cleanup.ps1` and notifications. Every run uses display `none`, so the chat does not ask which display you want.
+
 ## Everyday use
 
 Just talk to the chat. It runs the commands for you.
@@ -221,7 +243,7 @@ Each run records how it went (team, fix rounds, what was caught, calls, tokens a
 
 **Limits:**
 
-- **Windows only.** Everything runs through Windows PowerShell 5.1.
+- **Windows first.** Everything runs through Windows PowerShell 5.1. On a Mac only session mode runs, under PowerShell 7 (see "On a Mac").
 - **Starting plans.** The kit ships a catalog of 76 ready-made starting plans in seven packs in `defaults/`. The planner can use one as it is, adapt it, or plan from scratch, and the window says which. See `defaults/README.md`.
 - **Plan approval is per chat, not per person.** Starting a plan checks the session, project, host and displayed revision, but it can't tell which chat sent the request. Keep the session in the chat where you planned it.
 - **Background mode is the fallback.** In a terminal, in Codex, or anywhere the chat cannot open sessions, the kit's script runs the agents as one-shot calls with no tools of their own; they are not sessions. Only the two built-in graphs run there, so a job that needs another kind of agent has to be run from the Claude desktop app. The chat, the window and the status all say plainly which mode is running.
