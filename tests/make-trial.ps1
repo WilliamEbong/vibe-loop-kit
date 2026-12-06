@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 for ($ancestor = $root; $ancestor; $ancestor = [IO.Path]::GetDirectoryName($ancestor)) {
     $item = Get-Item -LiteralPath $ancestor -Force -ErrorAction SilentlyContinue
-    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Refusing linked path $ancestor" }
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and [IO.Path]::GetDirectoryName($ancestor) -ne '/') { throw "Refusing linked path $ancestor" }
 }
 if ([IO.Directory]::Exists($root) -and [IO.Directory]::GetFileSystemEntries($root).Length) {
     throw "Choose an empty trial folder: $root"

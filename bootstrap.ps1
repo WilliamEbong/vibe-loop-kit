@@ -8,7 +8,8 @@ $pending = [ordered]@{}
 function Assert-PlainPath($path) {
     while ($path) {
         $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        # A link directly under / belongs to the system (macOS /var and /tmp), not to the owner.
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and [IO.Path]::GetDirectoryName($path) -ne '/') {
             throw "Refusing reparse point: $path"
         }
         $path = [IO.Path]::GetDirectoryName($path)
