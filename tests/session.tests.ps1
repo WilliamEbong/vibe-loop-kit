@@ -806,7 +806,6 @@ if [ -n "$first" ]; then rm "$reply"; fi
     $a9 = Loop $p5 @('-Action','Audit','-Session',$s9)
     $ms = Loop $p5 @('-Action','Measurements')
     Check ($null -ne $m9.minutes.builder.working -and $null -ne $m9.minutes.builder.review -and $null -ne $m9.minutes.builder.waiting -and $a9.out -match 'TIME\s+Builder: working [\d.]+ min, in review [\d.]+ min, waiting [\d.]+ min' -and $a9.out -match 'BUDGET\s+Total: [\d.]+ min of a 0\.2 min budget, over by' -and $ms.out -match 'budget 0\.2 min, took [\d.]+ min, over' -and $ms.out -match 'time in minutes: builder [\d.]+ working, [\d.]+ in review, [\d.]+ waiting') 'Each agent''s minutes working, in review and waiting are recorded and shown (backlog 20)'
-    Write-Output "DEBUG20 m9=$($m9.minutes | ConvertTo-Json -Compress -Depth 4) a9=$((@($a9.out -split "`n") | Where-Object { $_ -match "TIME|BUDGET" }) -join " / ") ms=$((@($ms.out -split "`n") | Where-Object { $_ -match "budget|time in" }) -join " / ")"
 
     # ---------------- Run 6: a time budget from the last comparable run (backlog 21) ---------------------------------
     Check ($null -ne $m9.elapsedMinutes) 'A measurement records the run''s elapsed minutes (backlog 21)'

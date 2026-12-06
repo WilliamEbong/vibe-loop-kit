@@ -639,10 +639,10 @@ try {
                 $budgetLine = "Time budget: $minutesBudget minutes (set by the plan$(if ($why) { ": $why" })$(if ($last) { "; the last comparable run took $($last.elapsedMinutes) minutes" }))."
             } elseif ($computed) {
                 $budget = [ordered]@{minutes=$computed;source='computed';fraction=$fraction}
-                $budgetLine = "Time budget: $computed minutes ($fraction of the last comparable run, $($last.elapsedMinutes) minutes, graph $($last.graph) on $("$($last.at)".Substring(0,10)))."
+                $budgetLine = "Time budget: $computed minutes ($fraction of the last comparable run, $($last.elapsedMinutes) minutes, graph $($last.graph) on $((UtcText $last.at).Substring(0,10)))."
             }
             if ($budget -and $last) {
-                $budget.lastRun = [ordered]@{minutes=[double]$last.elapsedMinutes;graph="$($last.graph)";size="$($last.size)";at="$($last.at)"}
+                $budget.lastRun = [ordered]@{minutes=[double]$last.elapsedMinutes;graph="$($last.graph)";size="$($last.size)";at=(UtcText $last.at)}
                 $budget.agents = [ordered]@{}; foreach ($a in @($last.minutes.PSObject.Properties | Where-Object { $_ })) { $budget.agents[$a.Name] = [Math]::Round($fraction * ([double]$a.Value.working + [double]$a.Value.review),1) }
             }
             # Backlog 21: on this project's past timings per agent, can this team fit the budget? A suggestion, not a refusal.

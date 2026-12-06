@@ -240,7 +240,7 @@ function BoundLine([string]$name) {
     return ($line[0].Substring($name.Length + 2) | ConvertFrom-Json)
 }
 function ApprovedProposal { $history | Where-Object { $_.kind -eq 'proposal' -and [int]$_.revision -eq [int]$approved.revision } | Select-Object -Last 1 }
-function ParseUtc($s) { if ($s) { try { return [DateTime]::Parse($s,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { } }; return [DateTime]::MinValue }
+function ParseUtc($s) { if ($s -is [DateTime]) { return $s.ToUniversalTime() }; if ($s) { try { return [DateTime]::Parse($s,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch { } }; return [DateTime]::MinValue }
 # The confirmed checks as they were at Approve (kept outside the project, so an agent cannot swap them).
 function BoundChecks { $f = Join-Path $dir "checks-r$([int]$approved.revision).json"; if (![IO.File]::Exists($f)) { throw 'The checks bound at Approve are missing. Propose again.' }; $list = (FileText $f) | ConvertFrom-Json; @($list | ForEach-Object { $_ }) }
 function SessionCfg { (FileText (Join-Path $projectPath '.vibe-loop\checks.json')) | ConvertFrom-Json }

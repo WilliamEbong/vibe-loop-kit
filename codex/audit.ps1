@@ -96,7 +96,7 @@ function AuditAction {
     $lines.Add(("{0,-8}{1}" -f 'RUN',"This run: $(NumbersText $now)."))
     $earlierRuns = @(MeasurementRuns $projectPath | Where-Object { $_.session -ne $Session -and [double]"$($_.elapsedMinutes)" -gt 0 })
     $prev = @($earlierRuns | Where-Object { $_.graph -eq $v.graph.id }); if (!$prev.Count) { $prev = @($earlierRuns | Where-Object { $_.size -eq $v.team.size }) }
-    $lines.Add(("{0,-8}{1}" -f 'RUN',$(if ($prev.Count) { "Last comparable run ($("$($prev[-1].at)".Substring(0,10)), $($prev[-1].graph)): $(NumbersText $prev[-1])." } else { 'No comparable earlier run is measured in this project.' })))
+    $lines.Add(("{0,-8}{1}" -f 'RUN',$(if ($prev.Count) { "Last comparable run ($((UtcText $prev[-1].at).Substring(0,10)), $($prev[-1].graph)): $(NumbersText $prev[-1])." } else { 'No comparable earlier run is measured in this project.' })))
     $lines
     if ($script:auditFails) { "$($script:auditFails) gate(s) not met."; return 1 }
     'Every gate the audit checks is met.'

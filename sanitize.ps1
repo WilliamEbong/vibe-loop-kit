@@ -3,6 +3,8 @@
 # Windows or not: macOS runs the kit under PowerShell 7, and Windows PowerShell 5.1 has no $IsWindows.
 $IsWin = [Environment]::OSVersion.Platform -eq 'Win32NT'
 function Exe([string]$name) { if ($IsWin) { "$name.exe" } else { $name } }
+# PowerShell 7's ConvertFrom-Json turns ISO time strings into DateTime; give them back as ISO text.
+function UtcText($v) { if ($v -is [DateTime]) { $v.ToUniversalTime().ToString('o') } else { "$v" } }
 $VibeControl = '[\x00-\x1f\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]'
 $VibeCredential = @(
     'password|secret|token|api[-_ ]?key|\bkey\s*[:=]|private[-_ ]?key|\bpass(?:wd)?\s*[:=]'
@@ -146,7 +148,7 @@ function MeasurementSummary([string]$projectPath,[string]$size,[string]$graph,[i
         $caught = (@($r.caught.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
         $fixes = (@($r.fixRounds.PSObject.Properties) | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', '
         $time = (@($r.minutes.PSObject.Properties | Where-Object { $_ }) | ForEach-Object { "$($_.Name) $($_.Value.working) working, $($_.Value.review) in review, $($_.Value.waiting) waiting" }) -join ', '
-        "$($r.at.Substring(0,10)) $(if ($r.size) { $r.size } else { 'unsized' }) $($r.graph): $($r.outcome) in $($r.rounds) round(s), $($r.calls) calls" +
+        "$((UtcText $r.at).Substring(0,10)) $(if ($r.size) { $r.size } else { 'unsized' }) $($r.graph): $($r.outcome) in $($r.rounds) round(s), $($r.calls) calls" +
             $(if ($helpers) { "; helpers $helpers" } else { '' }) + $(if ($fixes) { "; fix rounds $fixes" } else { '' }) +
             $(if ($caught) { "; caught by $caught" } else { '' }) + $(if ($time) { "; time in minutes: $time" } else { '' }) +
             $(if ([double]"$($r.budgetMinutes)" -gt 0) { "; budget $($r.budgetMinutes) min, took $($r.elapsedMinutes) min, $(if ([double]$r.elapsedMinutes -gt [double]$r.budgetMinutes) { 'over' } else { 'within' })" } elseif ([double]"$($r.elapsedMinutes)" -gt 0) { "; took $($r.elapsedMinutes) min" } else { '' }) + $(if ($sent["$($r.session)/$($r.revision)"]) { '; sent back by the owner' } else { '' })
