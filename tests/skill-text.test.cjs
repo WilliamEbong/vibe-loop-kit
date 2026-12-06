@@ -34,7 +34,7 @@ try {
     for (const s of required) assert.ok(text.includes(s), `${host}: missing "${s}"`);
   }
   for (const f of ['lead.md', 'custom.md']) assert.ok(fs.statSync(path.join(kit, 'roles', f)).size > 0, `roles/${f} missing`);
-  const lead = fs.readFileSync(path.join(kit, 'roles', 'lead.md'), 'utf8');
+  const lead = fs.readFileSync(path.join(kit, 'roles', 'lead.md'), 'utf8').replace(/\r/g, '');
   for (const s of ['model sonnet', 'Review', 'NodeDone', 'same session']) {
     assert.ok(lead.includes(s), `roles/lead.md missing "${s}"`);
   }
@@ -42,7 +42,7 @@ try {
   assert.match(lead, /Playwright[^.]*busy[^.]*\./i, 'roles/lead.md: no rule for a busy shared browser');
   assert.match(lead, /never copy its profile/i, 'roles/lead.md: must forbid copying the browser profile');
   assert.match(lead, /OBSTACLE line at the top of your report/i, 'roles/lead.md: the report must lead with the browser obstacle');
-  const skill = fs.readFileSync(path.join(kit, 'commands', 'vibe-loop', 'SKILL.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(kit, 'commands', 'vibe-loop', 'SKILL.md'), 'utf8').replace(/\r/g, ''); // a Windows checkout may add CR
   assert.match(skill, /shared browser/i, 'SKILL.md: the orchestrator is not told what to do when an agent finds the browser busy');
   // Backlog 4: the log refuses session ids and the kit records them itself, so the skill must not ask to log one.
   assert.doesNotMatch(skill, /opened <node> as/, 'SKILL.md: still asks the orchestrator to log a session id');
