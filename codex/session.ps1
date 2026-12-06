@@ -144,7 +144,7 @@ function NormalizeGraph($g,$cfg,[string]$size,[string]$forceSource) {
         # Backlog 12: a node may run in its own git worktree, only when the project is the root of a git repository.
         $worktree = if (Has $n 'worktree') { $n.worktree } else { $false }
         if ($worktree -isnot [bool]) { throw "Node $($n.id) worktree must be true or false." }
-        if ($worktree -and !(SamePath (RepoTop $projectPath) $projectPath)) { throw "Node $($n.id) asks for its own worktree, but the project is not the root of a git repository. Leave worktree out: the agents share the project folder." }
+        if ($worktree -and (($gitPrefix = GitRun @('rev-parse','--show-prefix') $projectPath).exit -ne 0 -or $gitPrefix.out)) { throw "Node $($n.id) asks for its own worktree, but the project is not the root of a git repository. Leave worktree out: the agents share the project folder." }
         $out.nodes += [ordered]@{id=$n.id;kind=$n.kind;label=(OneLine $n.label "Node $($n.id) label" 40);job=(OneLine $n.job "Node $($n.id) job" 600);paths=@($paths);helpers=[int]$helpers;review=$review;risk=$risk;after=@($after);defaultHelpers=$default;worktree=$worktree}
     }
     foreach ($n in $out.nodes) { foreach ($a in $n.after) { if ($a -isnot [string] -or !$ids[$a] -or $a -eq $n.id) { throw "Node $($n.id) follows an unknown node: $a." } } }

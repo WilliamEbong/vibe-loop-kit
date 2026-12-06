@@ -10,7 +10,7 @@ $utf8 = New-Object Text.UTF8Encoding($false)
 $skill = [IO.File]::ReadAllText((Join-Path $kit 'commands\vibe-loop\SKILL.md'), $utf8).Replace('{{KIT}}', $kit.Replace('\', '/'))
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
     # macOS: PowerShell 7 runs the kit, and there is no viewer or graph picture.
-    $skill = $skill.Replace('powershell -NoProfile -ExecutionPolicy Bypass -File', 'pwsh -NoProfile -File')
+    $skill = $skill.Replace('powershell -NoProfile -ExecutionPolicy Bypass -File', 'pwsh -NoProfile -File').Replace('-Display <choice>', '-Display none')
     $skill = [regex]::Replace($skill, '(?m)^Display: [^\r\n]*','Display: on this computer it is always none; do not ask. Pass `-Display none` to Begin.')
 }
 foreach ($hostDir in '.claude', '.agents') {

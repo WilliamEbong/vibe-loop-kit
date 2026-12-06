@@ -60,7 +60,7 @@ function RegisterAction {
     $wt = @{worktree='';branch=''}
     if ($n.spec.worktree) {
         $top = RepoTop (Get-Location).ProviderPath
-        if (!$top -or (SamePath $top $projectPath)) { throw "$Node runs in its own worktree: open its session with use_worktree: true, then register from that worktree's folder." }
+        if (!$top -or (SamePath $top (RepoTop $projectPath))) { throw "$Node runs in its own worktree: open its session with use_worktree: true, then register from that worktree's folder." }
         $common = { param($d) (GitRun @('rev-parse','--path-format=absolute','--git-common-dir') $d).out }
         if (!(SamePath (& $common $top) (& $common $projectPath))) { throw "The folder $top is not a worktree of the project's repository." }
         $wt = @{worktree=$top;branch=(GitRun @('rev-parse','--abbrev-ref','HEAD') $top).out}

@@ -119,7 +119,8 @@ try {
         Assert (!$text.Contains('{{KIT}}') -and $text.Contains($kit.Replace('\','/') + '/notes.cjs')) "Skill for $h does not name this kit"
     }
     if ($isWin) { Assert (Test-Path "$userHome/Desktop/Vibe Loop demo.lnk") 'Demo shortcut not made' }
-    else { Assert ([IO.File]::ReadAllText("$userHome/.claude/skills/vibe-loop/SKILL.md").Contains('pwsh -NoProfile -File')) 'The Mac skill does not run the kit with pwsh' }
+    else { Assert ([IO.File]::ReadAllText("$userHome/.claude/skills/vibe-loop/SKILL.md").Contains('pwsh -NoProfile -File') -and ![IO.File]::ReadAllText("$userHome/.claude/skills/vibe-loop/SKILL.md").Contains('-Display <choice>')) 'The Mac skill does not run the kit with pwsh and display none' }
+    Assert (!@(Get-ChildItem -LiteralPath $trial -Recurse -Force | Where-Object { $_.Name.Contains('\') }).Count) 'A file or folder name holds a backslash'
     Assert (![IO.File]::ReadAllText("$fresh/CLAUDE.md").Contains('{{KIT}}')) 'Instruction block kept its placeholder'
     Assert ([IO.File]::ReadAllText("$fresh/CLAUDE.md").Contains('<!-- vibe-loop:start v2 -->') -and [IO.File]::ReadAllText("$fresh/AGENTS.md").Contains('This codebase is yours.')) 'Instruction block v2 with the ownership line missing'
     Install $HOME 'Refusing drive root or home' @('-ValidateOnly')

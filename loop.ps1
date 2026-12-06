@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 $projectPath = (Get-Item -LiteralPath $Project).FullName
 $utf8 = New-Object Text.UTF8Encoding($false)
 $temp = [IO.Path]::GetTempPath()
-$shell = (Get-Process -Id $PID).Path
+$shell = @((Get-Process -Id $PID).Path, [Environment]::ProcessPath, 'pwsh') | Where-Object { $_ } | Select-Object -First 1
 $kit = $PSScriptRoot
 $SessionActions = 'Next','Register','Helper','Review','NodeDone','Checks','ReviewerVerdict','FinalReview','Audit','Working','Ready'
 # Contract A23: recent runs of the same kind, for choosing a team size. Project data, no session needed.

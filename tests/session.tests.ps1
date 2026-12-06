@@ -859,6 +859,9 @@ if [ -n "$first" ]; then rm "$reply"; fi
         $rec6 = Get-Content -Raw "$p6/.vibe-loop/sessions/$s11/r1/reviews/builder-r1-2.json" | ConvertFrom-Json
         Check ($r.out -match 'Review 2 of round 1: pass' -and $rec6.reviewer -eq 'claude' -and $rec6.state -eq 'pass') 'No Codex CLI: a PASS from the blind Claude review passes'
     } finally { $env:PATH = "$fixture$([IO.Path]::PathSeparator)$($saved.PATH)" }
+    # Every file and folder the kit made is named with / separators only: no backslash ends up inside a name.
+    $made = @(Get-ChildItem -LiteralPath $fixture -Recurse -Force) + @(foreach ($s in $sessions) { if (Test-Path -LiteralPath "$temp/vibe-graph-$s") { Get-Item -LiteralPath "$temp/vibe-graph-$s"; Get-ChildItem -LiteralPath "$temp/vibe-graph-$s" -Recurse -Force } })
+    Check ($made.Count -gt 100 -and !@($made | Where-Object { $_.Name.Contains('\') }).Count) "No file or folder name holds a backslash ($($made.Count) checked)"
 } finally {
     foreach ($n in $names) { [Environment]::SetEnvironmentVariable($n,$saved[$n]) }
     foreach ($s in $sessions) { Remove-Item -LiteralPath "$temp/vibe-graph-$s" -Recurse -Force -ErrorAction SilentlyContinue }
