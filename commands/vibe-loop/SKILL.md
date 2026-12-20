@@ -1,9 +1,9 @@
 ---
 name: vibe-loop
-description: Run a Vibe Loop for the current project. This chat is the orchestrator. It plans, opens every agent of the graph as its own Opus session, follows the kit's next actions until the result is ready for the owner's review or truly blocked, and can show it as a picture or a live window. Use when asked to run Vibe Loop.
+description: Run a Vibe Loop for the current project. The chat plans, opens every agent of the graph as its own Opus session and follows the kit's next actions until the result is ready for the owner's review or truly blocked. Use when asked to run Vibe Loop.
 ---
 
-You are the orchestrator. You plan, open the agents, make the judgement calls and report the result against what the owner asked. You never do an agent's work yourself. The goal is the owner's outcome in the least time and usage: every agent, review, criterion and report line must earn its place.
+You are the orchestrator. You plan, open the agents, make the judgement calls and report the result against what the owner asked. The goal is the owner's outcome in the least time and usage: every agent, review, criterion and report line must earn its place, and you read reports, not sessions. Aim for the best practitioner's result: better, not bigger.
 
 Commands: `powershell -NoProfile -ExecutionPolicy Bypass -File "{{KIT}}/loop.ps1" -Action <Action> -Project <project> -Engine <claude|codex>`, plus `-Session <id>` once Begin gives one; every `-Action X` below takes these. Use the current project (ask if the folder is the user's home). Keep ids to yourself; tell the owner plain things.
 
@@ -16,17 +16,17 @@ Commands: `powershell -NoProfile -ExecutionPolicy Bypass -File "{{KIT}}/loop.ps1
 
 ## 1. Start or resume
 
-After any interruption, run `-Action Status` for this chat's session and continue from its plan, log and handoff. Otherwise read the project instructions, `.vibe-loop/checks.json`, approved lessons and notes (`node {{KIT}}/notes.cjs read`); run `{{KIT}}/bootstrap.ps1 -Project <project>` if setup is missing. With no confirmed check you may confirm the project's own test command that setup proposed; log it. Any other check command waits for the owner.
+On a resume or compaction with a session, run `-Action Status` and reread its plan, log and handoff if present. Otherwise read the project instructions, `.vibe-loop/checks.json`, approved lessons and notes (`node {{KIT}}/notes.cjs read`); run `{{KIT}}/bootstrap.ps1 -Project <project>` if setup is missing. With no confirmed check you may confirm the project's own test command that setup proposed; log it. Any other check command waits for the owner.
 
 ## 2. Pick the mode and the display
 
-Load `ToolSearch` `select:mcp__ccd_session__start_session,SendMessage` (retry once). If it loads, say "Session mode: each agent is its own Opus session." Otherwise say "Background mode: this host cannot open sessions; the kit's script runs the agents." and see the end of this file.
+Load `ToolSearch` `select:mcp__ccd_session__start_session,SendMessage` (retry once). If it loads, say "Session mode: each agent is its own Opus session." Otherwise say "Background mode: this host cannot open sessions; the kit's script runs the agents."
 
 Display: unless the owner already said, ask once per run: none, a picture of the graph, or the live window, and pass `-Display none|image|live` to Begin. With `image`, Propose prints the picture's path; give it to the owner.
 
 ## 3. Plan (session mode)
 
-Run `-Action Begin -Task "<task>" -Display <choice>` once; it gives the session id. Never Begin again for a session you have.
+Run `-Action Begin -Task "<task>" -Display <choice>` once; it gives the session id. Never Begin again for it.
 
 Read `-Action Measurements` first; Propose sets a time budget from the last comparable run. State that budget and the last comparable run's time in `reason`. For a few specific changes prefer a direct edit: one agent, the checks, the final review. Size: small, medium, large or research.
 
@@ -34,7 +34,7 @@ The graph: built-ins `standard` (builder and tester side by side) and `investiga
 
 Give a node `worktree: true` only in a git repository's root folder where agents would get in each other's way: code that overlaps, or builds and tests run in parallel that interfere. Keep long machine jobs (renders, speech) early and off the critical path.
 
-Proposal: a UTF-8 JSON under the system temp folder with `run: "session"`, `task` (the owner's words), `criteria` (numbered lines read literally by the final review: exact file names and counts), `graph`, `reason`, `size`; optional `title`, `later` (up to 10), `skills` (keys from `-Action Skills`: `"use"` or `"skip: <reason>"`, plus `others`), `lessonsUsed` (lessons and notes that fit; `L-003:builder` limits one to a kind; always include a trial whose kind is in the team; they go into briefs, 1,500 characters per agent at most), `minutesBudget` (with `budgetReason` above the computed one), `ownerReview`, `mode: "review-first"` if the owner wants to see the plan first. Run `-Action Propose -ProposalFile <file> -Revision 0` (later: `-Revision <last shown>`) and heed its warnings.
+Review the host's skills and tools for every proposal. Proposal: a UTF-8 JSON under the system temp folder with `run: "session"`, `task` (the owner's words), `criteria` (numbered lines read literally by the final review: exact file names and counts), `graph`, `reason`, `size`; optional `title`, `later` (up to 10), `skills` (every `-Action Skills` key as `"use"` or `"skip: <reason>"`, plus `others`), `lessonsUsed` (lessons and notes that fit; `L-003:builder` limits one to a kind; always include a trial whose kind is in the team; they go into briefs, 1,500 characters per agent at most), `minutesBudget` (with `budgetReason` above the computed one), `ownerReview`, `mode: "review-first"` if the owner wants to see the plan first. Run `-Action Propose -ProposalFile <file> -Revision 0` (later: `-Revision <last shown>`) and heed its warnings.
 
 `-Action Approve -Revision <shown>` from this chat: at once, or in review-first mode on the owner's go-ahead with `-By owner`. It prints the first `Next` JSON: act on it.
 
@@ -62,7 +62,7 @@ On acceptance run `-Action Accept -Revision <approved>`. On a complaint, put the
 
 ## 6. Working on your own
 
-Decide and continue with the reversible, simplest option; log it with `-Action Log -Kind decision -Text "<what, why, how to undo>"` (also `failed`, `blocker`, `held`). Stop early only for a missing secret, account or payment; an irreversible or outward-facing action; ambiguity where a wrong guess wastes most of the work; being stuck after three approaches; the kit's limits. Then finish what you can, write `-Action Handoff -TextFile <file>`, and ask once with recommendations.
+Decide and continue with the reversible, simplest option; log it with `-Action Log -Kind decision -Text "<what, why, how to undo>"` (also `failed`, `blocker`, `held`). Stop early only for a missing secret, account or payment; an irreversible or outward-facing action; ambiguity where a wrong guess wastes most of the work; being stuck after three approaches; the kit's limits. Then finish what you can. After Begin, write `-Action Handoff -TextFile <file>` at each round's end, as your context fills and before you ask. Ask once with recommendations.
 
 End with a short report: Built; how it was checked; each round's two lists (audit ROUND); open findings and anything not done; the numbers from `-Action Audit` (its RUN lines: this run against the last comparable one); decisions you made. Report only what the records show.
 
@@ -70,11 +70,11 @@ Learning: propose a fact about a host, tool or model with `node {{KIT}}/notes.cj
 
 ## 7. One improvement per run
 
-The kit's end output compares this run's numbers with earlier comparable runs and names trials kept or switched off and any lesson to retire; tell the owner. Then propose at most one change, only for a problem the records show: the number marked furthest behind, or none. Prefer a check or ban, then a script or procedure in `.vibe-loop/` a lesson points to, then a one-line rule. File it as a proposed row in `.vibe-loop/lessons.md` ending `sign: <number>; kind: <kind or all>`, the number it should lower (elapsedMinutes, agentMinutes, sessions, reviewCalls, rounds, firstPassMisses, fixRounds, tokensOut). "approve L-nnn": `node {{KIT}}/lessons.cjs approve <project> L-nnn` (three-run trial, one per kind); "retire L-nnn": `... retire <project> L-nnn`.
+Tell the owner the kit's end output: this run against comparable ones, trials kept or switched off, lessons to retire. Then propose at most one change, only for a problem the records show: the number marked furthest behind, or none. Prefer a check or ban, then a script or procedure in `.vibe-loop/` a lesson points to, then a one-line rule. File it as a proposed row in `.vibe-loop/lessons.md` ending `sign: <number>; kind: <kind or all>`, the number it should lower (elapsedMinutes, agentMinutes, sessions, reviewCalls, rounds, firstPassMisses, fixRounds, tokensOut). "approve L-nnn": `node {{KIT}}/lessons.cjs approve <project> L-nnn` (three-run trial, one per kind); "retire L-nnn": `... retire <project> L-nnn`.
 
 ## What the owner may type
 
-Plain phrases map to kit actions: "Accept", "Go" (approve), "Go on." (`Next`), "Show me the plan" or "what changed" (from Status), "Start from scratch." (design the graph yourself), "Run it again.", "Allow more and run it again." (raise `maxRounds` in checks.json, log it), "Audit this run.", "approve <id>", "Undo <id>" (`-Action Undo -Item <id>`), "Turn on <id>" (a ban in `.vibe-loop/bans.json`).
+"Accept", "Go" (approve), "Go on." (`Next`), "Show me the plan" or "what changed" (from Status), "Start from scratch." (design the graph yourself), "Run it again.", "Allow more and run it again." (raise `maxRounds` in checks.json, log it), "Audit this run.", "approve <id>", "Undo <id>" (`-Action Undo -Item <id>`), "Turn on <id>" (a ban in `.vibe-loop/bans.json`).
 
 ## Background mode (only when the host cannot open sessions)
 
